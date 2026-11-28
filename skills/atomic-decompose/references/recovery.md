@@ -2,6 +2,8 @@
 
 Read the section for the error code you got. Each section says who acts and what to run. One rule holds in all of them: never undo, revert or delete a change you did not make. Ask the user.
 
+When nobody can reply (an unattended run), an error that says `resolves: needs_user` and every stop end the run: do not do the user's step yourself. `references/unattended.md` says what to report, and what `open_questions` allows first.
+
 ## check_failed, item_failed
 
 These go to the executor. Read the log tail in the message and fix the work, then run `done` again. A long log is cut to its last lines and characters, and the message names the whole log file. After 3 failed tries the item fails, and work that depends on it fails too. Go on to your next item.
@@ -31,7 +33,7 @@ These go to the executor.
 - **plan_unreadable:** the plan file is not there or cannot be read. Give the right path.
 - **files_not_found:** none of the planned files is under `--root`. Give `--root` the folder the request changes. If every file really is new, add `--new-files`.
 - **nested_repo:** a planned file is in a git repository below the root. Rerun `start` with the `--root` the message names.
-- **no_commit:** the git repository has no commit, so there is nothing to restore a failed item to. Ask the user to make a first commit, then rerun `start`.
+- **no_commit:** the git repository has no commit, so there is nothing to restore a failed item to. Ask the user to make a first commit, then rerun `start`. Do not make that commit yourself: what goes into the repository's first commit is the user's choice.
 - **ignored_files:** git ignores a planned file (`.gitignore`), so `done` could never see the item's change or commit it. Take the file out of the item's `files`: build output is made by a check, not committed by an item. If the file really is the item's work, ask the user to stop ignoring it. Then rerun the command.
 - **dirty_files:** a file the plan gives to an item has uncommitted changes, or is a new file git does not track. An item would commit those changes as its own, or lose them when it fails. Ask the user to commit, stash or undo them, then rerun the command. `plan` does not refuse the half-made work of an item that is still open.
 - **task_complete:** the task is finished, so `plan`, `resume` and `stop` are refused. Only the user's rework reopens it: `mark --mark reworked --reason "<reason>"`.

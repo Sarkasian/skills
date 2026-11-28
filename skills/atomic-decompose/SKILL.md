@@ -1,13 +1,15 @@
 ---
 name: atomic-decompose
-description: "Plans a big task as small work items, asks every scope or user-only question once with a default, then runs the items (in parallel where they touch different files) from saved state that survives compaction. Use when a task is ambiguous, has several parts, or needs research, planning or delegation, or to resume a task saved under .atomic-decompose/. Not for one edit, fact or command."
+description: "Splits a large request into small checked work items, asks its open questions once and runs them from saved state. Use when a request names several deliverables or files, says every, all or whole, or asks to figure out, investigate, compare, plan, migrate, audit or clean up; or to resume .atomic-decompose/. Not for one edit, fix, fact, command, explanation or summary, or a change in one file."
 license: MIT
 metadata:
-  version: 0.4.0
+  version: 0.5.0
 ---
 # Atomic Decompose
 
 You plan and ask; the script runs the work. `ad` is `python3 <dir>/scripts/decompose.py` (`<dir>` holds this file and `scripts/decompose.py`), and `<T>` is the task folder `start` prints. Every command prints JSON with a `next` field: do what it says. On `ERROR [code]`, do its `next:` line; if that is not enough, read that code's section in `references/recovery.md`. `ad --help` lists every command.
+
+**Nobody to answer** (the request says the run is unattended or non-interactive, or you cannot ask the user): read `references/unattended.md` before `start`.
 
 ## Continuing a task
 
@@ -20,25 +22,25 @@ Read only what the plan needs. Then write a plan file, in a temp folder outside 
 ```json
 {"question": "Are slugify and truncate added to textutils.py, tested and listed in README.md?",
  "requirements": ["slugify(text)", "truncate(text, width)"],
- "questions": [{"type": "scope", "text": "Should slugify keep Unicode letters?", "default": "No, ASCII only", "because": "README says ASCII"}],
+ "questions": [{"type": "scope", "text": "Does truncate's width count the '…' it adds?", "default": "Yes"}],
  "check_cmd": "python3 -m unittest -q",
  "items": [
   {"title": "Add slugify", "covers": ["R1"], "files": ["textutils.py", "test_textutils.py", "README.md"],
    "goal": "Add slugify(text) after normalize_space: lowercase, runs of non-alphanumerics become one '-', no leading or trailing '-'. Test class Slugify: 'Hello, World!' -> 'hello-world', '' -> '', '--a--' -> 'a'. README: one line under Functions.",
-   "check_cmd": "python3 -m unittest -q test_textutils.Slugify", "needs": ["Q1"]},
+   "check_cmd": "python3 -m unittest -q test_textutils.Slugify"},
   {"title": "Add truncate", "covers": ["R2"], "files": ["textutils.py", "test_textutils.py", "README.md"],
-   "goal": "...", "check_cmd": "python3 -m unittest -q test_textutils.Truncate"}]}
+   "goal": "...", "check_cmd": "python3 -m unittest -q test_textutils.Truncate", "needs": ["Q1"]}]}
 ```
 
 - **`requirements`**: each part of the request, numbered R1, R2 and so on. Every one needs an item that `covers` it.
 - **One item, one deliverable.** Its `goal` is all the executor gets, so look the facts up and write them in: names, places in the file, the exact behaviour, the edge cases.
 - **`files`**: every file the item may change (`dir/` covers a folder). Items that share a file run in order in one executor; items that share none run at the same time. So give separable parts separate files, but do not force a split: the script decides what runs at once, even when the user asks for parallel work. `depends: ["<id>"]` makes an item wait for another's result (its `id`, or its position from 1).
-- **`check_cmd`**, on every item with `files`: the repository's own test command as one string, narrowed to the item where possible. The item's tests must include a negative case that fails if the work is wrong. The top-level `check_cmd` checks the whole task.
-- **A read-only item** (research, a comparison) has no `files`. Give it `check`: the points you will judge its result by. Read-only items run at the same time, so chain research items that share one local research engine with `depends`. If an item may run a long research pass, allow it in its `goal` with a time limit.
-- **`questions`**: only what the workspace cannot answer, each with the `default` you would act on. `scope` is audience, depth and criteria; `user_only` is names, budgets, owners and dates; `confirm` is a fact you found that the user should know, with the evidence as `because`. Put each question's id in the `needs` of the items it changes.
+- **`check_cmd`**, on every item with `files`: the repository's own test command as one string, narrowed to the item where possible. It must fail while the work is missing or wrong; where no test would (a rename, a removal, docs), add a search: `python3 -m unittest -q && ! grep -rn old_name src README.md`. The top-level `check_cmd` checks the whole task.
+- **A read-only item** (research, a comparison) has no `files`. Give it `check`: the points you will judge its result by. For a research item, read `references/research-items.md`.
+- **`questions`**: only what neither the request nor the workspace answers, each with the `default` you would act on. `scope` is audience, depth and criteria; `user_only` is names, budgets, owners and dates; `confirm` is a fact you found that the user should know, with the evidence as `because`. Put each question's id in the `needs` of the items it changes.
 - **`skill`**: the name of an installed skill that fits the item, if one does.
 
-Then run `ad start --root <the repository or folder the request names; file paths start there> --statement "<the request verbatim>" --plan <file>`. Add `--mode delegate` only when the user asks you to delegate the work, `--mode main_session` when the host cannot start executors, and `--max-parallel <N>` when the user says how many may work at once.
+Then run `ad start --root <the repository or folder the request names; file paths start there> --statement "<the request verbatim>" --plan <file>`. Add `--mode delegate` only when the user asks you to delegate the work, `--mode main_session` when you have no tool that starts another agent on a prompt and returns its reply, and `--max-parallel <N>` when the user says how many may work at once.
 
 ## 2. Run
 

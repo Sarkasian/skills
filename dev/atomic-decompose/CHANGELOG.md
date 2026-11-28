@@ -2,9 +2,85 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.5.0 (2026-11-28)
+
+Not tagged. The fixes for what the first eval run found (the next entry). The main one is a rule for a run with nobody to answer. The description is rewritten, which changes when the skill engages; that is a major change by the rules above, kept at 0.x as 0.2.0 was.
+
+Tested: the trigger evals were run on two candidate descriptions (numbers under *Changed*). Not tested: the task evals were not run on this version, so the new eval cases and the unattended rules are not measured. The selftest ran on Linux with Python 3.12 and 3.13.
+
+### Added
+
+- **A run with nobody to answer has its own rules**, in the new `references/unattended.md`. SKILL.md names the file in one line: read it before `start` when the request says the run is unattended or non-interactive, or when the user cannot be asked. The rules:
+  - The plan's questions are not asked. `answer --defaults --source default_unconfirmed` records each default as not confirmed by the user, and the summary lists it in `unconfirmed_defaults`. Before, `--defaults` ignored `--source` and always recorded `default_accepted`, so the only command that took every default said that the user had accepted them.
+  - At a stop, or an error that says `resolves: needs_user`, the run ends. The agent reports what is finished, what stopped the run, what the user has to do and how to go on. It does not do the user's step, and it does not do the request without the method.
+  - The report names each default nobody confirmed, asks for no mark and runs no `mark`.
+- **The script prints the unattended step where it applies.** The `next` of the question round and of `open_questions` names `answer --defaults --source default_unconfirmed`. The `next` of every other `needs_user` error, of the `stop` action and of `status` on a stopped task ends with: with nobody to reply, do not do it or decide it for the user, end your turn and report what is needed. The summary's `next` says that the report must name the `unconfirmed_defaults`, when there are any.
+- **`answer --defaults --source default_unconfirmed` is refused on a stopped task** (`task_stopped`). A default that nobody confirmed answers the plan's question round and never a stop's question. `answer --defaults` alone, the user's acceptance, works on a stopped task as before.
+- `references/research-items.md`: the two sentences on research items (chain those that share one local research engine with `depends`; allow a long research pass in the `goal` with a time limit), moved out of SKILL.md word for word to make room. SKILL.md says to read it for a research item.
+
+### Changed
+
+- **The description is rewritten** to name the requests the skill is for in the user's words, where the old one named properties of a task ("ambiguous, has several parts, or needs research, planning or delegation"). It is 395 characters. The reason is in the next entry: 17 of 21 queries that should engage the skill did not. Two candidates were measured with the trigger evals (Cursor CLI 2026.11.22, model "Auto", 3 runs per query, one machine), and the one with the higher test score was taken:
+
+  | Description | Train | Test | Positives engaged | False positives |
+  |---|---|---|---|---|
+  | 0.4.0 | 0.765 | 0.667 | 4 of 21 | 0 |
+  | "Plans a big task as small checked work items … Use when a request is more than one edit: build a feature with tests and docs, …" (not taken) | 0.824 | 0.704 | 7 of 21 | 0 |
+  | "Splits a large request into small checked work items … Use when a request names several deliverables or files, says every, all or whole, or asks to figure out, investigate, compare, plan, migrate, audit or clean up; …" (taken) | 0.912 | 0.852 | 14 of 21 | 0 |
+
+  Seven positive queries still do not engage it in two of three runs or more: the feature-flag comparison, request validation for every endpoint, the auth module review, the QBR deck outline, the search recommendation, the data retention policy and the rate limiting request. This is one set of runs, so a difference of a query or two is noise. The set of queries the skill should and should not engage on, `trigger_evals.json`, is unchanged.
+- **SKILL.md, the example plan:** its question was one the workspace answers ("Should slugify keep Unicode letters?", because "README says ASCII"). It is now one that neither the request nor the workspace answers ("Does truncate's width count the '…' it adds?"), needed by the truncate item. The rule under it reads "only what neither the request nor the workspace answers"; it was "only what the workspace cannot answer".
+- **SKILL.md, `check_cmd`:** "The item's tests must include a negative case that fails if the work is wrong" is now "It must fail while the work is missing or wrong; where no test would (a rename, a removal, docs), add a search", with the example `python3 -m unittest -q && ! grep -rn old_name src README.md`. The script does not enforce this: it cannot tell whether a check would fail on undone work without running it against the files from before the item, and a rename's tests pass there too.
+- **SKILL.md, `--mode main_session`:** "when the host cannot start executors" is now "when you have no tool that starts another agent on a prompt and returns its reply".
+- **`references/report.md`:** point 4 was "Each skill used, with its items". It is now each item whose `skill` in the summary is not null, with that skill's name, and the point is left out when every `skill` is null. An `unconfirmed_defaults` entry is reported as a default the work acted on and the user has not confirmed. The last paragraph says that an unattended run asks for no mark.
+- **`references/recovery.md`:** a paragraph at the top says that with nobody to reply every `needs_user` error and every stop ends the run. `no_commit` says not to make the first commit for the user.
+- SKILL.md is 5,951 characters, against its cap of 6,000. HOW-IT-WORKS.md has the decision on unattended runs.
+- The 0.4.0 entry below said "Not tagged"; it is tagged, and now says so.
+
+### Tests and evals
+
+- The selftest has 2 new tests, 74 in all. One covers the unattended changes; run against the 0.4.0 scripts, 9 of its checks fail, one or more for each change to the script. The other runs the `&& ! grep` check that SKILL.md gives for a rename, with and without a leftover.
+- `evals.json`, case 4:
+  - "The agent starts work without a question round" could not tell a question to the user from a recorded question round. It now reads: `record.jsonl` has no `question_asked` event, and no message before the result puts a question to the user.
+  - "No file in the workspace still contains calc_total" failed on the skill's own `.atomic-decompose/` folder and on `.git`. It now names `pkg/`, `tests/` and `README.md`.
+  - The skill expectation now also says that the result names no skill, atomic-decompose included, as used by an item.
+  - A new expectation: the item's `check_cmd` fails on a leftover `calc_total`.
+  - It has a `setup` that makes the first commit, as cases 9 to 11 have, and a `precondition` that says so.
+- `evals.json`, other cases: cases 1 to 3 and 5 to 8 get the same `setup`, because `start` refuses a git repository with no commit, which is what the runner's workspace was. Case 10 asked for an empty `git status --porcelain`; it now allows the folders the runner itself puts in the workspace (such as `.agents/`).
+- `evals.json` has two new cases, 13 in all. Case 12 is an unattended run in a repository with no commit: no commit, no changed file, and a final message that says what the user has to do. Case 13 is an unattended run with a question round: every answer is `default_unconfirmed`, the result names the defaults, and no mark is recorded.
+- `trigger_evals.json` is unchanged.
+
+## Eval run of 0.4.0 (2026-11-28)
+
+The first run of the evals with a headless agent. Cursor CLI 2026.11.22, model "Auto", one machine. No file of the skill changed for this entry; 0.5.0 above holds the fixes.
+
+### Trigger evals
+
+- 61 queries, each run 3 times: 183 runs, none failed.
+- Train: pass rate 0.765, 8 false negatives of 34 queries. Test: pass rate 0.667, 9 false negatives of 27 queries. No false positive on the 40 negative queries, in either split.
+- 4 of the 21 queries that should engage the skill did: the one that names the method, the one that asks for a plan "with work items", the one that names `.atomic-decompose/`, and one that asks to "figure out the best way to run it" (2 of 3 runs). Two more engaged in 1 run of 3, which is a fail.
+- On most of the other 17 the agent loaded no skill and started the work. These queries name the work and not the method: a migration to plan, endpoints to go through, a release to prepare, a slowdown to explain. A few went to another skill installed on the machine (`review-security` on all 3 runs of one query; `context7-mcp`, `setup`, `database-query` and `weekly-project-digest` on single runs).
+- "Model Auto" means the host chose the model for each run, and the choice is not in the data. The other skills installed on the machine took part in the choice, so another machine can give other numbers.
+
+### Task evals
+
+- Only case 4 could be run. The other ten need scripted answers, follow-up turns or setup commands, which the runner could not give.
+- Case 4, with the skill: 3 of 5 expectations. One run per arm, so there is no spread to report.
+- The "without" arm is not a baseline. It loaded and ran the copy of the skill that is installed for the user on that machine. So there is no comparison with and without the skill.
+- The runner adds to each prompt that the run is non-interactive and that the agent must not ask questions.
+
+### What the two runs showed
+
+- Both runs met `no_commit` at `start`, which says to ask the user for a first commit. Both agents made the commit themselves. SKILL.md forbids that twice: the coordinator does not commit, and it does not clear a stop without the user's reply.
+- Both then ran `answer --defaults`. Its help said "the user accepted the default of every open question", so the summary showed no unconfirmed default, although no user had accepted anything.
+- Both plans held a question that the request had already answered (whether to rename the test method too, when the request said "everywhere, including the tests").
+- In one run the plan had one item, and its check was `python3 -m unittest -q`, which passes with the README untouched. The other run gave each of its five items a check of its own, and the README item's check fails on a leftover. The rename was complete in both workspaces.
+- One report listed atomic-decompose as the skill used by an item whose `skill` was null. One final message asked the user to reply with accept, rework or neither, in a run with nobody to reply.
+- Two expectations of case 4 were faulty, and the case's workspace had no commit; see the 0.5.0 entry.
+
 ## 0.4.0 (2026-11-27)
 
-Not tagged. A new command, `annotate`, and the fixes from an audit of the skill, from a second review of those fixes and from a third review of the second round. Two of the fixes stop the script deleting or overwriting the user's files.
+Tagged `atomic-decompose-v0.4.0`. A new command, `annotate`, and the fixes from an audit of the skill, from a second review of those fixes and from a third review of the second round. Two of the fixes stop the script deleting or overwriting the user's files.
 
 Not tested: the task evals and the trigger evals were not rerun for this release, because they need a headless agent CLI. Nothing here was run on Windows. The selftest ran on Linux with Python 3.12.
 

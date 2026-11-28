@@ -1513,6 +1513,92 @@ def test_resume_names_plan_after_a_blocks_answer():
     check(out["next"] == C.cmd_line(task, "next"), "[T8] with the item running again, resume's next is the plain next")
 
 
+# ---------------------------------------------------------------- 0.5.0: the findings of the first eval run
+
+def test_an_unattended_run_does_not_speak_for_the_user():
+    q = {"type": "scope", "text": "Which name?", "default": "foo"}
+    root = repo()
+    t, out = start(root, [item("A", ["mod.py"], needs=["Q1"])], questions=[q])
+    check(out["action"] == "ask" and "answer --defaults --source default_unconfirmed" in out["next"],
+          "[E1] the question round names the command for a run with nobody to ask")
+    err = refused("open_questions", 1, "next", "--task", t)
+    check("--source default_unconfirmed" in err and err.count("obody to reply") == 1,
+          f"[E1] open_questions names that command too, and says it once: {err}")
+    out, _ = run("answer", "--defaults", "--source", "default_unconfirmed", "--task", t)
+    check(state(t)["questions"][0]["answer_source"] == "default_unconfirmed"
+          and out["answered"][0]["source"] == "default_unconfirmed",
+          "[E1] answer --defaults --source default_unconfirmed records the defaults as not confirmed")
+    run("next", "--task", t)
+    append(os.path.join(root, "mod.py"), "#\n")
+    run("done", "1", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "report" and [u["id"] for u in out["unconfirmed_defaults"]] == ["Q1"]
+          and "nobody confirmed" in out["next"],
+          "[E1] the summary lists those defaults and its next says the report must name them")
+    t2, _ = start(repo(), [item("A", ["mod.py"])])
+    append(os.path.join(state(t2)["root"], "mod.py"), "#\n")
+    run("done", "1", "--task", t2)
+    out, _ = run("next", "--task", t2)
+    check(out["unconfirmed_defaults"] == [] and "nobody confirmed" not in out["next"],
+          "[E1] a summary with no unconfirmed default says nothing about them")
+    # a stop is the user's to clear: the unattended step is printed with it, and a default does not clear it
+    t3, _ = start(repo(), [item("A", ["mod.py"])])
+    run("block", "1", "--question", "Keep X?", "--default", "yes", "--task", t3)
+    out, _ = run("next", "--task", t3)
+    check(out["action"] == "stop" and C.UNATTENDED in out["next"], "[E2] a stop says what an unattended run does")
+    out, _ = run("status", "--task", t3)
+    check(C.UNATTENDED in out["next"], "[E2] status on a stopped task says it too")
+    err = refused("task_stopped", 1, "answer", "--defaults", "--source", "default_unconfirmed", "--task", t3)
+    check(state(t3)["questions"][0]["answer"] is None and err.count(C.UNATTENDED) == 1,
+          f"[E2] a default nobody confirmed does not answer a stop's question: {err}")
+    run("answer", "--defaults", "--task", t3)
+    check(state(t3)["questions"][0]["answer_source"] == "default_accepted",
+          "[E2] the user's acceptance of the defaults still answers it")
+    run("resume", "--task", t3)
+    root = os.path.join(TMP, "unborn2")
+    os.makedirs(root)
+    sh(root, "git", "init", "-q")
+    append(os.path.join(root, "a.txt"), "a\n")
+    err = refused("no_commit", 1, "start", "--root", root, "--statement", "s", "--plan",
+                  plan_file([item("A", ["a.txt"])]))
+    check(err.rstrip().endswith(C.UNATTENDED),
+          f"[E2] a needs_user error ends with the unattended step: {err}")
+    err = refused("bad_input", 2, "answer", "--id", "Q9", "--text", "x", "--task", t3)
+    check(C.UNATTENDED not in err, "[E2] an error the agent can fix does not carry it")
+    sub = next(a for a in dc.build_parser()._actions if isinstance(a, dc.argparse._SubParsersAction))
+    helps = {a.dest: a.help for a in sub.choices["answer"]._actions}
+    check("default_unconfirmed" in helps["defaults"] and "unattended" in helps["defaults"],
+          "[E1] the help of answer --defaults names the unattended form")
+    ref = os.path.dirname(C.REPORT_DOC)
+    skill = read(os.path.join(ref, "..", "SKILL.md"))
+    doc = read(os.path.join(ref, "unattended.md"))
+    check("`references/unattended.md`" in skill and "`references/research-items.md`" in skill
+          and os.path.isfile(os.path.join(ref, "research-items.md")),
+          "[E1] SKILL.md says when to read unattended.md and research-items.md, and both exist")
+    used = set(re.findall(r"`ad (\w+)", doc))
+    check("answer --defaults --source default_unconfirmed" in doc and used and used <= set(dc.COMMANDS) | {"start"},
+          f"[E1] unattended.md names the real command for the defaults, and only real commands: {sorted(used)}")
+    check("`references/unattended.md`" in read(C.REPORT_DOC) and "`references/unattended.md`" in
+          read(os.path.join(ref, "recovery.md")), "[E1] report.md and recovery.md point to unattended.md")
+
+
+def test_a_check_with_a_search_fails_on_a_leftover():
+    """SKILL.md gives `<tests> && ! grep -rn <old name> <files>` as the check of a rename: it must work as written."""
+    root = repo()
+    t, _ = start(root, [item("Rename base to core", ["mod.py", "test_mod.py"],
+                             check_cmd=[f"{TEST} && ! grep -rn base mod.py test_mod.py"])])
+    append(os.path.join(root, "mod.py"), "#\n")
+    err = refused("check_failed", 1, "done", "1", "--task", t)
+    check("mod.py:1:def base" in err, f"[E3] the tests pass and the search still fails the check on a leftover: {err}")
+    for name in ("mod.py", "test_mod.py"):
+        write(os.path.join(root, name), read(os.path.join(root, name), "rb").replace(b"base", b"core")
+              .replace(b"Base", b"Core"))
+    out, _ = run("done", "1", "--task", t)
+    check(out["status"] == "done", "[E3] with no leftover the same check passes")
+    check("&& ! grep -rn" in read(os.path.join(os.path.dirname(C.REPORT_DOC), "..", "SKILL.md")),
+          "[E3] SKILL.md shows that form of check")
+
+
 def test_docs_name_real_commands():
     skill = open(os.path.join(HERE, "..", "..", "skills", "atomic-decompose", "SKILL.md")).read()
     names = set(dc.COMMANDS) | {"start"}

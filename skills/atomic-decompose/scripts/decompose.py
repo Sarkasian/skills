@@ -29,7 +29,8 @@ sys.dont_write_bytecode = True  # no __pycache__ in the installed skill folder
 # python3 -P, -I and PYTHONSAFEPATH leave the script's folder off sys.path, so put it there
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
-from ad.common import Fail, LOG_EVENTS, MAX_PARALLEL, MAX_PARALLEL_LIMIT, Parser, PROJECT_CONFIG, SOURCES
+from ad.common import (Fail, LOG_EVENTS, MAX_PARALLEL, MAX_PARALLEL_LIMIT, Parser, PROJECT_CONFIG, SOURCES,
+                       UNATTENDED)
 from ad.state import Task
 from ad.commands import (cmd_annotate, cmd_answer, cmd_block, cmd_decide, cmd_doctor, cmd_done, cmd_finish, cmd_log,
                          cmd_mark, cmd_next, cmd_plan, cmd_resume, cmd_start, cmd_status, cmd_stop, cmd_tune,
@@ -63,13 +64,16 @@ def build_parser():
                    help="auto: review the work that executors did, not the coordinator's own")
     s = cmd("plan", "Apply an edited plan file (default: the task's plan.json) to the items not started.")
     s.add_argument("file", nargs="?", help="the plan JSON file to apply (default: the task's plan.json)")
-    s = cmd("answer", "Record an answer; --defaults accepts every open question's default.")
+    s = cmd("answer", "Record an answer; --defaults takes every open question's default.")
     s.add_argument("--id", help="the question id, such as Q1")
     s.add_argument("--text", help="the answer, in the user's words")
     s.add_argument("--source", choices=SOURCES, default="user",
                    help="where the answer comes from (default: user); default_unconfirmed is a default you act "
                         "on without the user's word, and the summary lists it for the report")
-    s.add_argument("--defaults", action="store_true", help="the user accepted the default of every open question")
+    s.add_argument("--defaults", action="store_true",
+                   help="take the default of every open question: the user accepted them; or, with --source "
+                        "default_unconfirmed, nobody could be asked (an unattended run), and the summary lists "
+                        "each as not confirmed")
     s = cmd("annotate", "Add a note to an open item, or list its notes; the item's next brief carries its notes.")
     s.add_argument("--item", required=True, help="the item id")
     g = s.add_mutually_exclusive_group(required=True)
@@ -155,7 +159,10 @@ def main(argv=None):
     except SystemExit as e:
         return e.code if isinstance(e.code, int) else 0
     except Fail as e:
-        print(f"ERROR [{e.code}] {e.message}\nresolves: {e.resolves}\nnext: {e.nxt or 'see --help'}", file=sys.stderr)
+        nxt = e.nxt or "see --help"
+        if e.resolves == "needs_user" and "nobody to reply" not in nxt:  # the step is the user's, never the agent's
+            nxt += "; " + UNATTENDED
+        print(f"ERROR [{e.code}] {e.message}\nresolves: {e.resolves}\nnext: {nxt}", file=sys.stderr)
         return e.exit_code
     print(json.dumps(out, ensure_ascii=False))
     return 0

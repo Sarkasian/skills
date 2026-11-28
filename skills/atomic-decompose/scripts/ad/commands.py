@@ -10,7 +10,7 @@ import shutil
 
 from ad.common import (AUTO_FIXES, CHECK_TIMEOUT_S, cmd_line, _csv, ENV_MAX_PARALLEL, Fail, MAX_PARALLEL,
                        MAX_PARALLEL_LIMIT, names, _now, PROJECT_CONFIG, REPORT_DOC, SCHEMA, SCRIPT, TASK_DIR, TRIES, _ts,
-                       VERSION)
+                       UNATTENDED, VERSION)
 from ad.state import locked, _quiet, resolve_max_parallel, Task, usable_max_parallel, user_config_path
 from ad.plan import (add_question_to_plan_file, apply_plan, _list, _norm_path, plan_items, read_plan_file,
                      write_plan_file)
@@ -151,11 +151,12 @@ def advance(task, st):
                                for it in st["items"] if it["status"] != "dropped"],
                 "next": "ask all of these in one question, each labelled with its type and default, with "
                         f"`plan_items` in the prompt; record each reply with {cmd_line(task, 'answer', '--id', '<Q>', '--text', shlex.quote('<reply>'))} "
-                        f"(or `answer --defaults` when the user accepts them), then {nxt}"}
+                        f"(or `answer --defaults` when the user accepts them), then {nxt}. {unasked_defaults(task)}"}
     unanswered = [q["id"] for q in st["questions"] if q["answer"] is None and q["origin"] == "plan"]
     if unanswered:
         raise Fail("open_questions", f"{', '.join(unanswered)} have no answer yet", 1, "needs_user",
-                   f"record the user's replies with `answer`, or `answer --defaults`, then {nxt}")
+                   f"record the user's replies with `answer`, or `answer --defaults`, then {nxt}. "
+                   + unasked_defaults(task))
     review_run = next((r for r in st["runs"] if r["status"] == "active" and r["kind"] == "review"), None)
     closed, stop = settle_runs(task, st)
     if stop:
@@ -247,6 +248,14 @@ def advance(task, st):
     return {**out, **finish_now(task, st)}
 
 
+def unasked_defaults(task):
+    """What an unattended run does with the question round: it acts on the defaults and records that nobody
+    confirmed them, so the summary lists them. A question with no default stays open."""
+    return ("With nobody to reply (an unattended run), do not ask: "
+            f"{cmd_line(task, 'answer', '--defaults', '--source', 'default_unconfirmed')} records the defaults as "
+            "not confirmed by the user; if a question has no default, end your turn and report it")
+
+
 def qview(q):
     return {k: q.get(k) for k in ("id", "type", "text", "default", "because")}
 
@@ -273,7 +282,7 @@ def stop_action(task, st):
     return {"action": "stop", "condition": stop["condition"], "detail": stop["detail"],
             "questions": [qview(q) for q in st["questions"] if q["answer"] is None], "approvals": approvals,
             "next": "tell the user what the stop needs, all in one message, and wait for the reply; never approve "
-                    "a step yourself. After the reply: " + ", ".join(how)}
+                    "a step yourself. After the reply: " + ", ".join(how) + ". Or, " + UNATTENDED}
 
 
 def cmd_next(task, a):
@@ -339,7 +348,12 @@ def cmd_answer(task, a):
     def go(st):
         qs = {q["id"]: q for q in st["questions"]}
         if a.defaults:
-            todo = [(q, q["default"], "default_accepted") for q in st["questions"]
+            # the user accepted the defaults, or (default_unconfirmed) nobody was there to ask
+            source = "default_unconfirmed" if a.source == "default_unconfirmed" else "default_accepted"
+            if source == "default_unconfirmed" and st["status"] == "stopped":
+                raise Fail("task_stopped", "the task is stopped, and a default that nobody confirmed does not "
+                           "clear a stop", 1, "needs_user", stop_action(task, st)["next"])
+            todo = [(q, q["default"], source) for q in st["questions"]
                     if q["answer"] is None and q["default"]]
         else:
             if a.id not in qs:
@@ -593,7 +607,8 @@ def cmd_status(task, a):
     st = task.load()
     active = [r for r in st["runs"] if r["status"] == "active"]
     if st["status"] == "stopped":
-        nxt = "tell the user what the stop needs; after the reply: answer, then " + cmd_line(task, "resume")
+        nxt = ("tell the user what the stop needs; after the reply: answer, then " + cmd_line(task, "resume")
+               + ". Or, " + UNATTENDED)
     elif st["status"] == "complete":
         nxt = cmd_line(task, "finish") + " prints the summary to report from; mark after the user replies"
     elif st["status"] == "handed_back":
@@ -727,12 +742,13 @@ def summary(task, st):
     items = [it for it in st["items"] if it["status"] != "dropped"]
     tokens = [l["data"] for l in rec if l["event"] == "tokens"]
     end = st.get("finished_at") or _now()
+    unconfirmed = [qview(q) for q in st["questions"] if q["answer_source"] == "default_unconfirmed"]
     return {"question": st["question"], "status": st["status"],
             "items": [{k: it[k] for k in ("id", "title", "status", "commit", "result", "skill")} for it in items],
             "failed": [{"id": it["id"], "title": it["title"], "why": it["failure"]}
                        for it in items if it["status"] == "failed"],
             "decisions": st["decisions"],
-            "unconfirmed_defaults": [qview(q) for q in st["questions"] if q["answer_source"] == "default_unconfirmed"],
+            "unconfirmed_defaults": unconfirmed,
             "changed_answers": [{"id": q["id"], "affected": q["affected"]} for q in st["questions"] if q["changed_at"]],
             "review": os.path.join(task.dir, "review.md") if st["review_state"] == "done" else None,
             "review_state": st["review_state"],  # `missing`: a review was due and its executor wrote none
@@ -750,7 +766,9 @@ def summary(task, st):
                      "tokens": tokens[-1] if tokens else None},
             "action": "report",
             "next": f"read {REPORT_DOC} and write the report it describes (answer first); "
-                    f"after the user replies, {cmd_line(task, 'mark', '--mark', '<accepted|reworked|unmarked>')}"}
+                    f"after the user replies, {cmd_line(task, 'mark', '--mark', '<accepted|reworked|unmarked>')}"
+                    + ("; the report must say that nobody confirmed the `unconfirmed_defaults`"
+                       if unconfirmed else "")}
 
 
 def cmd_mark(task, a):
