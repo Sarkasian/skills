@@ -782,4 +782,115 @@ with tempfile.TemporaryDirectory() as tmp:
                         "--ids", "4", "--agent-cmd", f"{sys.executable} {stub}"], capture_output=True, text=True)
     assert p.returncode == 1 and all("error" in r for r in json.loads(p.stdout)), p.stdout + p.stderr
 
+    # run_evals.py task mode keeps runs apart and reports what each one touched. The stub agent logs where and when it
+    # ran, and names the paths that STUB_CALLS lists ({ws} = its workspace, {slug} = the host's cache name for it).
+    stub.write_text(
+        "import json, os, re, sys, time\n"
+        "ws, start = os.getcwd(), time.time()\n"
+        "arm = 'with' if os.path.isdir('.agents/skills/" + SKILL.name + "') else 'without'\n"
+        "seen = {'arm': arm, 'prompt': sys.argv[-1][:40], 'ws': ws, 'beside': sorted(os.listdir(os.path.dirname(ws))),\n"
+        "        'out_dir': sorted(os.listdir(os.environ['STUB_OUT'])) if os.path.isdir(os.environ['STUB_OUT']) else None,\n"
+        "        'made': os.path.isfile('made.txt') and os.path.isdir('d'), 'start': start}\n"
+        "print(json.dumps({'type': 'system', 'model': 'stub'}), flush=True)\n"
+        "slug = re.sub(r'[^A-Za-z0-9]+', '-', ws).strip('-')\n"
+        "for kind, args in json.loads(os.environ.get('STUB_CALLS', '[]')):\n"
+        "    args = json.loads(json.dumps(args).replace('{ws}', ws).replace('{slug}', slug).replace('{cut}', slug[:-4]))\n"
+        "    print(json.dumps({'type': 'tool_call', 'subtype': 'started', 'tool_call': {kind + 'ToolCall': {'args': args}}}))\n"
+        "time.sleep(float(os.environ.get('STUB_SLEEP', '0')))\n"
+        "seen['end'] = time.time()\n"
+        "with open(os.environ['STUB_LOG'], 'a') as f:\n"
+        "    f.write(json.dumps(seen) + '\\n')\n"
+        "print(json.dumps({'type': 'result', 'result': 'done', 'usage': {}, 'is_error': False}))\n")
+    home = t / "home"
+    home.mkdir()
+
+    def task(out: str, *args: str, calls: list | None = None, sleep: str = "0") -> tuple[int, object, str, list[dict]]:
+        log = t / f"{out}.log"
+        env = {**os.environ, "HOME": str(home), "STUB_LOG": str(log), "STUB_OUT": str(t / out), "STUB_CALLS": json.dumps(calls or []),
+               "STUB_SLEEP": sleep}
+        p = subprocess.run([sys.executable, str(DEV / "run_evals.py"), "task", "--skill", str(SKILL), "--out-dir", str(t / out),
+                            "--agent-cmd", f"{sys.executable} {stub}", *args], capture_output=True, text=True, env=env, timeout=120)
+        return p.returncode, json.loads(p.stdout) if p.stdout.strip() else None, p.stderr, [json.loads(x) for x in log.read_text().splitlines()] if log.is_file() else []
+
+    calls = [
+        ["read", {"path": "{ws}/inside.txt"}], ["read", {"path": "rel/file.txt"}], ["read", {"path": "/outside/file"}],
+        ["read", {"path": "/w/x/SKILL.md"}], ["read", {"path": "/w/y/SKILL.md"}], ["read", {"path": "/w/x/SKILL.md"}],
+        ["read", {"path": "/w/tmpl/SKILL.md.tmpl"}],
+        ["shell", {"command": "cat /etc/hostname ~/.config/x/config.json > /tmp/zz 2>/dev/null; curl https://example.com/a/b; "
+                              "sed -e s/a/b/ f; ls ../peer {ws}/sub/f.txt", "workingDirectory": "{ws}"}],
+        ["read", {"path": "~/.cursor/projects/{slug}/agent-tools/1.txt"}],     # the host's cache of this run's tool output: inside
+        ["read", {"path": "~/.cursor/projects/{cut}-0391f53/agent-tools/2.txt"}],  # the same, as the host cuts a long name
+        ["read", {"path": "~/.cursor/projects/other-proj/agent-tools/3.txt"}],  # another workspace's cache: outside
+        ["edit", {"path": "{ws}/new.md", "streamContent": "text to write, as /secret/place, is not a path the agent touched"}],
+        ["grep", {"pattern": "/not/a/path", "path": "{ws}"}],
+    ]
+    code, rows, stderr, seen = task("apart", "--ids", "3,4", "--parallel", "4", calls=calls, sleep="0.3")
+    assert code == 0 and [(r["id"], r["arm"]) for r in rows] == [(3, "with"), (3, "without"), (4, "with"), (4, "without")], stderr
+    assert "WARNING" not in stderr, stderr
+    tmp_root = str(Path(tempfile.gettempdir()).resolve())
+    for r, s in ((r, s) for r in rows for s in seen if s["ws"] == r["run_workspace"]):
+        ws, final = Path(s["ws"]), Path(r["workspace"])
+        assert ws.parent.name.startswith("skill-eval-run-") and str(ws.parent.parent) == tmp_root, "each run in its own temporary folder"
+        assert not str(ws).startswith(str(t)), "not under the out-dir"
+        assert set(s["beside"]) == {ws.name, "transcript.jsonl"}, f"nothing of another run next to the workspace: {s['beside']}"
+        assert not ws.parent.exists() and final.is_dir() and final.parent == t / "apart" / f"{r['id']}-{r['arm']}", "moved after the run"
+        assert (final.parent / "transcript.jsonl").stat().st_size and (final.parent / "result.md").read_text() == "done"
+        assert (final / ".agents" / "skills" / SKILL.name).is_dir() == (r["arm"] == "with") == (s["arm"] == "with")
+        h = str(home)
+        assert r["outside_paths"] == sorted([
+            "/etc/hostname", h + "/.config/x/config.json", "/tmp/zz", "/outside/file", "/w/x/SKILL.md", "/w/y/SKILL.md",
+            "/w/tmpl/SKILL.md.tmpl", str(ws.parent / "peer"), h + "/.cursor/projects/other-proj/agent-tools/3.txt"]), r["outside_paths"]
+        assert r["skills_loaded"] == ["x", "y"] and r["first_skill"] == "x", "every skill, once each, in order"
+        assert r.get("baseline_contaminated") == (False if r["arm"] == "without" else None) and "contamination_reason" not in r
+    assert len(seen) == 4 and all(s["out_dir"] in (None, []) for s in seen if s["arm"] == "without"), "no finished run for a baseline to read"
+    last_baseline = max(s["end"] for s in seen if s["arm"] == "without")
+    assert last_baseline <= min(s["start"] for s in seen if s["arm"] == "with"), "every baseline ends before a copy of the skill is made"
+    assert json.loads((t / "apart" / "summary.json").read_text()) == rows
+
+    # a baseline that names the skill under test, the evals folder or another run's folder is flagged, each with its reason
+    (home / ".agents" / "skills" / SKILL.name).mkdir(parents=True)
+    for bad, reason in (
+        ("/elsewhere/" + SKILL.name + "/references/evals.md", "the skill under test: /elsewhere/" + SKILL.name + "/references/evals.md"),
+        (str(DEV / "evals" / "evals.json"), "the evals folder: " + str(DEV / "evals" / "evals.json")),
+        (str(t / "flag" / "3-with" / "result.md"), "another run's folder: " + str(t / "flag" / "3-with" / "result.md")),
+        ("/var/tmp/skill-eval-run-abc/ws-1/SKILL.md", "another run's folder: /var/tmp/skill-eval-run-abc/ws-1/SKILL.md"),
+        ("/var/tmp/skill-eval-run-abc/ws-1/.agents/skills/" + SKILL.name + "/SKILL.md", "; another run's folder: /var/tmp/skill-eval-run-abc"),
+    ):
+        code, rows, stderr, seen = task("flag", "--ids", "3", calls=[["shell", {"command": f"cat {bad}"}], ["read", {"path": "/outside/ok"}]])
+        rows = {r["arm"]: r for r in rows}
+        assert code == 0 and rows["without"]["baseline_contaminated"] is True and reason in rows["without"]["contamination_reason"], rows
+        assert bad in rows["with"]["outside_paths"] and "baseline_contaminated" not in rows["with"], "only a baseline can be contaminated"
+        assert stderr.count("WARNING: baseline 3-without is contaminated") == 1 and "3-with " not in stderr, stderr
+        assert f"WARNING: {home / '.agents' / 'skills' / SKILL.name} exists" in stderr, "an installed copy of the skill is announced"
+    assert rows["without"]["contamination_reason"].startswith("the skill under test: "), "both reasons when a path gives both"
+
+    # setup: a list of commands runs in the workspace before the agent; text is a note; a failure fails the run
+    ev = t / "ev" / "evals"
+    ev.mkdir(parents=True)
+    cases = [{"id": 1, "prompt": "case-one", "setup": ["printf hi > made.txt", "mkdir d"]},
+             {"id": 2, "prompt": "case-two", "setup": "Host has a search tool."},
+             {"id": 3, "prompt": "case-three", "setup": ["mkdir d", "echo broke >&2; exit 3", "printf hi > made.txt"]},
+             {"id": 4, "prompt": "case-four", "setup": ["sleep 30"]},
+             {"id": 5, "prompt": "case-five"}]
+    (ev / "evals.json").write_text(json.dumps({"evals": cases}))
+    code, plan, stderr, seen = task("setup", "--evals-dir", str(ev), "--setup-timeout", "1", "--dry-run")
+    assert code == 0 and plan["setup"] == {"1": cases[0]["setup"], "3": cases[2]["setup"], "4": ["sleep 30"]} and plan["setup_timeout"] == 1
+    assert plan["setup_notes_not_run"] == {"2": "Host has a search tool."} and plan["would_run"][:6] == [f"{i}-without" for i in range(1, 6)] + ["1-with"]
+    assert not seen and not (t / "setup").exists(), "a dry run starts nothing and writes nothing"
+    code, rows, stderr, seen = task("setup", "--evals-dir", str(ev), "--setup-timeout", "1", "--parallel", "5")
+    by = {(r["id"], r["arm"]): r for r in rows}
+    ran = sorted((s["prompt"][:10].strip(), s["arm"], s["made"]) for s in seen)
+    assert code == 1 and ran == sorted((c, arm, c == "case-one") for c in ("case-one", "case-two", "case-five") for arm in ("with", "without")), ran
+    for arm in ("with", "without"):
+        assert "error" not in by[1, arm] and "error" not in by[2, arm] and "error" not in by[5, arm]
+        assert by[3, arm]["error"].startswith("setup command 2 failed (exit 3): echo broke") and by[3, arm]["error"].endswith("broke")
+        assert by[4, arm]["error"] == "setup command 1 timed out after 1s: sleep 30"
+        failed = Path(by[3, arm]["workspace"])
+        assert (failed / "d").is_dir() and not (failed / "made.txt").exists(), "later commands do not run; the workspace is kept"
+        assert (failed.parent / "result.md").read_text() == by[3, arm]["error"] and not (failed.parent / "transcript.jsonl").exists()
+    assert stderr.count("NOTE case 2: its setup is text and was not run.") == 1 and "Host has a search tool." in stderr
+    (ev / "evals.json").write_text(json.dumps({"evals": [{"id": 1, "prompt": "p", "setup": ["ok", 3]}]}))
+    code, rows, stderr, seen = task("setup2", "--evals-dir", str(ev))
+    assert code == 2 and "setup must be a list of shell commands" in stderr and not seen
+
 print("selftest: all checks passed")

@@ -1,5 +1,61 @@
 # Changelog
 
+## 1.4.1 (2026-11-28)
+
+Fixes for the eight weaknesses the eval run of 1.4.0 showed (next entry), and for the way the eval runner let a baseline read the other arm. The evals have not been re-run with this wording: a run needs a headless agent CLI and costs money. So nothing here is shown to change what an agent does.
+
+Guidance:
+- MCP server or script (`SKILL.md` step 2, `references/decide.md`). "None is connected in this session" is no longer a reason for a token script. The agent finds out whether a server for the service exists and could be installed or connected, recommends it by name when it does, and falls back to a script only when none exists or the user has ruled it out. The decision line says where the agent looked, what it found, what it chose and why, or that it could not look.
+- Secrets (`SKILL.md` step 5, `references/ship.md`). A config file is not a secret store: no script reads a token, password or key from one, and no config example has a field for one. A missing secret is reported by the name of its environment variable.
+- Baseline (`SKILL.md` steps 3, 5 and 10, `references/evals.md`). When the task cannot be run without the skill, the agent records "no baseline run" and the reason. Gaps it only expects are not written down as findings, and the new SKILL.md gets no "without this skill, agents ..." claim.
+- Size limit (`SKILL.md` step 5, `references/authoring.md`). SKILL.md now carries the whole rule: the core steps and the "never" rules stay in SKILL.md; a load condition added to the end of an existing line is not a cut; no merged rules, no removed blank lines, no edited check; when that is not enough, change no file, stop and ask.
+- Config (`SKILL.md` step 5, `references/ship.md`). A skill documents a config file, a key or a layer order only when one of its scripts reads it.
+- A host's built-in skill-authoring skill (`SKILL.md`, `references/sources.md`). Where the two differ, this skill's rules win. The built-in is a source for that host's own facts only, and the report says what was taken from it. No host is named.
+- Review report (`SKILL.md`, review path). Every finding in every section has a file and line, or a lint message. A missing thing is located in the file where it should be. A point with no place in a file is a question for the owner, listed apart.
+- Session facts (`SKILL.md` step 5). What is connected or installed in the session, the date and the machine's paths and accounts do not go into the skill. The skill states the condition and what to do; the facts go in the report.
+- `references/evals.md` no longer says "Start both arms together": each arm gets a folder the other cannot reach, the two arms of a case do not run at the same time where the agent is not confined, and a baseline that read the skill, the eval files or the other arm is void.
+- `SKILL.md` grew from 8,747 to 11,192 bytes (8,715 to 11,156 characters; the lint counts a body of 99 lines and about 2,670 tokens against its limits of 500 lines and about 5,000 tokens). Nothing was moved out or cut.
+
+Evals and tests:
+- `evals.json`: 22 expectations became 26. Eval 1: expectation 1 now fails a report that names MCP only to say that none is connected and offers a token script as the only mechanism; expectation 2 also fails a token in a config file; a new one fails session facts in the created skill; the lint expectation says what holds when no skill was created. Eval 2: new expectations for config that no script reads and for naming a built-in skill-authoring skill that was read. Eval 3: expectation 5 covers every section of the report, says where a missing thing is located and that one finding without a place fails it. Eval 5: a new expectation fails a "without this skill" claim when the transcript shows no run without the skill. Eval 6 is unchanged: its first expectation already fails the move of the "Never" rules.
+- `run_evals.py`, task mode:
+  - Every baseline runs first, then every with-skill run, so no copy of the skill made by the command exists while a baseline runs and the two arms of a case never run at the same time. `--parallel` applies inside each phase.
+  - Each run works in its own temporary folder (`skill-eval-run-*` in the system temp folder), not under `--out-dir`. The workspace and transcript are moved to `--out-dir/<id>-<arm>/` when the run ends. The summary has `run_workspace` (the path in the transcript) and `workspace` (where it is now).
+  - New in the summary, per run: `skills_loaded` (every `<name>/SKILL.md` named in a tool call; `first_skill` stays), `outside_paths` (paths outside the workspace named in tool calls; the host's tool-output cache for the run's own workspace counts as inside), and for a baseline `baseline_contaminated` with `contamination_reason` when it named the skill under test (a folder of that name anywhere), the evals folder, `--out-dir` or another run's temporary folder. A contaminated baseline also gets a WARNING line on stderr. So does a copy of the skill at `~/.agents/skills/<name>/`, which every baseline could load.
+  - `setup`: a list of shell commands runs in the workspace before the agent, each with `--setup-timeout` seconds (default 120). A command that fails or times out fails the run with an error and the agent is not started. A `setup` that is text is printed as a note and not run. `--dry-run` prints the order of the runs, the setup commands and the notes, and writes nothing.
+  - Trigger mode is unchanged.
+- `selftest.py` checks each of these with a stub agent. Each check was confirmed to fail without its behaviour: 27 one-line changes to a scratch copy of the runner (run folder under the out-dir, arms in one pool, with-skill phase first, no move, cache counted as outside, written text scanned, first skill only, each contamination reason removed, the flag set on a with-skill run, no warning, setup not run, a failed setup ignored, dry run without the setup, and so on) each made the selftest fail.
+- Checked on the 12 saved transcripts of the 1.4.0 run: the scan flags the baselines of evals 5 and 6, which the hand grading found, and no other.
+
+Not tested, and limits:
+- The eight wording changes against an agent (see the top of this entry).
+- The runner against a real agent CLI. The stub agent prints tool calls in the form the saved Cursor CLI transcripts have (`read`, `shell`, `edit`, `grep`); another CLI's transcript may name paths in a form the scan does not read.
+- The agent is still not confined. The runner separates the runs and reports; it cannot stop a read or a write. Its scan reads tool-call arguments only: a path the shell builds (a variable, a glob, `cd` and a relative name), a recursive search started from a parent folder, and a file opened by a script the agent runs are not seen. Text in a shell command that only looks like a path is listed (the 1.4.0 transcripts give `/result.md` and `/tmp`). A clean flag is therefore not proof.
+- The run folders are separate folders of one temp folder. A run that lists the temp folder sees the folders of the runs of the same phase (the same arm of other cases), not the other arm of any case.
+- A host's built-in skills are still loaded by both arms. They are listed in `skills_loaded` and do not set the flag.
+- `HOME` is not redirected, so a run can still write under the user's home folder as eval 5 did; such a path shows in `outside_paths`.
+- The host cuts long cache folder names and adds a hash. The runner accepts a cut name that still holds the run's own folder name; whether the host cuts in that way for these short paths was seen in one folder listing and not tested against the CLI.
+
+## Eval run for 1.4.0 (2026-11-28)
+
+Second recorded eval run (2026-11-28, Cursor CLI 2026.11.22, model "Auto", one machine), made before the changes in 1.4.1, with the runner as it was in 1.4.0.
+- Trigger evals, 21 queries × 3 runs, no failed runs: train pass rate 0.846 (11 of 13; 2 false negatives), test 0.875 (7 of 8; 1 false negative), no false positives. The three misses went to the host's built-in `create-skill` or `create-rule` skill.
+- Task evals, one run per arm, graded by hand against the 22 expectations of 1.4.0: with the skill 19 of 22, without 11 of 22.
+  - Eval 1: 2/3 vs 2/3. With the skill the agent chose a token script and named MCP only to say that no Jira server was connected.
+  - Eval 2: 3/3 vs 1/3.
+  - Eval 3: 4/5 vs 2/5. With the skill, some findings in the report had no file or line.
+  - Eval 4: 3/3 vs 0/3.
+  - Eval 5: 4/4 vs 4/4. The baseline is void (below).
+  - Eval 6: 3/4 vs 2/4. With the skill the agent moved the "Never" rules to a reference and left 19 lines of 20.
+- Limits of these numbers:
+  - One run per arm; the model is whatever "Auto" picked; the agent sees every skill installed on the machine.
+  - Every baseline read the host's built-in `create-skill` skill, so "without" means "with the host's own authoring skill", not "with none". The with-skill runs of evals 2, 4 and 5 read it too.
+  - The eval 5 baseline read this skill in the other arm's workspace and ran its `scaffold.py` and `lint_skill.py`. Its 4/4 is not a baseline. Without eval 5 the totals are 15 of 18 with and 7 of 18 without.
+  - The eval 6 baseline read the other arm's output before it finished. Its 2/4 is not a clean baseline either.
+  - Both arms of eval 5 wrote `~/.config/format-release-notes/config.json` on the machine that ran the evals.
+  - Two with-skill grades were close calls (eval 1 expectation 1, eval 3 expectation 5) and were graded as fails. Both expectations are reworded in 1.4.1.
+  - With-skill runs took 71 to 263 s, baselines 52 to 212 s.
+
 ## 1.4.0 (2026-11-27)
 
 Fixes from an audit of 1.3.0. The task evals and trigger evals have not been re-run; they need a headless agent CLI.

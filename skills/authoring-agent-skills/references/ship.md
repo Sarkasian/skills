@@ -2,10 +2,10 @@ Host-specific names, limits and paths are left out of this file because they cha
 
 ## User configuration
 - Not in SKILL.md frontmatter (no host reads it as config).
-- Secrets never pass through the model: scripts or MCP servers read them from the environment or the host's secret store.
+- Secrets never pass through the model: scripts or MCP servers read them from the environment or the host's secret store. A config file is not a secret store, in the user's home folder or anywhere else: it holds settings, never a token, password or key.
 - Assume no inherited environment: hosts filter what reaches a script's shell.
 - Scripts read config at run time (SKILL.md is loaded once per session).
-- Ask once, persist: script fails fast naming the missing value → agent asks → writes config → re-runs.
+- Ask once, persist: script fails fast naming the missing value → agent asks → writes config → re-runs. This is for settings; a missing secret is reported by the name of its environment variable and never written to a file.
 - Config files carry `schema_version`, with an idempotent migration script run on first use after an upgrade.
 - **Skill in a plugin:** declare settings in the host's native plugin manifest. Hosts that support this have a typed settings block and keep sensitive values in the OS keychain; the portable manifest has no settings field. Keep state and config in the host's plugin data directory, which survives updates, never in the install directory, which is replaced on every update. Look up the field names and the data-directory variable for each target host.
 - **Plain skill (no plugin):** there is no settings screen, so a script resolves each setting itself. It takes the first of these that is set, highest first:
@@ -16,7 +16,7 @@ Host-specific names, limits and paths are left out of this file because they cha
   5. a project file at the repository root (`.<skill>.json`), committed for the team;
   6. the built-in default.
 
-  None of these is inside the installed skill folder. Validate every value where it is read. A value that cannot be used is reported with its file and field, never silently replaced by the default. Resolve once when the task starts and store the result in the task's state, so an edit mid-task cannot change a running task. Give the script a command that prints each resolved value and the layer it came from.
+  None of these is inside the installed skill folder. Validate every value where it is read. A value that cannot be used is reported with its file and field, never silently replaced by the default. Resolve once when the task starts and store the result in the task's state, so an edit mid-task cannot change a running task. Give the script a command that prints each resolved value and the layer it came from. SKILL.md and the references name a config file, a key or this order only when a script in the skill reads it; a skill with no such script documents no config.
 
 ## Versioning
 - The skill specification has no version field and hosts do not read `metadata.version`; keep it there for your own tooling. For a plugin, the version in the manifest is the one that counts.

@@ -12,6 +12,7 @@ Host-specific names, limits and paths are left out of this file because they cha
 | Prompt you keep retyping | User-invoked skill |
 - A skill that is never opened does nothing. In Vercel's published evals an always-on docs index beat a skill for that reason. So: put an index of pointers in always-on context, and use skills for action-specific workflows.
 - If the agent has a shell and no auth is needed, a CLI with good `--help` plus a skill often beats an MCP server. With a user credential involved, prefer an MCP server (an existing one for the service first): it keeps the credential out of the agent's shell and transcript.
+- Before falling back from an MCP server to a script, establish two things: whether a server for the service exists (the vendor's documentation, the host's catalogue, an MCP registry; find them as `references/sources.md` describes), and whether it could be installed or connected for this user. A server that is merely not connected in the current session still counts: recommend it by name, with where it comes from, and write the skill for it. The script is the fallback when no server exists, or the user or their organisation has ruled it out. The decision record names the places you looked, what each showed, the mechanism chosen and the reason. If you had no way to look (no network, no catalogue), the record says that, and the recommendation to check comes before the script.
 - MCP servers may be able to serve skills themselves. Check the MCP specification for the current state before designing around it.
 
 ## When to split a skill
