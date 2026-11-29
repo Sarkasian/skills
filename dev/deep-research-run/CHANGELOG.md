@@ -2,6 +2,19 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## Eval run for 0.3.0 (2026-11-29)
+
+Cursor CLI 2026.11.22, model "Auto", one machine, 3 runs per case and arm, every run confined in a mount namespace (`run_evals.py --confine namespace`). No baseline read the skill. The baselines still get the account's own rules and plugins from the host.
+
+Cases 1, 2, 3, 5 and 6, 43 expectations. No session had a deep-research tool, so no pass was run and the pass procedure is still untested.
+
+- With the skill 115 of 129, without 72 of 129.
+- Weaknesses, not fixed in 0.3.0:
+  - Case 1 no. 12 and case 2 no. 10 (3 of 3 each): a statement that something is absent, and a conclusion the agent drew, are tagged `Confidence: high`.
+  - Case 3 no. 3 (2 of 3): one comparison bullet gives "the three pages above" as its source and no URL.
+- Case 5 no. 6 asked for `None.` under `## Passes`, while case 2 no. 7 and the skill ask for a `Not run:` line; the agent wrote `Not run:` every time. Case 5 no. 6 now takes either, as long as no pass is listed.
+- 21 expectations pass in both arms every time; they are kept as guards. Two baseline runs of case 1 finished their work in under two minutes, then hung until the time limit.
+
 ## 0.3.0 (2026-11-28)
 
 Not tagged. Fixes for every weakness the first eval run found (the entry below). The skill's trigger scope, its routes and its limits for a pass are unchanged. It is a minor version and not a patch because the result changes: a chat answer is shorter, `## Passes` has a new `Not run:` line, two kinds of claim can no longer be tagged high, and a reference gained a section. The evals have not been rerun with this version.

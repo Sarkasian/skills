@@ -794,11 +794,20 @@ with tempfile.TemporaryDirectory() as tmp:
     stub = t / "stub_agent.py"
     stub.write_text("import json\nprint(json.dumps({'type': 'system', 'model': 'stub'}))\n"
                     "print(json.dumps({'type': 'tool_call', 'subtype': 'started', 'tool_call': {'readToolCall': {'args': {'path': '/w/x/SKILL.md'}}}}))\n"
-                    "print(json.dumps({'type': 'result', 'result': 'done', 'usage': {}, 'is_error': False}))\n")
+                    "c = {'readToolCall': {'args': {'path': '/w/gone/SKILL.md'}}, 'toolCallId': '1'}\n"
+                    "print(json.dumps({'type': 'tool_call', 'subtype': 'started', 'tool_call': c}))\n"
+                    "c['readToolCall']['result'] = {'error': {'errorMessage': 'File not found'}}\n"
+                    "print(json.dumps({'type': 'tool_call', 'subtype': 'completed', 'tool_call': c}))\n"
+                    "print(json.dumps({'type': 'tool_call', 'subtype': 'started', 'tool_call': {'shellToolCall': {'args': {'command': 'grep -c /^$ a; echo //3'}}}}))\n"
+                    "for text in ('first', 'done'):\n"
+                    "    print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}))\n"
+                    "print(json.dumps({'type': 'result', 'result': 'firstdone', 'usage': {}, 'is_error': False}))\n")
     p = subprocess.run([sys.executable, str(DEV / "run_evals.py"), "task", "--skill", str(SKILL), "--out-dir", str(t / "task"),
                         "--ids", "3", "--confine", "none", "--agent-cmd", f'"{sys.executable}" "{stub}"'], capture_output=True, text=True)
     rows = {r["arm"]: r for r in json.loads(p.stdout)}
     assert p.returncode == 0 and set(rows) == {"with", "without"} and rows["with"]["first_skill"] == "x", p.stdout + p.stderr
+    assert "gone" not in rows["with"]["skills_loaded"], "a read that failed loaded no skill"  # result.md below: the last message only
+    assert not [x for x in rows["with"]["outside_paths"] if "^" in x or x.endswith("/3")], rows["with"]["outside_paths"]
     skills = {arm: Path(r["workspace"]) / ".agents" / "skills" for arm, r in rows.items()}
     assert (skills["with"] / SKILL.name / "SKILL.md").is_file() and not (skills["without"] / SKILL.name).exists()
     assert all((s / "changelog-writer" / "SKILL.md").is_file() for s in skills.values()), "fixture must be planted in both arms"

@@ -1,5 +1,23 @@
 # Changelog
 
+## Eval run for 1.4.1 (2026-11-29)
+
+Cursor CLI 2026.11.22, model "Auto", one machine, 3 runs per case and arm, every run confined in a mount namespace (`run_evals.py --confine namespace`). No baseline read the skill. The baselines still get the account's own rules and plugins from the host.
+
+6 cases, 26 expectations.
+
+- With the skill 72 of 78, without 32 of 78. Every baseline of cases 1 to 5 read the host's built-in skill-authoring skill, so the comparison is against that.
+- Weaknesses, not fixed in 1.4.1:
+  - Case 1, expectation 2 (3 of 3): the created skill has an MCP client config example with an `Authorization` header placeholder. The expectation did not say whether that counts as a token in a config file. It now says that it does: the example names the environment variable and has no field for the value.
+  - Case 2, expectation 4 (2 of 3): the skill names a settings order with a layer that no script reads.
+- 9 of the 26 expectations pass in both arms every time: case 1 no. 3 and 4, case 3 no. 3 and 4, case 5 no. 1 and 5, case 6 no. 2 and 4. They are kept as guards. The three lint expectations among them named no flag; they now name `--portable`, with which the three with-skill deploy skills of case 2 fail the lint (not an expectation of that case).
+- Four faults of `run_evals.py` showed and are fixed, each with a selftest check that fails without the fix:
+  - `skills_loaded` listed a skill whose read had failed. A failed read no longer counts.
+  - `result.md` held every message of the run, because the CLI's `result` joins them. It now holds the last message.
+  - A run that timed out lost its last message, and the error did not tell an agent that hung after its work from one still working. `result.md` now holds the last message and the error, and the error says when the last message came.
+  - `outside_paths` held text that is not a path (`/^$`, `//3`). Text with `^` or `$`, or that starts with `//`, is left out.
+- Not reproduced: in the first set of `atomic-decompose` runs each run folder held a second, older `ws-*` folder. The two later sets did not have it.
+
 ## 1.4.1 (2026-11-28)
 
 Fixes for the eight weaknesses the eval run of 1.4.0 showed (next entry), and for the way the eval runner let a baseline read the other arm: the runner now keeps the runs apart and, where the machine allows it, confines the agent. The evals have not been re-run with this wording: a run needs a headless agent CLI and costs money. So nothing here is shown to change what an agent does.

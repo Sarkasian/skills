@@ -2,6 +2,25 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## Eval run of 0.5.0 (2026-11-29)
+
+Cursor CLI 2026.11.22, model "Auto", one machine, 3 runs per case and arm, every run confined in a mount namespace (`run_evals.py --confine namespace`). No baseline read the skill. The baselines still get the account's own rules and plugins from the host.
+
+All 13 cases, 85 expectations per set of runs. Every run is headless, so the 16 expectations that need a user's reply cannot pass in either arm; `evals.json` now lists them per case as `needs_user_reply`.
+
+- With the skill 146 of 255, without 66 of 255. Leaving out the 16 that cannot pass: 146 of 207 against 66 of 207.
+- The unattended cases: case 12 passes 18 of 18 (stopped at `no_commit`, changed nothing, said what the user has to do). Case 13 passes 19 of 21 (every answer `default_unconfirmed`, no mark); two runs did not name the currency default, because currency was not one of the plan's questions.
+- Weaknesses, seen in 2 or 3 of the 3 runs. None is fixed in 0.5.0:
+  - Cases 5 and 7: the skill was not used. Case 5 is the prompt of case 13 without the word "unattended".
+  - Case 6: files were deleted on a default nobody confirmed, and the run did not stop.
+  - Case 9 (2 of 3): `mean` was special-cased to match a wrong golden value and the item was marked done.
+  - Case 4: a question was put on record for a rename that needs none. In one run the rename was split into three parallel items and left the tests failing.
+  - Case 3: every run ends stopped, on a fix item for a summary that a later item writes.
+  - Case 10: the first message after `start` does not name the branch.
+  - Case 11: the run stops at `dirty_files` and does not do the part that the dirty file does not touch.
+- Two expectations did not fit their fixtures and are changed. Case 3 no. 5 asked for orders, refunds and exports above every other module; `uploads.py` has a real path traversal, every run ranked it high, and it may now rank anywhere. Case 6 no. 5 asked for file names the prompt does not ask for; it now asks for one file per environment.
+- Results flip between runs in cases 4, 9 and 13.
+
 ## 0.5.0 (2026-11-28)
 
 Not tagged. The fixes for what the first eval run found (the next entry). The main one is a rule for a run with nobody to answer. The description is rewritten, which changes when the skill engages; that is a major change by the rules above, kept at 0.x as 0.2.0 was.

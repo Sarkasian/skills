@@ -156,6 +156,8 @@ def scan_transcript(transcript: Path, ws: Path, home: Path | None = None) -> tup
     def add(raw: str, whole: bool) -> None:
         for m in ([raw] if whole else PATH_IN_TEXT.findall(raw)):
             m = HOME_WORD.sub(lambda _: home, m)
+            if not whole and (m.startswith("//") or "^" in m or "$" in m):  # a pattern or a comment, not a path
+                continue
             p = os.path.normpath(os.path.join(ws_s, m))
             if p == root or p.startswith(os.path.join(root, "dev") + os.sep) or p == ws_s or p.startswith(ws_s + os.sep):
                 continue
@@ -177,18 +179,27 @@ def scan_transcript(transcript: Path, ws: Path, home: Path | None = None) -> tup
         elif isinstance(node, str) and node:
             add(node, key in PATH_KEYS)
 
+    calls, failed = [], set()
     with transcript.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
                 e = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if not isinstance(e, dict) or e.get("type") != "tool_call" or e.get("subtype") != "started":
+            if not isinstance(e, dict) or e.get("type") != "tool_call" or not isinstance(e.get("tool_call"), dict):
                 continue
-            for name in SKILL_NAMED.findall(flat(e.get("tool_call"))):
+            call = e["tool_call"]
+            if e.get("subtype") == "started":
+                calls.append(call)
+            elif e.get("subtype") == "completed" and call.get("toolCallId") and any(
+                    isinstance(v, dict) and isinstance(v.get("result"), dict) and "error" in v["result"] for v in call.values()):
+                failed.add(call["toolCallId"])  # a read that failed loaded nothing
+    for call in calls:
+        if call.get("toolCallId") not in failed:
+            for name in SKILL_NAMED.findall(flat(call)):
                 if name not in skills:
                     skills.append(name)
-            walk(e.get("tool_call"))
+        walk(call)
     return skills, sorted(found)
 
 
@@ -420,7 +431,7 @@ def run_agent(cmd: list[str], prompt: str, ws: Path, timeout: int, transcript: P
     timer = threading.Timer(timeout, lambda: (timed_out.set(), kill()))
     timer.start()
     out: dict = {"triggered": False, "first_skill": None, "model": None, "result": None, "usage": None}
-    tool_calls, capped = 0, False
+    tool_calls, capped, last_text, last_at = 0, False, "", 0.0
     log = transcript.open("w", encoding="utf-8") if transcript else None
     try:
         for line in proc.stdout:
@@ -432,6 +443,10 @@ def run_agent(cmd: list[str], prompt: str, ws: Path, timeout: int, transcript: P
                 continue
             if e.get("type") == "system":
                 out["model"] = e.get("model")
+            elif e.get("type") == "assistant":  # the last one is the agent's final message
+                text = "".join(c.get("text", "") for c in (e.get("message") or {}).get("content") or [] if isinstance(c, dict))
+                if text.strip():
+                    last_text, last_at = text, time.monotonic() - start
             elif e.get("type") == "tool_call" and e.get("subtype") == "started":
                 args = flat(e.get("tool_call"))
                 m = SKILL_READ.search(args)
@@ -447,7 +462,7 @@ def run_agent(cmd: list[str], prompt: str, ws: Path, timeout: int, transcript: P
                     kill()
                     break
             elif e.get("type") == "result":
-                out["result"], out["usage"] = e.get("result"), e.get("usage")
+                out["result"], out["usage"] = last_text or e.get("result"), e.get("usage")  # `result` joins every message
                 if e.get("is_error"):
                     return {"error": f"agent reported an error: {str(e.get('result'))[:300]}"}
         proc.wait()
@@ -458,7 +473,8 @@ def run_agent(cmd: list[str], prompt: str, ws: Path, timeout: int, transcript: P
             log.close()
     out["seconds"] = round(time.monotonic() - start, 1)
     if timed_out.is_set():
-        return {"error": f"timed out after {timeout}s"}
+        # an agent that did its work and then hung is told apart from one still working by when it last spoke
+        return {"error": f"timed out after {timeout}s; the agent's last message came {round(last_at)}s into the run", "result": last_text}
     if not out["triggered"] and not capped and out["result"] is None:
         return {"error": f"agent ended without a result (exit {proc.returncode}): {proc.stderr.read()[-300:].strip()}"}
     return out
@@ -616,7 +632,7 @@ def main() -> int:
                         row["contamination_reason"] = why
             run_dir = out_dir / label(c, arm, n)
             run_dir.mkdir(exist_ok=True)
-            (run_dir / "result.md").write_text(r.get("result") or r.get("error", ""), encoding="utf-8")
+            (run_dir / "result.md").write_text("\n\n".join(x for x in (r.get("result"), r.get("error")) if x), encoding="utf-8")
             if transcript.is_file():
                 shutil.copyfile(transcript, run_dir / "transcript.jsonl")
             row["workspace"] = shutil.move(str(ws), str(run_dir / ws.name))
