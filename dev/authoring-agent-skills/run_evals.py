@@ -392,6 +392,10 @@ def make_workspace(parent: Path, skill: Path | None, files: list[str], evals_dir
     for f in files:  # paths in evals.json are relative to the folder that holds evals/
         src = evals_dir.parent / f
         if "fixture-skills" in src.parts:  # stored as SKILL.fixture.md so installers do not offer it
+            if src.name == "SKILL.fixture.md":  # a case may name the file; the skill is its folder
+                src = src.parent
+            if src.name == "SKILL.fixture.md":  # a case may name the file; the skill is its folder
+                src = src.parent
             dst = ws / ".agents" / "skills" / src.name
             shutil.copytree(src, dst)
             (dst / "SKILL.fixture.md").rename(dst / "SKILL.md")
