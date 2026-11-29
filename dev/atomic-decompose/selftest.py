@@ -1662,13 +1662,14 @@ def test_a_check_with_a_search_fails_on_a_leftover():
         print("NOTE [E3] the check `<tests> && ! grep -rn ...` is run as its cmd.exe form: Windows runs a check "
               "in cmd.exe, where `!` is not a command")
         search = "(findstr /n base mod.py test_mod.py && exit 1 || exit 0)"
-    t, _ = start(root, [item("Rename base to core", ["mod.py", "test_mod.py"], check_cmd=[f"{TEST} && {search}"])])
+    t, _ = start(root, [item("Rename base to kernel", ["mod.py", "test_mod.py"], check_cmd=[f"{TEST} && {search}"])])
     append(os.path.join(root, "mod.py"), "#\n")
     err = refused("check_failed", 1, "done", "1", "--task", t)
     check("mod.py:1:def base" in err, f"[E3] the tests pass and the search still fails the check on a leftover: {err}")
     for name in ("mod.py", "test_mod.py"):
-        write(os.path.join(root, name), read(os.path.join(root, name), "rb").replace(b"base", b"core")
-              .replace(b"Base", b"Core"))
+        # a new name of another length: with the same size and the same second, Python would run the old .pyc
+        write(os.path.join(root, name), read(os.path.join(root, name), "rb").replace(b"base", b"kernel")
+              .replace(b"Base", b"Kernel"))
     out, _ = run("done", "1", "--task", t)
     check(out["status"] == "done", "[E3] with no leftover the same check passes")
     check("&& ! grep -rn" in read(os.path.join(os.path.dirname(C.REPORT_DOC), "..", "SKILL.md")),
