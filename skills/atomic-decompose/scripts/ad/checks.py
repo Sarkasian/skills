@@ -31,9 +31,11 @@ def check_unrunnable(command, exit_code, log_text):
     """Why `command` could not run at all (so its exit code judges the command, not the work), else None."""
     # ponytail: plain text matches on the log; a test that prints `command not found` itself reads as broken.
     # Upgrade path: run the command's first word through `shutil.which` before the check.
-    if exit_code in (126, 127):
+    # cmd.exe on Windows exits 1 (9009 from a batch file) for a missing command, and says so in the system's language:
+    # only the English text is matched here, so on another language a missing command reads as a failed check.
+    if exit_code in (126, 127, 9009):
         return f"the shell could not run it (exit {exit_code})"
-    for text in ("command not found", "can't open file"):
+    for text in ("command not found", "can't open file", "is not recognized as an internal or external command"):
         if text in log_text:
             return f"the log says {text!r}"
     m = re.search(r"(?:^|\s)-m\s+([\w.]+)", command)

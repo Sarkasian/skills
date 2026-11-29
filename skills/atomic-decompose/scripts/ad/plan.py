@@ -96,8 +96,9 @@ def plan_problems(st):
             if norm == ".":
                 probs.append(f"{name}: file {f!r} is the whole root; name the files or folders the item changes")
                 continue
-            if not f or os.path.isabs(f) or norm == ".." or norm.startswith("../") or "/../" in f \
-                    or f.split("/")[0] in (TASK_DIR, ".git"):
+            # On Windows `/x` is not absolute to Python 3.13, and `C:x` is not absolute to any; neither is in the root
+            if not f or f.startswith("/") or os.path.isabs(f) or os.path.splitdrive(f)[0] or norm == ".." \
+                    or norm.startswith("../") or "/../" in f or f.split("/")[0] in (TASK_DIR, ".git"):
                 probs.append(f"{name}: file {f!r} must be a path inside the root, not under .git/ or {TASK_DIR}/")
         for c in it["covers"]:
             if c not in reqs:

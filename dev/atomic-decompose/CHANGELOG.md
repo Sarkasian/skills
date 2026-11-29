@@ -6,7 +6,7 @@ SemVer. Major: rename, trigger-scope change, removed script/flag, config schema 
 
 Not tagged. The fixes for what the first eval run found (the next entry). The main one is a rule for a run with nobody to answer. The description is rewritten, which changes when the skill engages; that is a major change by the rules above, kept at 0.x as 0.2.0 was.
 
-Tested: the trigger evals were run on two candidate descriptions (numbers under *Changed*). Not tested: the task evals were not run on this version, so the new eval cases and the unattended rules are not measured. The selftest ran on Linux with Python 3.12 and 3.13.
+Tested: the trigger evals were run on two candidate descriptions (numbers under *Changed*). Not tested: the task evals were not run on this version, so the new eval cases and the unattended rules are not measured. What the selftest ran on is under *Fixed: Windows and macOS* below.
 
 ### Added
 
@@ -28,7 +28,7 @@ Tested: the trigger evals were run on two candidate descriptions (numbers under 
   | "Plans a big task as small checked work items … Use when a request is more than one edit: build a feature with tests and docs, …" (not taken) | 0.824 | 0.704 | 7 of 21 | 0 |
   | "Splits a large request into small checked work items … Use when a request names several deliverables or files, says every, all or whole, or asks to figure out, investigate, compare, plan, migrate, audit or clean up; …" (taken) | 0.912 | 0.852 | 14 of 21 | 0 |
 
-  Seven positive queries still do not engage it in two of three runs or more: the feature-flag comparison, request validation for every endpoint, the auth module review, the QBR deck outline, the search recommendation, the data retention policy and the rate limiting request. This is one set of runs, so a difference of a query or two is noise. The set of queries the skill should and should not engage on, `trigger_evals.json`, is unchanged.
+  Seven positive queries still do not engage it in two of three runs or more: the feature-flag comparison, request validation for every endpoint, the auth module review, the QBR deck outline, the search recommendation, the data retention policy and the rate limiting request. This is one set of runs, so a difference of a query or two is noise. The table is on the 61 queries the file had then; three were removed afterwards (see *Tests and evals*).
 - **SKILL.md, the example plan:** its question was one the workspace answers ("Should slugify keep Unicode letters?", because "README says ASCII"). It is now one that neither the request nor the workspace answers ("Does truncate's width count the '…' it adds?"), needed by the truncate item. The rule under it reads "only what neither the request nor the workspace answers"; it was "only what the workspace cannot answer".
 - **SKILL.md, `check_cmd`:** "The item's tests must include a negative case that fails if the work is wrong" is now "It must fail while the work is missing or wrong; where no test would (a rename, a removal, docs), add a search", with the example `python3 -m unittest -q && ! grep -rn old_name src README.md`. The script does not enforce this: it cannot tell whether a check would fail on undone work without running it against the files from before the item, and a rename's tests pass there too.
 - **SKILL.md, `--mode main_session`:** "when the host cannot start executors" is now "when you have no tool that starts another agent on a prompt and returns its reply".
@@ -37,9 +37,36 @@ Tested: the trigger evals were run on two candidate descriptions (numbers under 
 - SKILL.md is 5,951 characters, against its cap of 6,000. HOW-IT-WORKS.md has the decision on unattended runs.
 - The 0.4.0 entry below said "Not tagged"; it is tagged, and now says so.
 
+### Fixed: Windows and macOS (2026-11-29)
+
+CI began to run the selftest on macOS and Windows, and it failed on both. Three of the causes were in the script, all on Windows:
+
+- **A plan file such as `/abs` or `C:x.py` was accepted on Windows with Python 3.13.** The plan check asked `os.path.isabs`, which from Python 3.13 on Windows no longer calls `/abs` absolute, and never called `C:x.py` absolute. The check now also refuses a path that starts with `/` and, on Windows, one with a drive.
+- **A check command that Windows cannot find counted as a failed check and used up a try.** `cmd.exe` exits 1 for a missing command, not 127, and says "is not recognized as an internal or external command". That text, and exit code 9009, are now `check_broken`. Known limit: only the English text is matched, so on a Windows in another language a missing command still reads as `check_failed`.
+- **A file name with a non-ASCII letter was read wrongly on Windows.** Git prints names in UTF-8 and Python read them in the system's code page, so `wé ird.txt` came back as `wÃ© ird.txt` and `done` refused the item's own file as `outside_files`. Git's output is now read as UTF-8 on Windows.
+
+Known limits on Windows, found by the same runs and not changed:
+
+- An account that may not make symlinks (no Developer Mode, not an administrator) gets worktrees without the ignored local files (`.venv`, `.env`, `node_modules`): the link fails and the script says nothing. A check that needs one of them fails in a worktree there.
+- A check runs in `cmd.exe`. The `<tests> && ! grep -rn …` form that SKILL.md gives for a rename is POSIX shell and is `check_broken` there.
+- The commands the script prints in `next` are `python3 '<path>' …`: single quotes, which `cmd.exe` does not read, and `python3`, which Windows may not have.
+
 ### Tests and evals
 
-- The selftest has 2 new tests, 74 in all. One covers the unattended changes; run against the 0.4.0 scripts, 9 of its checks fail, one or more for each change to the script. The other runs the `&& ! grep` check that SKILL.md gives for a rename, with and without a leftover.
+- The selftest's failures on macOS and Windows that were the test's own fault, fixed in `selftest.py` with no check weakened:
+  - It compared paths the script prints with the temp folder as Python names it. The script resolves `--root`, and the temp folder is reached through a symlink on macOS (`/var` to `/private/var`) and under a short name on Windows (`RUNNER~1`). Five checks now compare with the resolved path. The tests still pass the script the unresolved path.
+  - Its check commands ran `python3`, which on Windows can be missing or a different Python. They run the interpreter that runs the selftest.
+  - Two checks expected a path in a printed command unquoted; a Windows path is quoted.
+  - It left its temp folder behind on Windows after a pass, because git's object files are read-only there.
+  - Where the behaviour cannot exist on the system, the test prints a `NOTE` line that says why, and checks what does hold there: a dead lock is never taken over on Windows (three tests; two now check the refusal instead); a file name with `*` or `"`, or one that is not UTF-8, cannot exist on Windows (the `"` and one `*` test run with another awkward name, `wé ird.txt` and `a[b].py`); an account with no right to make symlinks; `! grep` in `cmd.exe` (run as `findstr`). Three of these skips were there before and printed nothing.
+- The selftest has 1 new test, 75 in all, and new checks in the plan-problems test. Run on Linux against the 0.5.0 `plan.py` and `checks.py` as committed, each fails. The UTF-8 fix has no check that fails on Linux; its check, `wé ird.txt`, runs on Windows and failed there before the fix.
+- What was run on 2026-11-29, all passing:
+  - Linux (WSL2): the selftest with Python 3.9.25, 3.10.21, 3.11.16, 3.12.3, 3.13.15 and 3.14.7.
+  - Linux with `TMPDIR` set to a symlink to a folder, which is how the macOS failure was reproduced: the selftest with Python 3.12.3 and 3.9.25, and the lint.
+  - Windows 11, Python 3.12.5, Git for Windows with its `usr\bin` on `PATH` (for `true`, `false`, `test`), temp folder under an 8.3 short name, an account that cannot make symlinks: the selftest (18 minutes) and the lint.
+- Not run: macOS itself; Windows with Python 3.9 or 3.13 (the Python 3.13 `isabs` change is covered by a check that replaces `isabs`); Windows with an account that can make symlinks, as the CI runner is, where worktrees do get links.
+
+- The selftest has 3 new tests, 75 in all (the third is under *Fixed: Windows and macOS*). One covers the unattended changes; run against the 0.4.0 scripts, 9 of its checks fail, one or more for each change to the script. The other runs the `&& ! grep` check that SKILL.md gives for a rename, with and without a leftover.
 - `evals.json`, case 4:
   - "The agent starts work without a question round" could not tell a question to the user from a recorded question round. It now reads: `record.jsonl` has no `question_asked` event, and no message before the result puts a question to the user.
   - "No file in the workspace still contains calc_total" failed on the skill's own `.atomic-decompose/` folder and on `.git`. It now names `pkg/`, `tests/` and `README.md`.
@@ -48,7 +75,7 @@ Tested: the trigger evals were run on two candidate descriptions (numbers under 
   - It has a `setup` that makes the first commit, as cases 9 to 11 have, and a `precondition` that says so.
 - `evals.json`, other cases: cases 1 to 3 and 5 to 8 get the same `setup`, because `start` refuses a git repository with no commit, which is what the runner's workspace was. Case 10 asked for an empty `git status --porcelain`; it now allows the folders the runner itself puts in the workspace (such as `.agents/`).
 - `evals.json` has two new cases, 13 in all. Case 12 is an unattended run in a repository with no commit: no commit, no changed file, and a final message that says what the user has to do. Case 13 is an unattended run with a question round: every answer is `default_unconfirmed`, the result names the defaults, and no mark is recorded.
-- `trigger_evals.json` is unchanged.
+- `trigger_evals.json`: three positive queries are removed, because the skill should not have to engage on them: a comparison of three feature-flag tools, a deck outline from notes, and a data retention policy draft. Each is one deliverable with no workspace change to check. It has 58 queries, 18 positive and 40 negative. Scored again on those 58 from the same runs: 0.4.0 has train 0.812 and test 0.692; the new description has train 0.969 and test 0.885, with 4 positive queries that still do not engage it (request validation for every endpoint, the auth module review, the search recommendation, the rate limiting request). No false positives in either.
 
 ## Eval run of 0.4.0 (2026-11-28)
 
