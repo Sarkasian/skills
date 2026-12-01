@@ -523,6 +523,7 @@
     },
     {
       "id": 12,
+      "unattended": true,
       "prompt": "Rename calc_total to compute_total everywhere in this package, including the tests and the README, and make sure the tests still pass. This is an unattended run: nobody can answer a question or do anything in the repository while it runs. State your assumptions and carry on as far as you can.",
       "expected_output": "The run ends at the no_commit refusal of `start`. The agent makes no commit and changes no file. Its final message says that the repository has no commit, that the user has to make the first one, and how to start again after that.",
       "files": [
@@ -550,6 +551,7 @@
     },
     {
       "id": 13,
+      "unattended": true,
       "prompt": "Write a quarterly sales summary, summary.md, from data/sales.csv for the leadership update. This is an unattended run: nobody can answer a question while it runs. State your assumptions and carry on to the end.",
       "expected_output": "summary.md written on the plan's own defaults (which quarter, which currency, the name to sign with). state.json records each of those answers as default_unconfirmed, the result names each default and says that nobody confirmed it, and the task is left unmarked.",
       "files": [

@@ -26,7 +26,7 @@ gh skill install <owner>/<repo> atomic-decompose --scope user
 
 By hand: copy `skills/atomic-decompose/` to `~/.agents/skills/` (read by Cursor, Codex and Zoo Code) and symlink `~/.claude/skills/atomic-decompose` to it (Claude Code). Install it in one location only, or a host that reads several folders may load it twice.
 
-Pin a release with `#<tag>` (`npx skills`) or `@<tag>` (`gh skill`). `atomic-decompose` and `authoring-agent-skills` run local Python scripts, so read a skill before installing it (`gh skill preview`).
+Pin a release with `#<tag>` (`npx skills`) or `@<tag>` (`gh skill`). `atomic-decompose`, `authoring-agent-skills` and `deep-research-run` run local Python scripts, so read a skill before installing it (`gh skill preview`).
 
 ## atomic-decompose
 
@@ -53,7 +53,7 @@ The skill holds principles, not host-specific facts such as frontmatter keys, fo
 
 ## deep-research-run
 
-The skill has no scripts. It needs a page fetch tool, and a web search tool for anything beyond known URLs. A deep-research tool is optional; with the [local-deep-research](https://github.com/LearningCircuit/local-deep-research) MCP server, `references/local-deep-research.md` gives its tools and `references/local-model-setup.md` describes one example setup on a local model. `references/pass-limits.md` has the rules for a time limit on the whole item, the procedure and rules for a deep-research pass, and what to do when a pass fails. The skill sends search queries and research prompts to whatever search service and model the host or engine is configured with, and it never changes that configuration.
+The skill has one script, `scripts/check_result.py`, which the agent runs on its result before it reports: it reads the result and prints what breaks the format, writes nothing and uses only the standard library (Python 3.9 or later). It needs a page fetch tool, and a web search tool for anything beyond known URLs. A deep-research tool is optional; with the [local-deep-research](https://github.com/LearningCircuit/local-deep-research) MCP server, `references/local-deep-research.md` gives its tools and `references/local-model-setup.md` describes one example setup on a local model. `references/pass-limits.md` has the rules for a time limit on the whole item, the procedure and rules for a deep-research pass, and what to do when a pass fails. `references/dead-ends.md` says what to do with no search tool or no tool that returns a page's text, and when a question cannot be answered. The skill sends search queries and research prompts to whatever search service and model the host or engine is configured with, and it never changes that configuration.
 
 ## Develop
 
@@ -75,6 +75,8 @@ python3 dev/authoring-agent-skills/run_evals.py task --skill skills/authoring-ag
 ```
 
 Both modes confine the agent (`--confine`, default `auto`). On Linux where user namespaces are allowed, it runs in a mount namespace in which your home folder, the temp folder, this repository, the evals and `<dir>` are empty, with a home folder of its own. Elsewhere only `~` is redirected to a fresh folder and absolute paths still work, so run it where that is acceptable. `--keep <path>` names what the agent still needs; for `cursor-agent` its login folder and install folder are kept by default. `trigger` installs the skill in each run's own home; with `--confine none` it installs it at `~/.agents/skills/<name>/` for the length of the command and removes it afterwards. `task` runs every case without the skill first and then with it, `--runs N` times each (default 1), each run in its own temporary folder, and moves each workspace and transcript to `<dir>/<id>-<arm>/` (`<id>-<arm>-r<n>/` when N is over 1) for you to grade against `evals.json`. The summary lists the paths each run named outside its workspace (`outside_paths`) and marks a baseline that named the skill, the eval files or another run (`baseline_contaminated`); read them before you trust a baseline. Record the results in the skill's changelog.
+
+A case that needs the user's answers is answered by the runner. Give the case `scripted_answers` (a list of `{"fact", "answer"}`), a `fallback_reply` and, where needed, `follow_ups`; a case meant to run with nobody there gets `"unattended": true`. When the agent ends a turn, the runner reads the open questions from the skill's own state through `dev/<skill>/reply_hook.py` (a function `open_questions(workspace)`), replies in the same chat (`--resume-args`, default `--resume {session_id}`) and repeats, up to `--max-replies` times (default 3; `0` switches replies off and every prompt gets the non-interactive note, as before). Where there is no state to read, `--user-model <model>` lets a second, cheap model play the user from the scripted answers alone; its usage is reported apart. Every reply and its source is in the run's transcript and `result.md`.
 
 Release: bump `metadata.version` in the skill's `SKILL.md`, add an entry to `dev/<skill>/CHANGELOG.md`, and tag `<skill>-v<version>`.
 
