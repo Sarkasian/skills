@@ -1041,6 +1041,7 @@ with tempfile.TemporaryDirectory() as tmp:
     code, plan, stderr, seen = task("runs2", "--ids", "3", "--runs", "2", "--dry-run", "--confine", "none")
     assert plan["would_run"] == ["3-without-r1", "3-without-r2", "3-with-r1", "3-with-r2"], plan
     assert task("runs2", "--ids", "3", "--dry-run", "--confine", "none")[1]["would_run"] == ["3-without", "3-with"], "one run each when --runs is not given"
+    assert task("runs2", "--ids", "3", "--arm", "with", "--dry-run", "--confine", "none")[1]["would_run"] == ["3-with"], "--arm with runs no baseline"
     assert task("runs2", "--runs", "0", "--confine", "none")[0] == 2 and not (t / "runs2").exists()
 
     # a baseline that names the skill under test, the evals folder or another run's folder is flagged, each with its reason

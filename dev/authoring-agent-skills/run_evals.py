@@ -125,7 +125,7 @@ Usage:
   python3 dev/authoring-agent-skills/run_evals.py task --skill skills/<name> --out-dir DIR [--ids 1,3] [--runs 1]
 Common flags: --evals-dir DIR (default dev/<name>/evals), --parallel N (default 4), --timeout SECONDS,
   --model NAME, --agent-cmd "..." (default "cursor-agent"), --confine auto|namespace|home|none, --keep PATH,
-  task only: --max-replies N, --reply-hook FILE, --user-model NAME, --resume-args "...", --run-timeout SECONDS,
+  task only: --arm both|without|with, --max-replies N, --reply-hook FILE, --user-model NAME, --resume-args "...", --run-timeout SECONDS,
   --dry-run (print the planned runs in their order, the agent command, the confinement with the hidden folders
   and the kept paths and, for task, the setup commands and notes and what is set for replies; it makes the namespace probe, starts no agent
   and writes nothing).
@@ -693,6 +693,8 @@ def main() -> int:
     ap.add_argument("--out-dir", type=Path, help="task: folder the workspaces and transcripts are moved to after each run")
     ap.add_argument("--runs", type=int, help="runs of each query (trigger, default 3) or of each arm of each case (task, default 1)")
     ap.add_argument("--ids", help="task: comma-separated case ids (default all)")
+    ap.add_argument("--arm", choices=("both", "without", "with"), default="both",
+                    help="task: run only one arm, for a rerun where the other arm's saved runs still hold (default both)")
     ap.add_argument("--parallel", type=int, default=4, help="runs at a time; task: within the baseline phase and within the with-skill phase")
     ap.add_argument("--timeout", type=int)
     ap.add_argument("--setup-timeout", type=int, default=120, help="task: seconds for each setup command of a case")
@@ -820,7 +822,7 @@ def main() -> int:
         return f"{c['id']}-{arm}" + (f"-r{n}" if a.runs > 1 else "")
 
     # every baseline first, of every case and every repeat: see the docstring
-    jobs = [(c, arm, n) for arm in ("without", "with") for c in cases for n in range(1, a.runs + 1)]
+    jobs = [(c, arm, n) for arm in ("without", "with") if a.arm in ("both", arm) for c in cases for n in range(1, a.runs + 1)]
     if a.dry_run:
         print(json.dumps({"would_run": [label(*j) for j in jobs], "command": [*base, *model, "--force", "--sandbox", "enabled", "<prompt>"],
                           "replies": {"max": a.max_replies, "cases": answered, "hook": str(hook_file) if hook else None,
