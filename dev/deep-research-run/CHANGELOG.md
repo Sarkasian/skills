@@ -29,6 +29,15 @@ Confirming run of the first amendments, the same day: cases 1 to 3, 2 runs each,
 
 What was amended after the confirming run is marked "second amendment" in the entry below. It has not been rerun.
 
+Second confirming run, same day, after the second amendment (an absence or contrast gets a bullet of its own; `stated-no-absence`): cases 1 and 3 twice, case 2 once, with the skill, 77 expectations.
+
+- 67 of 69. High bullets that carry an absence or contrast: 7, of which the quotation states 6 (about 11 and 2 in the first confirming run). Seven absences were written as medium bullets of their own. No filler bullet, no sourced claim downgraded, no quotation invented (75 quoted parts, all on pages read), no edit after the last exit 0.
+- Failed: case 3 no. 12 once ("gets a 429 … rather than being delayed" at high; the quotation says nothing about delay and passes the script because it holds a "no"), and case 1 no. 15 once (a note on the agent's own work turned into an open-thread question after `thread-no-question`, though the message says to remove it).
+- `stated-no-absence` fired 4 times: 2 right, 2 on claims the page does state (once the quotation was the right sentence and has no word of denial, once the agent had quoted another sentence). For both the agent weakened the claim instead of quoting the sentence.
+- Cost of the rule: both runs of case 1 leave out "built in, no extension needed" rather than state it at medium; one run of case 3 is 25 one-fact bullets and lost a true contrast and a conclusion from medium bullets.
+
+Known limits, not worked on further in this version: a word of denial anywhere in the quotation satisfies the script, so it passes a contrast the quotation does not hold and flags one that the page states in other words; an agent may drop or weaken a flagged claim instead of quoting the page, whatever the message says. The script narrows the fault; the grader still has to read each high absence against its quotation.
+
 ## 0.4.0 (2026-12-01)
 
 Not tagged. The skill now has a script that checks the result, and the agent must run it before it reports. It is a minor version: a new script, a new optional field (`Stated:`) and a new reference; the trigger scope, the routes and the limits for a pass are unchanged. The first form of this version was evaluated (the entry above) and then amended for what that run showed; the amendments are marked below. A confirming run of the amendments showed that the side effects were gone and that absences still passed as `high`, so the rule for them was changed again (marked "second amendment"). That form has not been rerun.

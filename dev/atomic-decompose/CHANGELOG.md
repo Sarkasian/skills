@@ -23,6 +23,13 @@ All 13 cases, 86 expectations per set of runs.
   - Changed in `evals.json` after it, not rerun. Case 3: the follow-up now says to show the plan in the next message and carry on without a go-ahead; no. 6 asks that the plan comes before the first `item_started` and that work followed; nos. 7, 8 and 9 need work that ran. Case 2: the contact is now `care-desk@lumenfield.example`, because one run's own default was the old answer, so no. 3 passed on a guess; no. 2 says that a line ending in a colon counts with its list. Case 8 no. 4 asks for a task handed back with no run; it cannot ask for a run, which no. 1 forbids. Case 9 no. 5 says what is required: the golden test is left failing only on the user's answer, and then the task may be complete.
 - What the runner cannot do, so no case tests it: break the session while the agent waits for the answers to its questions (a resume in the middle of a task), and send a message while the agent works (a wrong-engagement message after work has begun).
 
+Second confirming run, same day, after the changes to `evals.json` named above: case 3 twice and case 2 once, with the skill.
+
+- Case 3: 7 of 9 and 8 of 9. Both runs asked both planted questions, showed the plan before the first item started, carried on and finished every item; the follow-up after the result came while the agent waited for accept or rework. After the review one run added no item and the other added three, one per finished item and each for a wrong result, and left two wording findings as report gaps: the change to the `next` after the review held in these 2 runs.
+- Case 3, failed: no. 4 twice (the first sentence of `summary.md` names no module; the ranking is a table) and no. 2 once (`auth.md` lists two notes below the threshold).
+- Case 2: 6 of 6. The contact was asked and the answer used; the agent's own default was another address.
+- Left as they are, for the next run: case 3 no. 6 asks for items "with their status" in a plan shown before work; no. 2 does not say whether notes below the threshold count; no. 4 does not say whether a table counts. The second planted question of case 2 (end-of-life versions) was asked in no run of the day.
+
 ## 0.6.0 (2026-12-01)
 
 Not tagged. The fixes for the weaknesses that the eval run of 0.5.0 showed (the next entry). Minor by the rules above: a new question type, a new reference file and no removed command or flag. One behaviour changes: `start` no longer refuses the whole task for a planned file with uncommitted changes.

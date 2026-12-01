@@ -28,6 +28,14 @@ Confirming run, same day, with 1.5.0 as amended after the run above: cases 1 and
   - No. 2 (0 of 2): the report gives the host's switch and not where it was looked up, though both agents had fetched the host's page on skills. The expectation graded the report's wording; the transcript now counts as evidence, and step 10 asks for the place.
   - No. 5 (1 of 2): run 1 read the built-in `create-skill` and did not name it. Step 10 now asks for it; case 1 gets the same expectation.
 
+Second confirming run, same day, after the config check went by sources and step 10 got the `Config check` section: case 2 three times and case 1 once, with the skill, 29 expectations (case 1 has 5, case 2 has 7).
+
+- Case 1: 5 of 5. The config example has `"Authorization": "Basic ${env:...}"`, the setup help is enough to connect, and the report holds the output of `config_check.py`.
+- Case 2: 5 of 7, 6 of 7 and 6 of 7 (3 of 7 and 4 of 7 in the first confirming run). In all three skills the resolver reads every source the docs name, the plan included, in the documented order: the fault of the first confirming run is gone.
+- Case 2, failed: no. 6 in all 3 runs. Each report has the command and a list of sources in order; none has the output (several hundred lines of JSON, which each agent saved to a file or pointed at), and only one has exact lines. No. 4 once: a default of a plan field (`container_apps_env`) in `references/azure.md` that no script holds.
+
+Known limit, not worked on further in this version: an agent does not paste an output of that length. A short form of the output of `config_check.py` that is fit to paste is the next step; until then no. 6 fails as written.
+
 ## 1.5.0 (2026-12-01)
 
 Minor by the SemVer rule of `references/ship.md`: a new script, a new lint warning and a new step in the guidance, nothing removed or renamed. The first cut was evaluated (entry above) and amended for what the run showed; the amended text has not been run with an agent, so nothing here is shown to change what an agent does beyond the 25 of 27.
