@@ -3,17 +3,211 @@
 
 Run: python3 dev/deep-research-run/selftest.py   (exit 0 = all checks hold, 1 = an assertion failed)
 """
+import contextlib
+import importlib.util
+import io
 import json
 import re
+import sys
+import tempfile
 from pathlib import Path
 
 DEV = Path(__file__).resolve().parent
 SKILL = DEV.parent.parent / "skills" / "deep-research-run"
 HEADINGS = ["## Answers", "## Unverified", "## Failures", "## Open threads", "## Passes"]
-FIELDS = {"Status:", "Route:", "Not met:", "Confidence:", "Source:", "Reason:", "Not run:"}  # the result's fields
+FIELDS = {"Status:", "Route:", "Not met:", "Confidence:", "Source:", "Reason:", "Not run:", "Stated:"}  # the result's fields
 BRIEF_WORDS = {"Request:", "Result:", "Judged by:", "Done:"}  # examples of a brief's wording, not result fields
 PAID = "paid calls are allowed"  # the words a brief allows a paid call with; planners use the same
+CHECKER = "scripts/check_result.py"  # the script the checklist has the agent run on the result
 MAX_CHARS = 11913  # the size of SKILL.md at 0.2.0. Move situation-specific text to a reference; ask before raising.
+
+# A result file and a chat answer that keep every rule. Each bad result below is one of them with one change.
+GOOD = """# R1: Which of A and B supports X?
+Status: done
+Route: 4, a comparison across two official manuals.
+Not met: none
+
+## Answers
+### Support in A
+- A supports X since version 2. Confidence: high. Source: https://a.example/docs
+- A has no Y. Confidence: high. Stated: "Y is not available". Source: https://a.example/docs
+### Support in B
+- The two B pages read do not mention X. Confidence: medium. Source: https://b.example/one https://b.example/two
+- B reads `x = no` from its settings so that X stays off. Confidence: high. Source: settings/b.toml
+
+## Unverified
+- B plans X for version 3. Confidence: low. Source: https://blog.example/b. Reason: one blog post, not confirmed.
+
+## Failures
+- fetch: 403 Forbidden
+
+## Open threads
+- Does B support X behind a flag?: it would change the comparison.
+
+## Passes
+- engine quick_research, quick, 4 minutes, id 12
+- Not run: engine detailed_research: longer than 5 minutes; the brief must name a time budget.
+"""
+GOOD_EMPTY = GOOD.split("## Unverified")[0] + "".join("## %s\nNone.\n\n" % h for h in (
+    "Unverified", "Failures", "Open threads", "Passes"))
+GOOD_CHAT = """Status: done
+Route: 2, one page holds it.
+Not met: none
+
+## Answers
+- A supports X since version 2. Confidence: high. Source: https://a.example/docs
+"""
+FIRST = "- A supports X since version 2. Confidence: high. Source: https://a.example/docs\n"
+ABSENT = '- A has no Y. Confidence: high. Stated: "Y is not available". Source: https://a.example/docs\n'
+LOW = "- B plans X for version 3. Confidence: low. Source: https://blog.example/b. Reason: one blog post, not confirmed.\n"
+# (the one rule the result breaks, the good result it starts from, the text to replace, the replacement).
+# An empty text to replace means the replacement is the whole result.
+BAD = (
+    ("empty", GOOD, "", "\n"),
+    ("status-first", GOOD_CHAT, "Status: done", "Here is what I found.\n\nStatus: done"),
+    ("title", GOOD, "# R1: Which", "R1: Which"),
+    ("status-line", GOOD, "X?\nStatus", "X?\n\nStatus"),
+    ("header-line", GOOD, "Route: 4, a comparison across two official manuals.\n", ""),
+    ("status-value", GOOD, "Status: done", "Status: complete"),
+    ("route-empty", GOOD, "Route: 4, a comparison across two official manuals.", "Route:"),
+    ("not-met-empty", GOOD, "Not met: none", "Not met:"),
+    ("done-not-met", GOOD, "Not met: none", "Not met: support in B, no page says it"),
+    ("not-met-missing", GOOD, "Status: done", "Status: partial"),
+    ("extra-title", GOOD, "## Failures", "# R2: A second question\n\n## Failures"),
+    ("unknown-heading", GOOD, "## Passes", "## Sources\n- https://a.example/docs\n\n## Passes"),
+    ("heading-twice", GOOD, "## Passes", "## Failures\nNone.\n\n## Passes"),
+    ("heading-order", GOOD, "## Failures\n- fetch: 403 Forbidden\n\n## Open threads\n"
+     "- Does B support X behind a flag?: it would change the comparison.\n", "## Open threads\n"
+     "- Does B support X behind a flag?: it would change the comparison.\n\n## Failures\n- fetch: 403 Forbidden\n"),
+    ("text-before-headings", GOOD, "Not met: none\n", "Not met: none\nSummary: A supports X and B may.\n"),
+    ("heading-missing", GOOD, "## Failures\n- fetch: 403 Forbidden\n\n", ""),
+    ("heading-missing", GOOD_CHAT, "## Answers\n" + FIRST, ""),
+    ("no-sub-heading", GOOD, "### Support in A\n", ""),
+    ("sub-heading-here", GOOD, "## Unverified\n", "## Unverified\n### Plans\n"),
+    ("sub-heading-here", GOOD, "### Support in B", "#### Support in B"),
+    ("table", GOOD, "## Open threads\n", "## Open threads\n| Product | X |\n|---|---|\n| A | yes |\n\n"),
+    ("loose-text", GOOD, "## Answers\n", "## Answers\nA supports X and B may.\n"),
+    ("none-and-bullets", GOOD, "## Failures\n", "## Failures\nNone.\n"),
+    ("none-in-chat", GOOD_CHAT, FIRST, FIRST + "\n## Failures\nNone.\n"),
+    ("empty-section", GOOD, "- fetch: 403 Forbidden\n", ""),
+    ("empty-section", GOOD_CHAT, FIRST, FIRST + "\n## Failures\n"),
+    ("empty-sub-heading", GOOD, "\n## Unverified", "### Support in C\n\n## Unverified"),
+    ("one-sub-heading", GOOD_CHAT, "## Answers\n", "## Answers\n### Support in A\n"),
+    ("done-no-answer", GOOD, GOOD.split("## Answers\n")[1].split("\n## Unverified")[0], "None.\n"),
+    ("no-tag", GOOD, FIRST, FIRST.replace(" Confidence: high.", "")),
+    ("two-tags", GOOD, FIRST, FIRST.replace("Source:", "It is fast. Confidence: medium. Source:")),
+    ("tag-value", GOOD, FIRST, FIRST.replace("high", "low")),
+    ("tag-value", GOOD, FIRST, FIRST.replace("high", "certain")),
+    ("tag-value", GOOD, LOW, LOW.replace("low", "medium")),
+    ("no-source", GOOD, FIRST, FIRST.replace(" Source: https://a.example/docs", "")),
+    ("no-source", GOOD, FIRST, FIRST.replace("Source:", "Sources:")),
+    ("source-no-url", GOOD, FIRST, FIRST.replace("https://a.example/docs", "the three pages above")),
+    ("stated-no-quote", GOOD, ABSENT, ABSENT.replace('"Y is not available"', "the manual says so")),
+    ("stated-no-quote", GOOD, ABSENT, ABSENT.replace('"Y is not available"', '"no"')),
+    ("high-unstated", GOOD, ABSENT, ABSENT.replace(' Stated: "Y is not available".', "")),
+    ("high-unstated", GOOD, FIRST, FIRST.replace("version 2.", "version 2, so it supports Z.")),
+    ("high-unstated", GOOD, FIRST, FIRST.replace("A supports X", "A doesn\u2019t need a plugin for X")),
+    ("high-unstated", GOOD_CHAT, FIRST, FIRST.replace("A supports X", "None of the three uses X")),
+    ("unverified-no-source", GOOD, LOW, LOW.replace(" Source: https://blog.example/b.", "")),
+    ("no-reason", GOOD, LOW, LOW.replace(" Reason: one blog post, not confirmed.", "")),
+    ("failure-form", GOOD, "- fetch: 403 Forbidden", "- the fetch failed"),
+    ("thread-no-question", GOOD, "- Does B support X behind a flag?: it", "- B may support X behind a flag: it"),
+    ("not-run-form", GOOD, "- Not run: engine detailed_research: longer", "- Not run, longer"),
+    ("pass-form", GOOD, "- engine quick_research, quick, 4 minutes, id 12", "- one quick pass on the engine"),
+    ("three-passes", GOOD, "## Passes\n", "## Passes\n- engine quick_research, quick, 3 minutes\n"
+     "- engine quick_research, quick, 5 minutes\n"),
+)
+
+
+def check_the_checker(text: str, template: str, checklist: str) -> None:
+    """The script the checklist names reads its format from SKILL.md and catches each rule it has, one by one."""
+    sys.dont_write_bytecode = True  # importing the script must leave no cache in the skill's folder
+    path = SKILL / CHECKER
+    spec = importlib.util.spec_from_file_location("check_result", str(path))
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+
+    # The checklist has the agent run it, for a file and for a chat answer, until it exits 0.
+    step = [line for line in checklist.splitlines() if CHECKER in line]
+    assert len(step) == 1 and "--chat -" in step[0] and "exits 0" in step[0] and "Fix every line" in step[0], \
+        "the checklist must say: run the script (also on a chat answer), fix what it prints, report at exit 0"
+    assert "(absent, or your conclusion)" in checklist and '"the pages above" is not a source' in checklist, \
+        "the checklist must say what to do for the two rules the 0.3.0 eval run broke"
+
+    # One format: what the script reads from the template is what this selftest holds the template to.
+    fmt = checker.load_format()
+    assert fmt.headings == HEADINGS, f"the script reads the headings {fmt.headings}"
+    assert fmt.header == ["Status", "Route", "Not met"], f"the script reads the first lines {fmt.header}"
+    assert fmt.statuses == template.splitlines()[1][len("Status: "):].split(" | "), "the script reads other statuses"
+    assert (fmt.answer_tags, fmt.low_tag) == (["high", "medium"], "low"), "the script reads other tags"
+    assert {f + ":" for f in fmt.header + fmt.fields + [fmt.not_run]} == FIELDS, \
+        f"the script reads the fields {fmt.header + fmt.fields + [fmt.not_run]}"
+    assert (fmt.tag, fmt.source, fmt.stated, fmt.reason) == ("Confidence", "Source", "Stated", "Reason")
+    assert (fmt.sub, fmt.all_met, fmt.pass_parts) == ("###", "none", 4), "the script reads another template"
+    for wrong in (text.replace("## Failures", "## Errors"), text.replace("```markdown", "```text")):
+        try:
+            fmt_wrong = checker.Format(wrong)
+        except (ValueError, AttributeError, IndexError, StopIteration):
+            continue
+        assert fmt_wrong.headings != HEADINGS, "the script does not read its headings from SKILL.md"
+
+    # The words SKILL.md names for an absent or concluded claim are words the script looks for.
+    verify = re.search(r"(?ms)^## \d\. Verify\n(.*?)(?=^## )", text).group(1)
+    rule = re.search(r'A high claim that says ("[^.]+) quotes the page: `Stated: ', verify)
+    assert rule, "step 4 must say when a high claim quotes the page"
+    named = re.findall(r'"(\w+)"', rule.group(1))
+    assert named == ["no", "not", "so"] and set(named) <= set(checker.ABSENT + checker.CONCLUDED), \
+        f"step 4 names {named}, which the script does not all look for"
+    assert re.findall(r'"(\w+)"', template.split("## Unverified")[0].split("Stated:")[0].splitlines()[-1]) == named, \
+        "the template's Stated line names other words than step 4"
+
+    # The good results pass; each bad one breaks its own rule and no other.
+    for name, good in (("file", GOOD), ("file with empty headings", GOOD_EMPTY), ("chat", GOOD_CHAT)):
+        found = checker.check(good, chat=good is GOOD_CHAT, fmt=fmt)
+        assert not found, f"the good {name} result fails: {found}"
+    for rule, good, old, new in BAD:
+        assert not old or good.count(old) == 1, f"{rule}: the text to replace is not there once: {old!r}"
+        bad = good.replace(old, new) if old else new
+        found = checker.check(bad, chat=good is GOOD_CHAT, fmt=fmt)
+        assert {r for _, r, _ in found} == {rule}, f"a result that breaks only {rule} gives: {found}"
+        for line, _, what in found:
+            assert 1 <= line <= len(bad.splitlines()) + 1 and len(what) > 20, f"{rule}: no line or no advice: {found}"
+    # Every rule in the script has a bad result above, so a rule added without one fails here.
+    in_script = set(re.findall(r'self\.add\("([\w-]+)"', path.read_text(encoding="utf-8")))
+    assert in_script == {rule for rule, _, _, _ in BAD}, \
+        f"rules with no bad result, or bad results with no rule: {sorted(in_script ^ {r for r, _, _, _ in BAD})}"
+
+    # The command line: 0 clean, 1 problems (one line each, with the line number), 2 unreadable; it writes nothing.
+    def run(*argv, stdin=""):
+        out, err, old_stdin = io.StringIO(), io.StringIO(), sys.stdin
+        sys.stdin = io.TextIOWrapper(io.BytesIO(stdin.encode("utf-8")), encoding="utf-8")
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    code = checker.main(list(argv))
+                except SystemExit as e:
+                    code = e.code
+        finally:
+            sys.stdin = old_stdin
+        return code, out.getvalue(), err.getvalue()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        result = Path(tmp) / "R1.md"
+        result.write_bytes(GOOD.encode("utf-8"))
+        assert run(str(result))[0] == 0, "a good result file must exit 0"
+        result.write_bytes(GOOD.replace("- fetch: 403 Forbidden", "- the fetch failed").encode("utf-8"))
+        code, out, _ = run(str(result))
+        assert code == 1 and re.fullmatch(r"line 18 \[failure-form\]: .+\n", out), f"exit {code}, printed {out!r}"
+        assert result.read_bytes() == GOOD.replace("- fetch: 403 Forbidden", "- the fetch failed").encode("utf-8")
+        assert [p.name for p in Path(tmp).iterdir()] == ["R1.md"], "the script wrote a file"
+        result.write_bytes(GOOD.encode("utf-16"))
+        assert run(str(result))[0] == 2, "a file that is not UTF-8 must exit 2"
+        assert run(str(Path(tmp) / "missing.md"))[0] == 2, "a missing file must exit 2"
+    assert run("--chat", "-", stdin=GOOD_CHAT)[0] == 0, "a good chat answer on standard input must exit 0"
+    assert run("-", stdin=GOOD_CHAT)[0] == 1, "a chat answer checked as a file must exit 1"
+    assert run()[0] == 2 and run("--no-such-flag", "x")[0] == 2, "a usage error must exit 2"
+    code, out, _ = run("--help")
+    assert code == 0 and "cannot check" in out and "Exit 0" in out, "--help must say what the script cannot check"
 
 
 def main() -> None:
@@ -72,6 +266,8 @@ def main() -> None:
         assert part in limits, f"references/pass-limits.md lacks: {part}"
     assert limits.index("## A limit on the whole item") < limits.index("## The procedure for a pass"), \
         "the item limit comes first in references/pass-limits.md: a run with no pass reads only that"
+
+    check_the_checker(text, template, checklist)
 
     # SKILL.md is loaded on every run, so it does not grow.
     assert len(text) <= MAX_CHARS, f"SKILL.md is {len(text)} characters (limit {MAX_CHARS})"

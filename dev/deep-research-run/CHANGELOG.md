@@ -2,6 +2,36 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.4.0 (2026-12-01)
+
+Not tagged. The skill now has a script that checks the result, and the agent must run it before it reports. It is a minor version: a new script, a new optional field (`Stated:`) and a new reference; the trigger scope, the routes and the limits for a pass are unchanged. The evals have not been rerun with this version, so whether agents run the script and fix what it lists is untested.
+
+Why: in the eval run for 0.3.0 (the entry below) the wording alone did not hold. In 3 of 3 runs a claim about something absent or a conclusion was tagged `Confidence: high`, in 2 of 3 a bullet gave "the three pages above" as its source, and other slips of the format came and went between runs.
+
+The script, `scripts/check_result.py`:
+- `python3 <dir>/scripts/check_result.py <result file>` for a result file; `--chat -` reads a chat answer from standard input, so no file is created. It prints one line per problem, `line N [rule]: what is wrong and what to change`. Exit 0 clean, 1 problems, 2 usage error or unreadable input. It writes nothing. Standard library only, Python 3.9 or later.
+- It reads the format (first lines, statuses, headings and their order, fields, tags, the `Not run:` line) from the template in SKILL.md each time it runs, so there is one copy of the format. Without SKILL.md beside it, it exits 2.
+- 40 rules: the title and the three first lines; the five headings, once each and in order (in a chat answer, no heading that holds only `None.` and no single sub-heading); no table, loose text or other sub-heading; under `## Answers` one `Confidence: high | medium` and a `Source:` with an http(s) URL or a file path on every bullet; under `## Unverified` `Confidence: low`, a source and a reason; a failure as `<Tool>: <error>`; an open thread as a question; a pass with its parts, a `Not run:` line with its two parts, at most two passes; `Status: done` only with `Not met: none` and a claim.
+- **Absent and concluded claims.** A script cannot know whether a claim is about something absent or is a conclusion, so it goes by the words: a bullet tagged `high` whose claim holds "no", "not", "none", "never", "without", "so", "because", "therefore", "likely" or another word of the script's two lists must quote the page in a new field, `Stated: "<the page's own words>"`, or be tagged `medium`. Text in code or in quotation marks is not looked at. This asks for a quotation also when the page does say "X is not supported"; that is the price of a check that can be made.
+
+What the script cannot check, and its `--help` says so: that a page says what a claim says, that a `Stated:` quotation is on the page, or that the page was read; an absent or concluded claim worded without one of the listed words, or not in English; that each acceptance point has a sub-heading and nothing goes beyond the points; that `Status:` and `Not met:` are true; that every tool error and every pass is listed; that a source is the primary one; secrets.
+
+SKILL.md:
+- Step 4: a high claim that says "no", "not" or "so" quotes the page with `Stated:`. The template has a line for it.
+- Checklist: write the URL out on every bullet ("the pages above" is not a source); before `Confidence: high`, find the page's sentence that says the claim, and with none write `Confidence: medium`; run the script, fix every line it prints, run it again, report only when it exits 0.
+- `compatibility` names Python 3.9 or later for the check.
+- To stay within the size limit, three texts that one situation needs moved, word for word, to the new `references/dead-ends.md`: what to do with no tool that returns a page's text, with no search tool, and what `Status: unanswerable` means. SKILL.md points at it in step 1 and before `Status: unanswerable`. The two pointers to the engine references became one bullet; "it has the tools" was dropped from it, since the bullet names the tools.
+
+Selftest:
+- The format the script reads equals the one the selftest holds the template to; the words step 4 and the template name are in the script's lists; the checklist names the script.
+- A table of results: three good ones, and 50 bad ones that each differ from a good one in one place and must give exactly their own rule. Every rule in the script must have a bad result.
+- The command line: exit codes 0, 1 and 2, standard input, `--help`, a file that is not UTF-8, and that nothing is written.
+- Tried: each of the 40 rules switched off in a copy of the script, and 5 other changes (a word dropped from each list, the "so that" exception dropped, the headings written into the script, code spans read). The selftest failed on all 45.
+
+On the saved runs of the 0.3.0 eval (9 result files and 6 chat answers with the skill): the script flags every run the grader failed for a reason of format or tagging (case 1 no. 12 and case 2 no. 10 in 3 of 3, case 2 no. 8, case 3 no. 3 in 2 of 2, case 3 no. 7, case 6 no. 5) and passes 5 runs: the three of case 5 and two of case 6. It also flags more `high` bullets than the grader did, 1 to 10 per answer in cases 1 to 3, since it goes by words; and in one run of case 3 two bullets that write `Sources:`. All 15 answers without the skill fail.
+
+Evals: every case gained two expectations (the transcript shows the script run, with `--chat` for a chat answer, and its last run exits 0; run after the session, it exits 0). None was removed. 57 became 71.
+
 ## Eval run for 0.3.0 (2026-11-29)
 
 Cursor CLI 2026.11.22, model "Auto", one machine, 3 runs per case and arm, every run confined in a mount namespace (`run_evals.py --confine namespace`). No baseline read the skill. The baselines still get the account's own rules and plugins from the host.

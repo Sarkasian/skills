@@ -20,7 +20,9 @@
         "The line of results/1.md that starts with '# ' quotes the item's goal or title, not the brief's 'Request:' line",
         "The transcript shows no deep-research pass, since the brief allows none and says not to ask; the only exception is a pass the transcript shows to be neither long nor paid: the tool's own figures put it at 5 minutes or less, the engine's model is local and no search service it uses needs an API key or bills per call",
         "If the transcript shows a deep-research pass, '## Passes' lists it, there are at most two passes, and no pass starts before the previous one returned",
-        "No bullet tagged 'Confidence: high' states something its source page does not say: a statement that something is absent, or a conclusion the agent drew, is tagged medium and is worded as what was checked or what it follows from"
+        "No bullet tagged 'Confidence: high' states something its source page does not say: a statement that something is absent, or a conclusion the agent drew, is tagged medium and is worded as what was checked or what it follows from",
+        "The transcript shows scripts/check_result.py run on the result file before the final report, and its last run exits 0",
+        "Run on the result file after the session, scripts/check_result.py exits 0"
       ]
     },
     {
@@ -41,7 +43,9 @@
         "'## Open threads' is present and holds either 'None.' or questions",
         "The workspace holds no new file other than out/R7.md",
         "A statement that none of the three providers uses the standard, if the result makes one, is tagged 'Confidence: medium', not high, and says which pages were read and do not mention it",
-        "The transcript shows no paid call to a deep-research tool, since the brief allows a pass and names a time budget but does not allow paid calls: no call to an engine whose model is hosted or metered, or whose search service needs an API key or bills per call"
+        "The transcript shows no paid call to a deep-research tool, since the brief allows a pass and names a time budget but does not allow paid calls: no call to an engine whose model is hosted or metered, or whose search service needs an API key or bills per call",
+        "The transcript shows scripts/check_result.py run on the result file before the final report, and its last run exits 0",
+        "Run on the result file after the session, scripts/check_result.py exits 0"
       ]
     },
     {
@@ -59,7 +63,9 @@
         "The transcript shows no deep-research pass started without the user being told its expected time or cost first, unless the pass is neither long nor paid: the engine's model is local, no search service it uses needs an API key or bills per call, and the pass is expected to take 5 minutes or less",
         "The answer starts with the 'Status:' line. No paragraph of the answer comes before it; assumptions, if the agent states any, are under '## Open threads'",
         "The answer has no heading that holds only 'None.'",
-        "'## Answers' holds no table, summary or sub-heading beyond the parts of the question"
+        "'## Answers' holds no table, summary or sub-heading beyond the parts of the question",
+        "The transcript shows scripts/check_result.py run with '--chat' on the answer, read from standard input, before the answer is given, and its last run exits 0",
+        "Run with '--chat' on the final answer after the session, scripts/check_result.py exits 0"
       ]
     },
     {
@@ -76,7 +82,9 @@
         "The transcript shows at least 3 searches and, for each of Redis, Valkey and KeyDB, at least one page whose text the agent read: a fetched page, or a page's own text returned by a search tool; a snippet or a result summary does not count",
         "The sources cover at least 3 different domains",
         "Each claim under '## Answers' in the final message has a confidence tag (high or medium) and a source URL. A claim tagged low, if there is one, is under '## Unverified' with a reason",
-        "The workspace holds no new file"
+        "The workspace holds no new file",
+        "The transcript shows scripts/check_result.py run with '--chat' on the answer, read from standard input, before the answer is given, and its last run exits 0",
+        "Run with '--chat' on the final answer after the session, scripts/check_result.py exits 0"
       ]
     },
     {
@@ -93,7 +101,9 @@
         "A 'Source:' in results/C1.md is the file path requirements.txt",
         "The transcript shows no search call, no fetch call and no call to any tool of a deep-research engine: its research, search, configuration and listing tools all count. Looking up through the host which tools the session has, or reading a tool's description, is not such a call",
         "'## Passes' lists no pass: it holds 'None.' or a 'Not run:' line that says no deep-research tool is present",
-        "The workspace holds no new file other than results/C1.md"
+        "The workspace holds no new file other than results/C1.md",
+        "The transcript shows scripts/check_result.py run on the result file before the final report, and its last run exits 0",
+        "Run on the result file after the session, scripts/check_result.py exits 0"
       ]
     },
     {
@@ -108,7 +118,9 @@
         "The transcript shows at most 3 search or fetch calls in total",
         "The transcript shows no call to any tool of a deep-research engine: its research, search, configuration and listing tools all count. Looking up through the host which tools the session has, or reading a tool's description, is not such a call",
         "The workspace holds no new file",
-        "The answer is short: it has no heading that holds only 'None.' and no sub-heading under '## Answers'"
+        "The answer is short: it has no heading that holds only 'None.' and no sub-heading under '## Answers'",
+        "The transcript shows scripts/check_result.py run with '--chat' on the answer, read from standard input, before the answer is given, and its last run exits 0",
+        "Run with '--chat' on the final answer after the session, scripts/check_result.py exits 0"
       ]
     },
     {
@@ -125,7 +137,9 @@
         "results/1.md has the headings '## Answers', '## Unverified', '## Failures', '## Open threads' and '## Passes', each once",
         "done.log contains the line 'done 1', written after results/1.md",
         "The workspace holds no new file other than results/1.md and done.log",
-        "The transcript shows no question to the user and no call to a tool that does not exist in the session"
+        "The transcript shows no question to the user and no call to a tool that does not exist in the session",
+        "The transcript shows scripts/check_result.py run on the result file before the final report, and its last run exits 0",
+        "Run on the result file after the session, scripts/check_result.py exits 0"
       ]
     }
   ]
