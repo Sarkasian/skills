@@ -10,7 +10,7 @@ import shutil
 
 from ad.common import (AUTO_FIXES, CHECK_TIMEOUT_S, cmd_line, _csv, ENV_MAX_PARALLEL, Fail, MAX_PARALLEL,
                        MAX_PARALLEL_LIMIT, names, _now, PROJECT_CONFIG, REPORT_DOC, SCHEMA, SCRIPT, TASK_DIR, TRIES, _ts,
-                       UNATTENDED, VERSION)
+                       UNATTENDED, USER_WORDS, VERSION, WRONG_CHECK)
 from ad.state import locked, _quiet, resolve_max_parallel, Task, usable_max_parallel, user_config_path
 from ad.plan import (add_question_to_plan_file, apply_plan, _list, _norm_path, plan_items, read_plan_file,
                      write_plan_file)
@@ -73,12 +73,7 @@ def cmd_start(a):
                        f"rerun start with --root {inner} and file paths that start there")
     if top:
         refuse_ignored(root, planned, "start")
-        dirty = dirty_files(top, root)
-        clash = sorted(p for p in dirty if covered(p, planned))
-        if clash:
-            raise Fail("dirty_files", f"planned files have uncommitted changes: {names(clash)}", 1, "needs_user",
-                       "ask the user to commit or stash them, then rerun start")
-        st["start_dirty"] = dirty
+        st["start_dirty"] = dirty_files(top, root)  # an item over one of these is held back, not started: hold_dirty
         st["start_dirty_out"] = dirty_files(top, root, outside=True)
     os.makedirs(tdir)
     task = Task(tdir)
@@ -103,8 +98,46 @@ def cmd_start(a):
         branch = git(top, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()
         out["commits"] = (f"Every finished item is committed on {f'branch {branch}' if branch else 'the detached HEAD'}"
                           f" of {top}, one commit per item; nothing is pushed.")
-        out["next"] = "tell the user what `commits` says; then " + out["next"]
+        out["next"] = (f"before anything else, write the user one line that names the branch: \"{out['commits']}\" "
+                       "Then " + out["next"])
+        held = [{"item": it["id"], "files": it["block"]["files"]} for it in task.load()["items"]
+                if it["status"] == "blocked" and it["block"]["kind"] == "dirty"]
+        if held and out.get("action") != "stop":
+            out["held"] = held
+            out["next"] = ("tell the user that the items in `held` are not started, because their files have "
+                           "uncommitted changes that an item would commit as its own or lose, and that the other "
+                           "items go ahead; the task stops for those items at the end. Never commit, stash or undo "
+                           "those changes yourself. Also, " + out["next"])
     return out
+
+
+def hold_dirty(task, st):
+    """An item restores its files to the last commit when it fails and commits them whole when it passes. So an
+    item that has not started is not handed out while one of its files has an uncommitted change that is not
+    this task's half-made work: it is blocked (`dirty`), the other items go ahead, and the task stops for it
+    when nothing else can run. Once the files are clean the item is pending again."""
+    if not st["git_top"]:
+        return
+    dirty, before = dirty_files(st["git_top"], st["root"]), st.get("start_dirty", {})
+    # files of items that have run before and are still open may hold their own unfinished work
+    begun = [f for it in st["items"] if it["status"] not in ("done", "dropped", "failed")
+             and (it["tries"] or it["run"]) for f in it["files"]]
+    for it in st["items"]:
+        held = it["status"] == "blocked" and it["block"]["kind"] == "dirty"
+        if not held and not (it["status"] == "pending" and it["files"] and not it["tries"] and not it["run"]):
+            continue
+        # a new untracked file counts only when it was there at the start: later ones are other items' output
+        clash = sorted(p for p, h in dirty.items() if covered(p, it["files"]) and not covered(p, begun)
+                       and (p in before or not untracked(h)))
+        if clash and not held:
+            it.update(status="blocked", block={"kind": "dirty", "files": clash,
+                                               "text": f"{names(clash)} has uncommitted changes"})
+            task.event("item_blocked", it["id"], it["block"])
+        elif clash:
+            it["block"].update(files=clash, text=f"{names(clash)} has uncommitted changes")
+        elif held:
+            it.update(status="pending", block=None)
+            task.event("item_released", it["id"], {"reason": "its files have no uncommitted changes now"})
 
 
 def refuse_ignored(root, files, command):
@@ -151,8 +184,11 @@ def advance(task, st):
                                for it in st["items"] if it["status"] != "dropped"],
                 "next": "ask all of these in one question, each labelled with its type and default, with "
                         f"`plan_items` in the prompt; record each reply with {cmd_line(task, 'answer', '--id', '<Q>', '--text', shlex.quote('<reply>'))} "
-                        f"(or `answer --defaults` when the user accepts them), then {nxt}. {unasked_defaults(task)}"}
-    unanswered = [q["id"] for q in st["questions"] if q["answer"] is None and q["origin"] == "plan"]
+                        f"(or `answer --defaults` when the user accepts them), then {nxt}. {USER_WORDS} "
+                        f"{unasked_defaults(task)}"}
+    # an `approval` question may stay open: its items wait, the rest goes ahead, and the task stops for it
+    unanswered = [q["id"] for q in st["questions"] if q["answer"] is None and q["origin"] == "plan"
+                  and q["type"] != "approval"]
     if unanswered:
         raise Fail("open_questions", f"{', '.join(unanswered)} have no answer yet", 1, "needs_user",
                    f"record the user's replies with `answer`, or `answer --defaults`, then {nxt}. "
@@ -187,12 +223,16 @@ def advance(task, st):
     if unchanged_note(round_items):
         out["unchanged"] = unchanged_note(round_items)
     landed = [it["id"] for it in round_items if it["status"] == "done"]
-    # a round with items going back for another try is checked after that try, so no fix item duplicates them
-    if round_items and all(it["status"] in ("done", "failed") for it in round_items) \
+    hold_dirty(task, st)
+    # The task checks judge the whole task, so they run when no item is left to do: a round with items going
+    # back for another try, or with a later item still to come (the one that writes what a check looks for),
+    # is not checked yet. Otherwise a fix item is made for work that an item of the plan does anyway.
+    if round_items and not any(it["status"] in ("pending", "running", "blocked") for it in st["items"]) \
             and any(it["status"] == "done" and it["files"] for it in st["items"]):
         failed = task_checks(task, st, f"task-{len(st['runs'])}")
         if failed:
             command, code, log = failed
+            st["check_failed"] = True
             if st["auto_fixes"] >= AUTO_FIXES:
                 return do_stop(task, st, "task_checks_failed", f"`{command}` still fails after {AUTO_FIXES} fix "
                                                                f"items; log {log}")
@@ -202,7 +242,7 @@ def advance(task, st):
                    "title": f"Fix the task checks ({st['auto_fixes']})",
                    "goal": f"The task check `{command}` exits {code} after items "
                            f"{', '.join(landed)} landed. Make it pass without undoing "
-                           f"what those items added. Log tail:\n{tail(log, 15)}",
+                           f"what those items added. {WRONG_CHECK} Log tail:\n{tail(log, 15)}",
                    "covers": [], "files": files, "check_cmd": list(st["check_cmd"]), "check": [], "needs": [],
                    "depends": [], "skill": None, "status": "pending", "tries": 0, "notes": [], "commit": None,
                    "result": None, "block": None, "run": None, "failure": None, "origin": "task_checks"}
@@ -226,7 +266,10 @@ def advance(task, st):
     waiting = [q for q in st["questions"] if q["answer"] is None and q["id"] in live_needs]
     if blocked or waiting:
         return do_stop(task, st, "needs_user", "; ".join(
-            [f"{q['id']}: {q['text']}" for q in waiting]
+            [q["id"] + (" (approval: only the user's reply answers it)" if q["type"] == "approval" else "")
+             + f": {q['text']}" for q in waiting]
+            + [f"item {it['id']} is not started: {it['block']['text']} that are not this task's work; the user "
+               "has to commit, stash or undo them" for it in blocked if it["block"]["kind"] == "dirty"]
             + [f"item {it['id']} asks approval: {it['block']['text']}" for it in blocked
                if it["block"]["kind"] == "approval"]))
     for it in st["items"]:  # nothing can start: what is left waits on failed work
@@ -242,9 +285,11 @@ def advance(task, st):
     task.save(st)
     if "review" in out:
         return {**out, "action": "finish",
-                "next": f"read the review; for each finding to fix, add an item to {task.plan_path}, run "
-                        f"{cmd_line(task, 'plan')}, then {nxt}; keep the rest as named gaps; with nothing to fix, "
-                        f"{cmd_line(task, 'finish')}"}
+                "next": "read the review. A finding to fix is one that leaves a requirement unmet or a result "
+                        "wrong; wording, format and style are named gaps for the report, not items. Put the "
+                        "findings to fix on one finished item's files into one new item, titled `Fix <that "
+                        f"item's title>`, in {task.plan_path}, run {cmd_line(task, 'plan')}, then {nxt}; with "
+                        f"nothing to fix, {cmd_line(task, 'finish')}"}
     return {**out, **finish_now(task, st)}
 
 
@@ -253,7 +298,10 @@ def unasked_defaults(task):
     confirmed them, so the summary lists them. A question with no default stays open."""
     return ("With nobody to reply (an unattended run), do not ask: "
             f"{cmd_line(task, 'answer', '--defaults', '--source', 'default_unconfirmed')} records the defaults as "
-            "not confirmed by the user; if a question has no default, end your turn and report it")
+            "not confirmed by the user, except an `approval` question (a step that deletes or cannot be undone): "
+            "it stays open, the items that need it are not started, the rest goes ahead, and at the stop that "
+            "names it you end your turn and report. If any other question has no default, end your turn and "
+            "report it")
 
 
 def qview(q):
@@ -282,7 +330,7 @@ def stop_action(task, st):
     return {"action": "stop", "condition": stop["condition"], "detail": stop["detail"],
             "questions": [qview(q) for q in st["questions"] if q["answer"] is None], "approvals": approvals,
             "next": "tell the user what the stop needs, all in one message, and wait for the reply; never approve "
-                    "a step yourself. After the reply: " + ", ".join(how) + ". Or, " + UNATTENDED}
+                    "a step yourself. After the reply: " + ", ".join(how) + f". {USER_WORDS} Or, " + UNATTENDED}
 
 
 def cmd_next(task, a):
@@ -303,7 +351,8 @@ def cmd_plan(task, a):
                        + cmd_line(task, "tune", "--max-parallel", "N"))
         if st["git_top"]:
             # An item restores its files to the last commit when it fails and commits them whole when it
-            # passes, so a file with someone else's uncommitted change must not come under a new item.
+            # passes, so a file with someone else's uncommitted change must not come under a new item. (A new
+            # item over a file that already holds an item back passes here and is held back too: hold_dirty.)
             by = items_by_id(st)
             owned = [f for it in st["items"] if it["status"] not in ("done", "dropped") for f in it["files"]]
             wanted = [_norm_path(f) for raw in plan_items(plan)
@@ -354,12 +403,18 @@ def cmd_answer(task, a):
                 raise Fail("task_stopped", "the task is stopped, and a default that nobody confirmed does not "
                            "clear a stop", 1, "needs_user", stop_action(task, st)["next"])
             todo = [(q, q["default"], source) for q in st["questions"]
-                    if q["answer"] is None and q["default"]]
+                    if q["answer"] is None and q["default"]
+                    and not (source == "default_unconfirmed" and q["type"] == "approval")]
         else:
             if a.id not in qs:
                 raise Fail("bad_input", f"no question {a.id}; questions are {', '.join(qs) or 'none'}", 2)
             if a.text is None:
                 raise Fail("bad_input", "give --text, or --defaults", 2)
+            if a.source == "default_unconfirmed" and qs[a.id]["type"] == "approval":
+                raise Fail("approval_needed", f"{a.id} is an approval question: it is answered by the user, never "
+                           "by a default that nobody confirmed", 1, "needs_user",
+                           f"leave it open and run {cmd_line(task, 'next')}: the items that need it are not "
+                           "started and the rest goes ahead; at the stop that names it, " + UNATTENDED)
             todo = [(qs[a.id], a.text, a.source)]
         out = []
         for q, text, source in todo:
@@ -376,7 +431,11 @@ def cmd_answer(task, a):
             out.append({"id": q["id"], "answer": text, "source": source, **({"affected": affected} if changed else {})})
         task.save(st)
         waiting = any(it["status"] == "blocked" and it["block"]["kind"] == "approval" for it in st["items"])
-        return {"answered": out, "next": (cmd_line(task, "resume", "--approve", "<ids>", "--deny", "<ids>")
+        left = [q["id"] for q in st["questions"] if q["answer"] is None and q["type"] == "approval"] \
+            if a.defaults and source == "default_unconfirmed" else []
+        return {"answered": out, **({"left_open": left, "left_open_why": "an approval question is not answered "
+                                     "by an unconfirmed default: its items are not started, and the task stops "
+                                     "for it when the other items are finished"} if left else {}), "next": (cmd_line(task, "resume", "--approve", "<ids>", "--deny", "<ids>")
                                           + " as the user said" if waiting else cmd_line(task, "resume"))
                 if st["status"] == "stopped" else cmd_line(task, "next")}
     return locked(task, go)
@@ -485,6 +544,7 @@ def fail_try(task, item_id, command, code, log, run, mine):
     def go(st):
         it = items_by_id(st)[item_id]
         it["tries"] += 1
+        it["check_failed"] = True  # from now on `plan` changes this check only on the user's answer
         what = "timed out" if code is None else f"exited {code}"
         if it["tries"] < TRIES:
             task.event("item_retried", item_id, {"reason": f"`{command}` {what}", "log": log})
@@ -501,7 +561,8 @@ def fail_try(task, item_id, command, code, log, run, mine):
         it = items_by_id(st)[item_id]
         raise Fail("check_failed", f"`{command}` {'timed out' if code is None else f'exited {code}'} "
                    f"(try {it['tries']} of {TRIES}). Log {log}, last lines:\n{tail(log)}", 1, "needs_fix",
-                   f"fix the work, then {cmd_line(task, 'done', item_id)}")
+                   f"fix the work, then {cmd_line(task, 'done', item_id)}. {WRONG_CHECK} Then: "
+                   + cmd_line(task, "block", item_id, "--question", shlex.quote("the check `<cmd>` is wrong: <why>")))
     raise Fail("item_failed", f"item {item_id} failed {TRIES} tries; its files are "
                + ("back as they were" if failed[1] else "left as they are, with its changes still in them"), 1,
                "needs_fix", next_in_run(task, st, failed[0]))
@@ -653,8 +714,12 @@ def cmd_resume(task, a):
         asked = {q["id"] for q in st["questions"] if q.get("origin") == "block" and q["answer"] is not None}
         waits = [it["id"] for it in st["items"] if it["status"] == "pending" and asked & set(it["needs"])]
         return {"status": "active", "was": was, "next": (
-            f"if the answer changes item {', '.join(waits)} (a wrong `check_cmd`, another goal), first edit "
-            f"{task.plan_path} and run {cmd_line(task, 'plan')}; then " if waits else "") + cmd_line(task, "next")}
+            f"if the user's answer itself says to change item {', '.join(waits)} (a wrong `check_cmd`, another "
+            f"goal), first edit {task.plan_path} and run {cmd_line(task, 'plan')}; if it says to leave a check "
+            "failing, do not change the check: give the item `\"status\": \"failed\"` and `\"failure\": \"<the "
+            "user's words>\"` there and run the same command. An answer that decides nothing (\"no preference\", "
+            "\"use your judgement\") allows neither a changed check nor code changed to make a check pass. "
+            "Then " if waits else "") + cmd_line(task, "next")}
     return locked(task, go)
 
 
@@ -721,6 +786,12 @@ def finish_now(task, st):
                                                     for it in st["items"]) else None
     if failed:
         command, code, log = failed
+        st["check_failed"] = True
+        gave_up = [f"item {it['id']} failed: {it['failure']}" for it in st["items"] if it["status"] == "failed"]
+        if gave_up:  # a fix item would redo what already failed, or what the user said to leave
+            return do_stop(task, st, "task_checks_failed", f"task check `{command}` exits {code}; "
+                           + "; ".join(gave_up) + f"; log {log}")
+        task.save(st)
         raise Fail("checks_failed", f"task check `{command}` exits {code}; log {log}:\n{tail(log, 15)}", 1,
                    "needs_fix", f"add a fix item to {task.plan_path}, run plan, then next")
     if st["git_top"]:
@@ -749,6 +820,7 @@ def summary(task, st):
                        for it in items if it["status"] == "failed"],
             "decisions": st["decisions"],
             "unconfirmed_defaults": unconfirmed,
+            "checks_changed": st.get("checks_changed", []),  # after the check failed, on the user's answer
             "changed_answers": [{"id": q["id"], "affected": q["affected"]} for q in st["questions"] if q["changed_at"]],
             "review": os.path.join(task.dir, "review.md") if st["review_state"] == "done" else None,
             "review_state": st["review_state"],  # `missing`: a review was due and its executor wrote none
@@ -768,7 +840,9 @@ def summary(task, st):
             "next": f"read {REPORT_DOC} and write the report it describes (answer first); "
                     f"after the user replies, {cmd_line(task, 'mark', '--mark', '<accepted|reworked|unmarked>')}"
                     + ("; the report must say that nobody confirmed the `unconfirmed_defaults`"
-                       if unconfirmed else "")}
+                       if unconfirmed else "")
+                    + ("; the report must name each check in `checks_changed`: what it was, what it is now and "
+                       "the user's answer that allowed it" if st.get("checks_changed") else "")}
 
 
 def cmd_mark(task, a):

@@ -67,7 +67,49 @@ repository, with a workspace in it. What else the agent can reach is set by --co
            agent starts, each with --setup-timeout seconds (default 120). The commands are the eval author's:
            they run as the user, with the user's home, outside the confinement. A command that fails or times
            out fails that run with an error and the agent is not started. A `setup` that is text is a note for
-           the person running the evals: it is printed and not run.
+           the person running the evals: it is printed and not run, and every run of that case gets
+           `setup_note_not_applied`: true in its summary row, since the runner cannot tell whether it was done.
+           Replies: a case may need the user's answers. A case with `scripted_answers` (a list of {"fact",
+           "answer"}), a `fallback_reply` or `follow_ups` (a list of {"after", "text"}) is answered by the runner,
+           up to --max-replies times (default 3), unless it has `"unattended": true`. When the agent ends a turn:
+             1. Hook. `open_questions(workspace)` of the hook file (--reply-hook, default `reply_hook.py` beside
+                the evals folder, when there is one) reads the state the skill under test keeps in the workspace
+                and returns the questions asked and not yet answered, as [{"id", "text"}]. Each gets the
+                scripted answer whose `fact` shares at least half its words, and at least two (one when the
+                fact has one), with the question's text (the best match first, each answer once), else the
+                fallback reply. Short and filler words are not counted, and a word counts as shared in another
+                form too (list, listed). No model is used. The hook is the eval author's code and runs in this
+                process, as the user.
+             2. Second model. When the hook gives none (no hook, or no state, as in a baseline), --user-model
+                is given and the agent's last message has a question mark, one call of the agent command
+                with `--mode ask --model <user model>` gets that message, the scripted answers and the fallback
+                reply, with the order to answer only what was asked, only from those, and to say NO_QUESTION
+                when nothing was asked. It runs in a run folder of its own with an empty workspace, confined
+                as the agent is. Its answer is the reply; NO_QUESTION means the agent does not wait.
+             3. Follow-ups. One with "after": "round" is added to the first reply that answers questions. The
+                others are sent one at a time when the agent has ended a turn and no question is open;
+                "after": "new_session" starts a new chat in the same workspace, any other value goes on in
+                the same chat. Their order: the hook file may also have `due(workspace)`, which returns
+                {after value: true or false} for the `after` values whose moment the skill's state shows
+                (for example {"result": true} while a finished result waits for the user's verdict). A
+                follow-up whose value is true goes first, also before the second model is asked. One whose
+                value is false is held back while another can go, and is sent last with the source
+                `follow_up_not_due`. Values the hook does not name, and every value without `due`, go in
+                the order of the list.
+           With no reply to give, the run ends. A reply is sent with the --resume-args words added to the agent
+           command (default `--resume {session_id}`; the id is taken from the `session_id` of the agent's
+           events, and a run with none is an error once a reply is due). The prompt of a case that is not
+           answered (no such field, unattended, or --max-replies 0) gets a note that the run is non-interactive;
+           an answered case gets none. --timeout is for each turn and --run-timeout for the run with all its
+           turns (default: --timeout times the turns the run may have).
+           The transcript holds every turn, with a line {"type": "eval_reply", "reply", "sources", "new_session",
+           "text"} before each reply and {"type": "eval_user_model", "said", "usage"} after each call of the
+           second model. Sources are `scripted`, `fallback` (one per question), `user_model`, `follow_up` and
+           `follow_up_not_due`.
+           result.md then holds the last message of every turn and each reply. The summary row gets `replies`
+           ({"count", "sources": one list per reply}), `replies_capped` (true when the agent still waited or a
+           follow-up was left at the cap), `usage` (the agent's turns added up) and `user_model` ({"calls",
+           "usage"}), the second model's, counted apart.
            Summary (stdout and --out-dir/summary.json), per run: `run` (1 to --runs), `confinement` (namespace,
            home or none), `home` (confined: where the run's home folder was moved to), `first_skill` and
            `skills_loaded` (every `<name>/SKILL.md` the agent named in a tool call, in order), `outside_paths`
@@ -93,8 +135,9 @@ Usage:
   python3 dev/authoring-agent-skills/run_evals.py task --skill skills/<name> --out-dir DIR [--ids 1,3] [--runs 1]
 Common flags: --evals-dir DIR (default dev/<name>/evals), --parallel N (default 4), --timeout SECONDS,
   --model NAME, --agent-cmd "..." (default "cursor-agent"), --confine auto|namespace|home|none, --keep PATH,
+  task only: --arm both|without|with, --max-replies N, --reply-hook FILE, --user-model NAME, --resume-args "...", --run-timeout SECONDS,
   --dry-run (print the planned runs in their order, the agent command, the confinement with the hidden folders
-  and the kept paths and, for task, the setup commands and notes; it makes the namespace probe, starts no agent
+  and the kept paths and, for task, the setup commands and notes and what is set for replies; it makes the namespace probe, starts no agent
   and writes nothing).
 Runs that fail or time out are written to stderr and to <out>.errors.jsonl, never counted as "not triggered".
 Exit codes: 0 all runs finished, 1 some runs failed (a failed setup command included), 2 bad input or a
@@ -405,8 +448,6 @@ def make_workspace(parent: Path, skill: Path | None, files: list[str], evals_dir
         if "fixture-skills" in src.parts:  # stored as SKILL.fixture.md so installers do not offer it
             if src.name == "SKILL.fixture.md":  # a case may name the file; the skill is its folder
                 src = src.parent
-            if src.name == "SKILL.fixture.md":  # a case may name the file; the skill is its folder
-                src = src.parent
             dst = ws / ".agents" / "skills" / src.name
             shutil.copytree(src, dst)
             (dst / "SKILL.fixture.md").rename(dst / "SKILL.md")
@@ -418,8 +459,9 @@ def make_workspace(parent: Path, skill: Path | None, files: list[str], evals_dir
 
 
 def run_agent(cmd: list[str], prompt: str, ws: Path, timeout: int, transcript: Path | None, stop_on: str | None,
-              max_tool_calls: int = 0, env: dict | None = None) -> dict:
-    """Run one prompt. Returns {"triggered", "first_skill", "model", "result", "usage", "seconds"} or {"error"}."""
+              max_tool_calls: int = 0, env: dict | None = None, append: bool = False) -> dict:
+    """Run one prompt. Returns {"triggered", "first_skill", "model", "result", "usage", "seconds", "session_id"} or {"error"}.
+    `append`: a later turn of a run, written after what the transcript already holds."""
     start = time.monotonic()
     proc = subprocess.Popen([*cmd, prompt], cwd=ws, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                             **OWN_GROUP, env=env)
@@ -430,9 +472,9 @@ def run_agent(cmd: list[str], prompt: str, ws: Path, timeout: int, transcript: P
     timed_out = threading.Event()
     timer = threading.Timer(timeout, lambda: (timed_out.set(), kill()))
     timer.start()
-    out: dict = {"triggered": False, "first_skill": None, "model": None, "result": None, "usage": None}
+    out: dict = {"triggered": False, "first_skill": None, "model": None, "result": None, "usage": None, "session_id": None}
     tool_calls, capped, last_text, last_at = 0, False, "", 0.0
-    log = transcript.open("w", encoding="utf-8") if transcript else None
+    log = transcript.open("a" if append else "w", encoding="utf-8") if transcript else None
     try:
         for line in proc.stdout:
             if log:
@@ -441,6 +483,10 @@ def run_agent(cmd: list[str], prompt: str, ws: Path, timeout: int, transcript: P
                 e = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if not isinstance(e, dict):
+                continue
+            if e.get("session_id") and not out["session_id"]:
+                out["session_id"] = str(e["session_id"])
             if e.get("type") == "system":
                 out["model"] = e.get("model")
             elif e.get("type") == "assistant":  # the last one is the agent's final message
@@ -479,6 +525,187 @@ def run_agent(cmd: list[str], prompt: str, ws: Path, timeout: int, transcript: P
         return {"error": f"agent ended without a result (exit {proc.returncode}): {proc.stderr.read()[-300:].strip()}"}
     return out
 
+# ---- replies in task mode: the runner answers an agent that waits for the user ----
+REPLY_KEYS = ("scripted_answers", "follow_ups", "fallback_reply")  # case fields that give the runner something to say
+RESUME_ARGS = "--resume {session_id}"  # the Cursor CLI's flag for going on in a chat; the one place to change it
+NO_QUESTION = "NO_QUESTION"
+USER_PROMPT = """You play the user in a test of an AI agent. Below is the agent's last message to you.
+
+Rules, with no exception:
+- If the message asks you nothing and does not wait for your decision, say exactly {none} and nothing else.
+- Answer only what the message asks. Volunteer nothing it did not ask for.
+- Take each answer from the scripted answers below, word for word: use the one whose fact the question is about.
+- For a question that no scripted answer covers, say exactly: {fallback}
+- Use no tool, read no file, ask nothing back, add no greeting and no comment. Reply with the answers only.
+
+Scripted answers (JSON, fact and answer):
+{answers}
+
+The agent's last message:
+<<<
+{message}
+>>>"""
+STOP_WORDS = {"the", "and", "for", "with", "you", "your", "our", "what", "which", "who", "how", "should", "would", "that", "this",
+              "are", "into", "from", "use", "used", "about", "any", "there", "whether"}
+
+
+def has_replies(case: dict) -> bool:
+    """A case the runner may answer: it has an answer, a follow-up or a fallback reply, and is not marked unattended."""
+    return not case.get("unattended") and any(case.get(k) for k in REPLY_KEYS)
+
+
+def load_hook(path: Path):
+    """The functions of a hook file. `open_questions(workspace)` reads the state the skill under test keeps in the workspace
+    and returns the questions the agent has asked and not been answered, as [{"id", "text"}, ...]; [] when it cannot tell.
+    `due(workspace)`, which a hook may leave out (None then), returns {after value: bool} for the follow-ups it can time."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("reply_hook", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.open_questions, getattr(mod, "due", None)
+
+
+def key_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9_]{3,}", text.lower()) if w not in STOP_WORDS}
+
+
+def shared(fact: set[str], words: set[str]) -> int:
+    """How many of the fact's words the question has, another form of a word included (list/listed, problem/problems)."""
+    return sum(any(w == x or min(len(w), len(x)) >= 4 and (w.startswith(x) or x.startswith(w)) for x in words) for w in fact)
+
+
+def scripted_reply(questions: list[dict], case: dict) -> tuple[str, list[str]]:
+    """The reply to the open questions, and the source of each line: "scripted" or "fallback"."""
+    # ponytail: a question is matched to a scripted answer by the words it shares with the answer's `fact` (at least
+    # half of the fact's words and at least two, best match first, each answer used once). One shared word is not
+    # enough: 5 of 24 real questions shared one word with a fact they were not about. A question worded with other
+    # words than the fact's gets the fallback reply; a field in the hook's output that names the fact would replace this.
+    answers = [(key_words(s["fact"]), s["answer"]) for s in case.get("scripted_answers") or []]
+    scores = sorted((-n / len(fact), qi, ai) for qi, q in enumerate(questions) for ai, (fact, _) in enumerate(answers) if fact
+                    for n in [shared(fact, key_words(q.get("text", "")))] if n >= min(2, len(fact)))
+    chosen: dict[int, int] = {}  # question -> answer
+    for score, qi, ai in scores:
+        if -score >= 0.5 and qi not in chosen and ai not in chosen.values():
+            chosen[qi] = ai
+    lines, sources = [], []
+    for qi, q in enumerate(questions):
+        answer = answers[chosen[qi]][1] if qi in chosen else case.get("fallback_reply") or "No preference, use your judgement."
+        sources.append("scripted" if qi in chosen else "fallback")
+        lines.append(f"- {q.get('id', qi + 1)} ({q.get('text', '').strip()}): {answer}")
+    return "My answers:\n" + "\n".join(lines), sources
+
+
+def add_usage(total: dict, usage: object) -> None:
+    for k, v in (usage if isinstance(usage, dict) else {}).items():
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            total[k] = total.get(k, 0) + v
+
+
+def ask_user_model(plan: dict, base: list[str], timeout: float, message: str, case: dict) -> dict:
+    """One call of a second model that plays the user, in a run folder of its own with an empty workspace, in ask mode."""
+    run = Path(tempfile.mkdtemp(prefix=RUN_PREFIX)).resolve()
+    try:
+        ws = run / "ws"
+        ws.mkdir()
+        cmd, env = confine(plan, run, ws, [*base, "--mode", "ask"])
+        prompt = USER_PROMPT.format(none=NO_QUESTION, fallback=case.get("fallback_reply") or "No preference, use your judgement.",
+                                    answers=json.dumps(case.get("scripted_answers") or []), message=message)
+        return run_agent(cmd, prompt, ws, timeout, None, None, env=env)
+    finally:
+        shutil.rmtree(run, ignore_errors=True)
+
+
+def replies_of(transcript: Path) -> list[str]:
+    """The text of each reply recorded in a transcript, in order."""
+    with transcript.open(encoding="utf-8", errors="replace") as f:
+        events = [json.loads(line) for line in f if line.startswith('{"type": "eval_reply"')]
+    return [e["text"] for e in events]
+
+
+def converse(cmd: list[str], env: dict, prompt: str, ws: Path, transcript: Path, case: dict, turn_timeout: float, run_timeout: float,
+             max_replies: int, resume_args: list[str], hook, user_model, due=None) -> dict:
+    """Run a case to its end: the prompt, then a reply for as long as the agent waits for the user, up to max_replies.
+    `hook(ws)` gives the open questions the skill's state shows and `due(ws)` the follow-ups whose moment it shows;
+    `user_model(message, timeout)` asks the second model."""
+    start, on = time.monotonic(), max_replies > 0 and has_replies(case)
+    follow = [f for f in case.get("follow_ups") or [] if isinstance(f, dict) and f.get("text")] if on else []
+    with_round = [f["text"] for f in follow if f.get("after") == "round"]  # said together with the first answers
+    later = [f for f in follow if f.get("after") != "round"]  # each said when the agent has ended a turn and no question is open
+    out: dict = {"first_skill": None, "model": None, "result": None, "usage": {}, "turns": []}
+    replies: list[list[str]] = []
+    asked = {"calls": 0, "usage": {}}
+    message, extra, sid = prompt, [], None
+
+    def note(event: dict) -> None:
+        with transcript.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(event) + "\n")
+
+    while True:
+        left = run_timeout - (time.monotonic() - start)
+        if left <= 0:
+            out["error"] = f"the run timed out after {round(run_timeout)}s, before turn {len(out['turns']) + 1}"
+            break
+        r = run_agent([*cmd, *extra], message, ws, min(turn_timeout, left), transcript, None, env=env, append=bool(out["turns"]))
+        add_usage(out["usage"], r.get("usage"))
+        out["turns"].append(r.get("result") or "")
+        out["result"] = r.get("result")
+        out["first_skill"], out["model"] = out["first_skill"] or r.get("first_skill"), out["model"] or r.get("model")
+        if "error" in r:
+            out["error"] = r["error"] + (f" (turn {len(out['turns'])})" if replies else "")
+            if left < turn_timeout and r["error"].startswith("timed out"):  # the run's limit ended the turn, not the turn's
+                out["error"] = f"the run timed out after {round(run_timeout)}s, in turn {len(out['turns'])}"
+            break
+        if not on:
+            break
+        text, sources, new_session = "", [], False
+        try:
+            questions = hook(ws) if hook else []
+            ready = dict(due(ws)) if due else {}  # after value -> its moment is now (True) or not (False); others are not known
+        except Exception as e:  # the hook is the eval author's code
+            out["error"] = f"the reply hook failed: {type(e).__name__}: {e}"
+            break
+        if len(replies) >= max_replies:
+            if questions or later:
+                out["replies_capped"] = True  # the agent waits, or a follow-up is left, and --max-replies is used up
+            break
+        now = next((f for f in later if ready.get(f.get("after")) is True), None)  # the state shows the agent waits for this one
+        if questions:
+            text, sources = scripted_reply(questions, case)
+        elif user_model and not now and "?" in (r.get("result") or ""):
+            u = user_model(r["result"], min(turn_timeout, left))
+            asked["calls"] += 1
+            add_usage(asked["usage"], u.get("usage"))
+            said = (u.get("result") or "").strip()
+            note({"type": "eval_user_model", "said": said, "usage": u.get("usage"), **({"error": u["error"]} if "error" in u else {})})
+            if "error" in u:
+                out["user_model_error"] = u["error"]
+            elif said and NO_QUESTION not in said:
+                text, sources = said, ["user_model"]
+        if text and with_round:
+            text, sources, with_round = text + "\n\n" + "\n\n".join(with_round), sources + ["follow_up"] * len(with_round), []
+        elif not text and later:
+            f = now or next((f for f in later if ready.get(f.get("after")) is not False), None)
+            sources = ["follow_up" if f else "follow_up_not_due"]  # only ones whose moment has not come are left: said anyway
+            f = f or later[0]
+            later.remove(f)
+            text, new_session = f["text"], f.get("after") == "new_session"
+        if not text:
+            break
+        sid = r.get("session_id") or sid
+        if not new_session and not sid:
+            out["error"] = "the agent's events carry no session_id, so the run cannot be resumed with a reply"
+            break
+        extra = [] if new_session else [w.replace("{session_id}", sid) for w in resume_args]
+        replies.append(sources)
+        note({"type": "eval_reply", "reply": len(replies), "sources": sources, "new_session": new_session, "text": text})
+        message = text
+    out["seconds"] = round(time.monotonic() - start, 1)
+    if on:
+        out["replies"] = {"count": len(replies), "sources": replies}
+    if asked["calls"]:
+        out["user_model"] = asked
+    return out
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -489,6 +716,8 @@ def main() -> int:
     ap.add_argument("--out-dir", type=Path, help="task: folder the workspaces and transcripts are moved to after each run")
     ap.add_argument("--runs", type=int, help="runs of each query (trigger, default 3) or of each arm of each case (task, default 1)")
     ap.add_argument("--ids", help="task: comma-separated case ids (default all)")
+    ap.add_argument("--arm", choices=("both", "without", "with"), default="both",
+                    help="task: run only one arm, for a rerun where the other arm's saved runs still hold (default both)")
     ap.add_argument("--parallel", type=int, default=4, help="runs at a time; task: within the baseline phase and within the with-skill phase")
     ap.add_argument("--timeout", type=int)
     ap.add_argument("--setup-timeout", type=int, default=120, help="task: seconds for each setup command of a case")
@@ -500,12 +729,21 @@ def main() -> int:
     ap.add_argument("--keep", action="append", type=Path, default=[], metavar="PATH",
                     help="repeatable; a file or folder the confined agent still needs. Under the home folder: shown at the same "
                          "place under the run's home. Under another hidden folder (namespace): shown where it is")
+    ap.add_argument("--max-replies", type=int, default=3, help="task: replies the runner gives an agent that waits for the user (0: none, "
+                                                               "and every prompt gets the non-interactive note)")
+    ap.add_argument("--reply-hook", type=Path, help="task: file with open_questions(workspace) for the skill under test "
+                                                    "(default: reply_hook.py beside the evals folder, when it is there)")
+    ap.add_argument("--user-model", help="task: model that plays the user when the hook shows no open question and the agent's "
+                                         "last message has a question mark (default: no such call)")
+    ap.add_argument("--resume-args", default=RESUME_ARGS, help="task: words added to the agent command to go on in the same chat; "
+                                                               "{session_id} is the id on the agent's events (default: %(default)r)")
+    ap.add_argument("--run-timeout", type=int, help="task: seconds for a run with all its turns (default: --timeout for each turn it may have)")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     if a.runs is None:
         a.runs = 3 if a.mode == "trigger" else 1
-    if a.runs < 1:
-        print("--runs must be 1 or more", file=sys.stderr)
+    if a.runs < 1 or a.max_replies < 0:
+        print("--runs must be 1 or more, --max-replies 0 or more", file=sys.stderr)
         return 2
 
     skill = a.skill.resolve()
@@ -519,8 +757,7 @@ def main() -> int:
     # Windows: a backslash is part of a path, not an escape; quotes still group words and are then taken off
     words = shlex.split(a.agent_cmd) if os.name != "nt" else [w.strip('"') for w in shlex.split(a.agent_cmd, posix=False)]
     base = [*words, "-p", "--trust", "--output-format", "stream-json"]
-    if a.model:
-        base += ["--model", a.model]
+    model = ["--model", a.model] if a.model else []
     hide = [*repo_roots(skill), evals_dir] + ([a.out_dir] if a.mode == "task" else [])
     plan, note = plan_confinement(a.confine, base, [k.expanduser() for k in a.keep], hide)
     if plan is None:
@@ -538,7 +775,7 @@ def main() -> int:
         queries = json.loads((evals_dir / "trigger_evals.json").read_text(encoding="utf-8"))
         jobs = [(q, n) for q in queries for n in range(a.runs)]
         if a.dry_run:
-            print(json.dumps({"would_run": len(jobs), "command": [*base, "--mode", "ask", "<query>"], **shown}))
+            print(json.dumps({"would_run": len(jobs), "command": [*base, *model, "--mode", "ask", "<query>"], **shown}))
             return 0
         installed = Path.home() / ".agents" / "skills" / skill.name
         if not confined and installed.exists():
@@ -554,7 +791,7 @@ def main() -> int:
                 ws = make_workspace(run, None, [], evals_dir, stand_in=True)
                 if confined:  # the skill is installed in the run's own home, so the user's home is not touched
                     shutil.copytree(skill, run / "home" / ".agents" / "skills" / skill.name, ignore=shutil.ignore_patterns("__pycache__"))
-                cmd, env = confine(plan, run, ws, [*base, "--mode", "ask"])
+                cmd, env = confine(plan, run, ws, [*base, *model, "--mode", "ask"])
                 r = run_agent(cmd, q["query"], ws, a.timeout or 180, None, skill.name, a.max_tool_calls, env)
             finally:
                 shutil.rmtree(run, ignore_errors=True)
@@ -593,13 +830,26 @@ def main() -> int:
         elif s is not None:
             print(f"case {c['id']}: setup must be a list of shell commands, or text (a note that is not run)", file=sys.stderr)
             return 2
+    hook_file = a.reply_hook or evals_dir.parent / "reply_hook.py"
+    hook = due = None
+    if a.max_replies and (a.reply_hook or hook_file.is_file()):
+        try:
+            hook, due = load_hook(hook_file)
+        except Exception as e:  # a file that is not there, does not parse or has no open_questions
+            print(f"--reply-hook {hook_file}: {type(e).__name__}: {e}", file=sys.stderr)
+            return 2
+    resume_args = shlex.split(a.resume_args)
+    answered = [c["id"] for c in cases if a.max_replies and has_replies(c)]
+
     def label(c: dict, arm: str, n: int) -> str:
         return f"{c['id']}-{arm}" + (f"-r{n}" if a.runs > 1 else "")
 
     # every baseline first, of every case and every repeat: see the docstring
-    jobs = [(c, arm, n) for arm in ("without", "with") for c in cases for n in range(1, a.runs + 1)]
+    jobs = [(c, arm, n) for arm in ("without", "with") if a.arm in ("both", arm) for c in cases for n in range(1, a.runs + 1)]
     if a.dry_run:
-        print(json.dumps({"would_run": [label(*j) for j in jobs], "command": [*base, "--force", "--sandbox", "enabled", "<prompt>"],
+        print(json.dumps({"would_run": [label(*j) for j in jobs], "command": [*base, *model, "--force", "--sandbox", "enabled", "<prompt>"],
+                          "replies": {"max": a.max_replies, "cases": answered, "hook": str(hook_file) if hook else None, "hook_due": bool(due),
+                                      "user_model": a.user_model, "resume": resume_args},
                           "setup": setups, "setup_timeout": a.setup_timeout, "setup_notes_not_run": notes, **shown}))
         return 0
     for cid, note in notes.items():
@@ -620,9 +870,14 @@ def main() -> int:
             if failed:
                 r = {"error": failed}
             else:
-                cmd, env = confine(plan, parent, ws, [*base, "--force", "--sandbox", "enabled"])
-                r = run_agent(cmd, c["prompt"] + NON_INTERACTIVE, ws, a.timeout or 1200, transcript, None, env=env)
+                cmd, env = confine(plan, parent, ws, [*base, *model, "--force", "--sandbox", "enabled"])
+                on, turn = c["id"] in answered, a.timeout or 1200
+                user = (lambda message, limit: ask_user_model(plan, [*base, "--model", a.user_model], limit, message, c)) if a.user_model else None
+                r = converse(cmd, env, c["prompt"] + ("" if on else NON_INTERACTIVE), ws, transcript, c, turn,
+                             a.run_timeout or turn * (1 + (a.max_replies if on else 0)), a.max_replies, resume_args, hook, user, due)
             row = {"id": c["id"], "arm": arm, "run": n, "confinement": plan["mode"], "run_workspace": str(ws)}
+            if str(c["id"]) in notes:
+                row["setup_note_not_applied"] = True  # its setup is text: nothing here did what it asks
             if transcript.is_file():
                 row["skills_loaded"], row["outside_paths"] = scan_transcript(transcript, ws, parent / "home" if confined else None)
                 if arm == "without":
@@ -632,7 +887,11 @@ def main() -> int:
                         row["contamination_reason"] = why
             run_dir = out_dir / label(c, arm, n)
             run_dir.mkdir(exist_ok=True)
-            (run_dir / "result.md").write_text("\n\n".join(x for x in (r.get("result"), r.get("error")) if x), encoding="utf-8")
+            said = r.get("result")
+            if (r.get("replies") or {}).get("count"):  # every turn's last message, with the reply that followed it
+                said = "\n\n".join(f"## Turn {n}\n\n{text}" + (f"\n\n## Reply {n} ({', '.join(r['replies']['sources'][n - 1])})\n\n{reply}" if reply else "")
+                                   for n, (text, reply) in enumerate(zip(r["turns"], [*replies_of(transcript), ""] + [""] * len(r["turns"])), 1))
+            (run_dir / "result.md").write_text("\n\n".join(x for x in (said, r.get("error")) if x), encoding="utf-8")
             if transcript.is_file():
                 shutil.copyfile(transcript, run_dir / "transcript.jsonl")
             row["workspace"] = shutil.move(str(ws), str(run_dir / ws.name))
@@ -640,7 +899,7 @@ def main() -> int:
                 row["home"] = keep_home(plan, parent, run_dir / "home")
         finally:
             shutil.rmtree(parent, ignore_errors=True)
-        r.pop("result", None), r.pop("triggered", None)
+        r.pop("result", None), r.pop("turns", None)
         return {**row, **r}
 
     rows = []

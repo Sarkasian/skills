@@ -66,14 +66,14 @@ def build_parser():
     s.add_argument("file", nargs="?", help="the plan JSON file to apply (default: the task's plan.json)")
     s = cmd("answer", "Record an answer; --defaults takes every open question's default.")
     s.add_argument("--id", help="the question id, such as Q1")
-    s.add_argument("--text", help="the answer, in the user's words")
+    s.add_argument("--text", help="the answer: the user's own words, nothing of yours added")
     s.add_argument("--source", choices=SOURCES, default="user",
                    help="where the answer comes from (default: user); default_unconfirmed is a default you act "
                         "on without the user's word, and the summary lists it for the report")
     s.add_argument("--defaults", action="store_true",
                    help="take the default of every open question: the user accepted them; or, with --source "
                         "default_unconfirmed, nobody could be asked (an unattended run), and the summary lists "
-                        "each as not confirmed")
+                        "each as not confirmed; an `approval` question is then left open")
     s = cmd("annotate", "Add a note to an open item, or list its notes; the item's next brief carries its notes.")
     s.add_argument("--item", required=True, help="the item id")
     g = s.add_mutually_exclusive_group(required=True)

@@ -6,7 +6,7 @@ import os
 import posixpath
 import sys
 
-from ad.common import Fail, QUESTION_TYPES, TASK_DIR
+from ad.common import Fail, QUESTION_TYPES, TASK_DIR, UNATTENDED, WRONG_CHECK
 
 
 def _list(value):
@@ -73,6 +73,10 @@ def plan_problems(st):
         if not q["text"] or (not q["default"] and q.get("origin") != "block"):
             probs.append(f"{q['id']}: needs `text` and a `default`")
     live = [it for it in st["items"] if it["status"] != "dropped"]
+    for q in st["questions"]:
+        if q["type"] == "approval" and q.get("origin") != "block" and not any(q["id"] in it["needs"] for it in live):
+            probs.append(f"{q['id']}: an `approval` question holds back the items that `needs` it; no item does. "
+                         "Put it in the `needs` of each item that does the step")
     if not live:
         probs.append("`items`: the plan has no items")
     ids, titles = {it["id"] for it in st["items"]}, {}
@@ -145,6 +149,29 @@ def _cycle(st):
     return None
 
 
+def _user_said(st, it=None):
+    """The question an executor asked with `block` (of this item, or of any) that the user answered: the only
+    thing that lets `plan` change or give up a check after it failed. A default answers no such question."""
+    return next((q for q in st["questions"] if q.get("origin") == "block" and q["answer_source"] == "user"
+                 and (it is None or q["id"] in it["needs"])), None)
+
+
+def _check_change(st, task, it, new):
+    """A check that ran and failed is evidence, so it is not swapped for one that passes: only after the user
+    answered a question about it, and then on the record, for the report."""
+    old = (it or st)["check_cmd"]
+    q = _user_said(st, it)
+    what = f"item {it['id']}'s check" if it else "the task check"
+    if q is None:
+        raise Fail("check_locked", f"{what} `{'; '.join(old)}` has failed, so `plan` does not change it"
+                   + (" or drop the item" if it else "") + ": no question about it has the user's answer", 1,
+                   "needs_user", "leave the check as it is. " + WRONG_CHECK + " If the check is wrong, the item's "
+                   "executor asks with `block <id> --question`; at the stop, tell the user and wait. " + UNATTENDED)
+    change = {"item": it["id"] if it else None, "from": old, "to": new, "question": q["id"], "answer": q["answer"]}
+    st.setdefault("checks_changed", []).append(change)
+    task.event("check_changed", it["id"] if it else None, change)
+
+
 def apply_plan(st, plan, task):
     """Merge a plan file into the state: new items are added; items not started are edited, or dropped by
     `"status": "dropped"`. Items the file leaves out are kept as they are."""
@@ -154,7 +181,11 @@ def apply_plan(st, plan, task):
     if "requirements" in plan:
         st["requirements"] = [str(r) for r in _list(plan["requirements"])]
     if "check_cmd" in plan:
-        st["check_cmd"] = [str(c) for c in _list(plan["check_cmd"])]
+        new_cmd = [str(c) for c in _list(plan["check_cmd"])]
+        if new_cmd != st["check_cmd"] and (st.get("check_failed") or any(
+                it.get("check_failed") and it["status"] not in ("done", "dropped") for it in st["items"])):
+            _check_change(st, task, None, new_cmd)
+        st["check_cmd"] = new_cmd
     by_q = {q["id"]: q for q in st["questions"]}
     for raw in _list(plan.get("questions")):
         if not isinstance(raw, dict):
@@ -186,8 +217,20 @@ def apply_plan(st, plan, task):
                     "is pending, failed or blocked can be"), 2, "needs_fix",
                     "take its `\"status\": \"dropped\"` out of the plan file and rerun; a running item can be "
                     "dropped after its executor has replied and `next` has run")
+            if old.get("check_failed"):
+                _check_change(st, task, old, None)
             old["status"] = "dropped"
             out["dropped"].append(old["id"])
+            continue
+        if raw.get("status") == "failed" and old is not None and old["status"] in ("pending", "blocked"):
+            # the user said to leave it: the item ends failed, with the reason, and its check stays as it is
+            why = " ".join(str(raw.get("failure") or "").split())
+            if not why:
+                raise Fail("plan_invalid", f"item {old['id']}: `\"status\": \"failed\"` needs `failure`, the "
+                           "reason in the user's words", 2, "needs_fix", "add it and rerun")
+            from ad.runs import fail_item  # here, not at the top: commands loads this module before runs
+            fail_item(task, st, old, why)
+            out.setdefault("failed", []).append(old["id"])
             continue
         if old is None:
             given, new["id"] = new["id"], str(max([int(i["id"]) for i in st["items"]] + [0]) + 1)
@@ -206,6 +249,8 @@ def apply_plan(st, plan, task):
             # item's needs in the state alone, so that need is no edit; a real edit withdraws the question.
             asked, was = (old["block"] or {}).get("question"), normalise_item(old)
             was["needs"], fields["needs"] = ([n for n in ns if n != asked] for ns in (was["needs"], fields["needs"]))
+            if old.get("check_failed") and was["check_cmd"] != fields["check_cmd"]:
+                _check_change(st, task, old, fields["check_cmd"])
             if any(was[k] != v for k, v in fields.items()) or (old["status"] != "pending"
                                                                 and raw.get("status") == "pending"):
                 old.update(fields, status="pending", block=None, failure=None, tries=0)

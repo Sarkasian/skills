@@ -3,7 +3,7 @@ name: authoring-agent-skills
 description: "Creates, fixes and reviews agent skills (SKILL.md) and plugins: skill vs MCP vs plugin vs hook, evals, lint, description tuning. Use when creating, splitting or reviewing a skill or plugin, when a skill is not picked up, or when a procedure the agent is told again and again should load by itself. Not for ordinary code or docs, using an existing skill, or product documents about skills."
 license: MIT
 metadata:
-  version: 1.4.1
+  version: 1.5.0
 ---
 # Authoring agent skills
 
@@ -66,8 +66,9 @@ Read `references/authoring.md`. Hard rules:
 - At a size limit, restructure: text that only one situation needs goes to `references/` with its load condition, a long script becomes modules behind the same entry script. The core steps and the "never" rules stay in SKILL.md. When the new text fits in a reference, add its load condition to the end of an existing line: adding words to a line is not a cut. Never cut instructions, help text, tests or blank lines to fit, never merge several rules into one line, and never edit the check. If that is not enough, change no file, stop and ask whether the limit may move.
 - Generic verbs ("read the file", "run `python3 scripts/<name>.py`"), relative forward-slash paths, no harness tool names.
 - Frontmatter: only `name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`, unless a target host needs more (e.g. its switch that makes a side-effecting skill user-invoked only; look the key up per host).
-- No secrets in the skill; scripts read them from env or the host's secret store. A config file is not a secret store: no script reads a token, password or key from one, and no config example has a field for one.
+- No secrets in the skill; scripts read them from env or the host's secret store. A config file is not a secret store: no script reads a token, password or key from one, and no config example has a place for one's value. A skill that needs an MCP server gives the client's config example. In it a credential is only a reference to an environment variable in the client's own substitution form (`"Authorization": "${env:JIRA_TOKEN}"`; look the form up per host), with where to set the variable; never a literal value or a placeholder to fill in (`<YOUR_TOKEN>`).
 - Document only what a script in the skill reads: no config file, key or layer order in SKILL.md or a reference without the code that resolves it.
+- Config check, made when the files are written. Find every place in SKILL.md and in every reference, the per-provider ones too, that says where a setting's value comes from ("region: the plan, else `X_REGION`, else the profile default"). Run this skill's `python3 scripts/config_check.py <new-skill-dir> <name> ...` alone, with every file, key, environment variable, flag and default those places name. It prints each docs line that holds a name (`docs_lines`) and the script lines that hold it. For each such place write the sources in the documented order, each with the script file and line that reads it; a comment or a help text is not a read. A source with no line (a plan, a CLI profile, a default no script holds) is deleted from the docs or implemented; then re-run. Not sources: a variable the docs present as a cloud CLI's or SDK's own (`AWS_PROFILE`), and a flag that is no setting (`--dry-run`). The output and the list go into the report (step 10).
 - Nothing about this session goes into the skill: not what is connected or installed here ("no X server in this workspace"), not today's date, not a path or account of this machine. Write the condition and what to do ("if no X server is connected, …"), take dates from a flag or the clock, and put the session's facts in your report.
 
 ## 6. Runtime
@@ -94,7 +95,8 @@ Read `references/ship.md`. Read `references/distribute.md` only if the skill shi
 - Third-party or shared skill → security scan and a human review of scripts, hooks and MCP config.
 
 ## 10. Report
-State: mechanism chosen and why, files created, lint result, eval results (with vs without, trigger train/test; or "no baseline run" and why), host-specific facts looked up and any left unverified, and anything skipped with the reason.
+State: mechanism chosen and why, files created, lint result, eval results (with vs without, trigger train/test; or "no baseline run" and why), each host-specific fact (the user-invoked switch included) with the page or file it was looked up in or "unverified", any built-in authoring skill you read and what you took from it, and anything skipped with the reason.
+End the report with a section `Config check`: in a code block the `config_check.py` command and its last output as printed, not a summary of it, then the list of step 5 (place in the docs, its sources in order, `scripts/<file>:<line>` for each). A skill whose docs give no source of a setting has the one line "documents no config".
 
 ## Gotchas
 - Do not paste this skill's reference material into the new skill; link only what its task needs.

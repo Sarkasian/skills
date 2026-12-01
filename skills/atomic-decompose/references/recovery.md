@@ -6,7 +6,19 @@ When nobody can reply (an unattended run), an error that says `resolves: needs_u
 
 ## check_failed, item_failed
 
-These go to the executor. Read the log tail in the message and fix the work, then run `done` again. A long log is cut to its last lines and characters, and the message names the whole log file. After 3 failed tries the item fails, and work that depends on it fails too. Go on to your next item.
+These go to the executor. Read the log tail in the message and fix the work, then run `done` again.
+
+**When the check itself is wrong, do not make it pass.** A check is wrong when it contradicts the item's goal or the request, when it expects a wrong value (a golden file that holds 2.6 where the right mean is 2.5), or when it can pass only if you special-case a value, break code that is right, weaken another test or change a file the request says to leave alone. Special-casing the code so that such a check passes is a wrong result marked done. Park the item with `block <id> --question "the check <cmd> is wrong: <why>"` and go on to your next item: the question stops the task for the user (`needs_user`), as under `check_broken` below. The same holds for a fix item that the task checks made: its goal says so.
+
+**check_locked:** a check that ran and failed is not swapped for one that passes. Once an item's check has failed, `plan` refuses to change that item's `check_cmd` or to drop the item, and it refuses to change the task's `check_cmd` while such an item is open or after a task check failed. It allows it only when the user has answered a question that an executor asked with `block` (for an item: a question of that item), and then the change goes on record as `check_changed` and into the summary's `checks_changed`, which the report must name. A default answers no such question, so an unattended run cannot change a failed check.
+
+After the user's answer, do what the answer says and nothing more:
+
+- It says the check is wrong and what to run instead: fix `check_cmd` in `plan.json`, run `plan`, then `next`.
+- It says to leave the check failing (the fault is in a file that is not yours to change): do not change the check. Give the item `"status": "failed"` and `"failure": "<the user's words>"` in `plan.json`, run `plan`, then `next`. The item ends failed with that reason; if the task check then fails too, the task stops with `task_checks_failed` and names the item. Report the failing check; never say the checks pass.
+- It decides nothing ("no preference", "use your judgement"): that allows neither a changed check nor code changed to make the check pass. Leave the check failing, as in the point above, and say in the report that the user gave no decision.
+
+Otherwise: A long log is cut to its last lines and characters, and the message names the whole log file. After 3 failed tries the item fails, and work that depends on it fails too. Go on to your next item.
 
 - **In a git repository** the item's files go back to the last commit, and its last diff is saved under `<T>/patches/` (`git apply` gives it back). The message then says `its files are back as they were`.
 - **Without git**, or when the diff could not be saved, nothing is restored. The message says `its files are left as they are`, and the failed attempt is still in them.
@@ -35,22 +47,31 @@ These go to the executor.
 - **nested_repo:** a planned file is in a git repository below the root. Rerun `start` with the `--root` the message names.
 - **no_commit:** the git repository has no commit, so there is nothing to restore a failed item to. Ask the user to make a first commit, then rerun `start`. Do not make that commit yourself: what goes into the repository's first commit is the user's choice.
 - **ignored_files:** git ignores a planned file (`.gitignore`), so `done` could never see the item's change or commit it. Take the file out of the item's `files`: build output is made by a check, not committed by an item. If the file really is the item's work, ask the user to stop ignoring it. Then rerun the command.
-- **dirty_files:** a file the plan gives to an item has uncommitted changes, or is a new file git does not track. An item would commit those changes as its own, or lose them when it fails. Ask the user to commit, stash or undo them, then rerun the command. `plan` does not refuse the half-made work of an item that is still open.
+- **dirty_files:** only `plan` refuses with this. A file the plan gives to an item has uncommitted changes, or is a new file git does not track. An item would commit those changes as its own, or lose them when it fails. Ask the user to commit, stash or undo them, then rerun the command. `plan` does not refuse the half-made work of an item that is still open. `start` does not refuse: see *Items held back* below.
 - **task_complete:** the task is finished, so `plan`, `resume` and `stop` are refused. Only the user's rework reopens it: `mark --mark reworked --reason "<reason>"`.
 - **bad_input:** a flag or value is wrong. The `next:` line is the `--help` command to run.
 
+## Items held back: uncommitted changes, and approval questions
+
+Two things keep an item from starting while the rest of the task goes ahead. When nothing else can run, the task stops (`needs_user`) and the stop's `detail` names each one.
+
+- **A file of the item has uncommitted changes that are not this task's work** (`start` lists these items in `held`; the stop says `item <id> is not started: <files> has uncommitted changes`). The item would commit the user's change as its own, or lose it on a failure. Tell the user at once which items wait and why. Never commit, stash, undo or copy away those changes yourself, and do not do the item's work another way. After the user has committed, stashed or undone them, run `resume`, then `next`: the item starts. While the change is still there, `next` stops again. This counts every tracked file with a change, and a new untracked file only when it was there at `start`.
+- **An `approval` question is open** (the stop says `Q<n> (approval: only the user's reply answers it)`). Record the user's reply with `answer --id <Q> --text "<reply>"`, then `resume` and `next`.
+- **approval_needed:** you tried to answer an `approval` question with `--source default_unconfirmed`. Leave it open and run `next`.
+
 ## Stops: needs_user, land_blocked, task_checks_failed
 
-- **needs_user:** questions from executors, or approvals. Ask the user all of them in one message, record the answers, then `resume` (with `--approve` or `--deny` for approvals).
+- **needs_user:** questions from executors, approvals, and the items held back above. Ask the user all of them in one message, record the answers, then `resume` (with `--approve` or `--deny` for approvals).
 - **land_blocked:** git will not put a finished run's commits on HEAD, because of staged or uncommitted changes in the main folder. Tell the user what git named. Once they commit, unstage or stash it, run `resume`, then `next`.
 - A run whose commits clash with work that landed meanwhile does not stop: its items go back to be redone on the current files. The earlier attempt stays on the branch the note names, and the summary lists that branch in `branches_left` for the user to delete.
-- **task_checks_failed:** the task-wide checks still fail after 2 automatic fix items. Show the user the log it names, and ask whether to add a fix item or stop.
+- The task-wide checks run when no item is left to do, not after each round: a check that looks for what a later item writes would fail until then. A failure adds a fix item.
+- **task_checks_failed:** the task-wide checks still fail after 2 automatic fix items, or they fail at `finish` while an item is failed (the detail names the item and why). Show the user the log it names, and ask whether to add a fix item or stop.
 
 ## uncommitted_changes, not_finished, review_needed, checks_failed, not_complete
 
 - **uncommitted_changes:** tracked files changed during the task and no item committed them. Ask the user to commit, stash or undo them, then run `finish`. Do not add an item over them: `plan` refuses that (`dirty_files`).
 - **not_finished**, **review_needed:** run `next` and follow it.
-- **checks_failed:** a task check fails at `finish`. Add a fix item to `plan.json`, run `plan`, then `next`.
+- **checks_failed:** a task check fails at `finish` and no item is failed. Add a fix item to `plan.json`, run `plan`, then `next`.
 - **not_complete:** `mark` works only after `finish`. Run `finish` first.
 
 ## task_stopped, open_questions, handed_back

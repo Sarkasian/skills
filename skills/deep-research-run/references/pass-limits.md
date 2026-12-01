@@ -15,6 +15,8 @@ Example: 30 minutes for the item gives a share of 20. A 5-minute pass leaves 15,
 
 ## The procedure for a pass
 
+A pass is long when you expect more than 5 minutes. A call is paid when the engine's model is hosted or metered, not run on the user's machine, or a search service the engine uses needs an API key or bills per call; that includes the small search of the check in 2. If you cannot tell, treat it as long and paid.
+
 Do these in order.
 
 1. With a result path, write the result file, with `Status: partial` and what is verified so far. Create its folder if missing. It is the only checkpoint; write no other file.
