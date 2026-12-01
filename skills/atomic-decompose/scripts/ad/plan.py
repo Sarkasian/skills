@@ -7,6 +7,7 @@ import posixpath
 import sys
 
 from ad.common import Fail, QUESTION_TYPES, TASK_DIR, UNATTENDED, WRONG_CHECK
+from ad.checks import check_syntax
 
 
 def _list(value):
@@ -121,6 +122,12 @@ def plan_problems(st):
     # ponytail: sees a split command only by its flag, so ["npm", "test"] passes; upgrade: `command -v` first words.
     if any(c.lstrip().startswith("-") for x in [st] + live for c in x["check_cmd"]):
         probs.append('`check_cmd`: write each command whole in one string ("python3 -m unittest -q"), not as words')
+    # a check that cannot be parsed can never pass: found here, before any item runs, not after the work is done
+    for c in dict.fromkeys(c for x in [st] + [it for it in live if it["status"] == "pending"] for c in x["check_cmd"]):
+        why = check_syntax(c)
+        if why:
+            probs.append(f"`check_cmd` {c if len(c) < 90 else c[:87] + '...'!r} can never pass: {why}. Write it so "
+                         "that it parses; put code longer than a line in a script file that the command runs")
     return probs
 
 
