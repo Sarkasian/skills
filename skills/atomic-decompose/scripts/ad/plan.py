@@ -73,6 +73,10 @@ def plan_problems(st):
         if not q["text"] or (not q["default"] and q.get("origin") != "block"):
             probs.append(f"{q['id']}: needs `text` and a `default`")
     live = [it for it in st["items"] if it["status"] != "dropped"]
+    for q in st["questions"]:
+        if q["type"] == "approval" and q.get("origin") != "block" and not any(q["id"] in it["needs"] for it in live):
+            probs.append(f"{q['id']}: an `approval` question holds back the items that `needs` it; no item does. "
+                         "Put it in the `needs` of each item that does the step")
     if not live:
         probs.append("`items`: the plan has no items")
     ids, titles = {it["id"] for it in st["items"]}, {}

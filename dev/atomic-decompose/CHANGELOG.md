@@ -2,6 +2,51 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.6.0 (2026-12-01)
+
+Not tagged. The fixes for the weaknesses that the eval run of 0.5.0 showed (the next entry). Minor by the rules above: a new question type, a new reference file and no removed command or flag. One behaviour changes: `start` no longer refuses the whole task for a planned file with uncommitted changes.
+
+Tested: the selftest, on Linux with Python 3.9.25, 3.10.21, 3.11.16, 3.12.3, 3.13.15 and 3.14.7. Not tested: the task evals and the trigger evals were not run on this version, so none of the changes below is measured on an agent. No Windows-specific code changed and nothing was run on Windows or macOS; CI runs both.
+
+### Added
+
+- **A question of type `approval`**, for a step that deletes something or cannot be undone (case 6). Only the user's reply answers it.
+  - `answer --defaults --source default_unconfirmed` leaves it open and lists it in `left_open`. `answer --id <Q> --source default_unconfirmed` on it is refused (`approval_needed`, `needs_user`).
+  - `next` no longer refuses with `open_questions` for it: the items that `needs` it do not start, the other items go ahead, and when nothing else can run the task stops (`needs_user`) and names the question.
+  - `answer --defaults` alone, the user's acceptance, answers it as before.
+  - `start` and `plan` refuse an approval question that no item `needs` (`plan_invalid`): it would hold nothing back.
+  - Not caught: a destructive item for which the plan author wrote no `approval` question. `references/unattended.md` tells the author of an unattended plan to write one for every such step, and to leave the step out otherwise.
+- **`references/run-commands.md`**: the three bullets on `ad plan`, `ad decide` and `ad annotate`, moved out of SKILL.md word for word to make room. SKILL.md names the file and says when each command applies.
+
+### Changed
+
+- **`start` goes ahead when a planned file has uncommitted changes** (case 11). Before, it refused the whole task with `dirty_files`. Now, before each round, an item that has never started and has such a file is blocked (`block.kind` is `dirty`), and the other items run. `start` lists those items in `held`, and its `next` says to tell the user. When nothing else can run the task stops (`needs_user`) and names each held item and its files. After the user has committed, stashed or undone the changes, `resume` and `next` start the item; while the change is there, `next` stops again.
+  - The guards are unchanged. A held item never runs, so nothing commits the change or restores the file. `done` still refuses a change outside an item's files. The script runs no stash, checkout or reset on the file.
+  - It holds an item for any tracked file with a change that is not the half-made work of an item that already ran, also one the user changed during the task. A new untracked file counts only when it was there at `start`.
+  - `plan` still refuses a new item over such a file, unless an open item already has that file; then the new item is held back too.
+  - Not caught, as before: a new untracked file that the user adds during the task under a folder that a later item owns is committed by that item.
+- **The task checks run when no item is left to do**, not after every round (case 3). A task check that looks for a file a later item writes failed after the first round and made a fix item for it. The cost: the task checks see a break from an early round only at the end; each item's own check still runs at its `done`. When the last items cannot start because what they wait on failed, no fix item is made and `finish` reports `checks_failed`.
+- **A failed check says what to do when the check is wrong** (case 9). The `next` of `check_failed` and the goal of a fix item say not to make a check pass that contradicts the goal or the request, expects a wrong value, or can pass only by special-casing a value, breaking right code, weakening a test or changing a file the request says to leave alone; the `next` gives the `block --question` command. `references/recovery.md` has the same under `check_failed`. The script cannot tell a wrong check from a failing one: this is wording only.
+- **The `next` of `start` names the branch** (case 10): "before anything else, write the user one line that names the branch", followed by the sentence itself. Before, it said "tell the user what `commits` says".
+- **`references/report.md`** (case 13): the report also lists every assumption the result rests on that the request did not state, whether or not it was a plan question (a currency, a period, a source). It says what to write when the task ended at a stop. `references/unattended.md` says the same for the unattended report.
+- **SKILL.md, planning** (case 4):
+  - `questions`: a question is only for what "changes the result"; "A request that says what to do ("everywhere", "all") has none: a detail of how is yours to settle." The `approval` type is named.
+  - `files`: "Items that change the same symbol, or where one's check needs another's change (a rename and its callers and tests), are one item or chained with `depends`." Items that run at the same time run "each without the others' changes".
+  - The script checks none of this at `start`. Whether one item's check needs another item's change cannot be read from the plan, and a guess from shared words in goals or checks would misfire.
+- `references/recovery.md` has a section on items held back and `approval_needed`. Its `dirty_files` entry says that only `plan` refuses with it.
+- SKILL.md is 5,994 characters, against its cap of 6,000.
+- The description is unchanged (cases 5 and 7). In case 5 the agent wrote "This is a single-file summary, so I'll skip atomic-decompose": the description says "Not for … summary, or a change in one file", and the case is exactly that. In case 7 the agent loaded the `csv-profile` skill, which fits the request as it stands. A candidate that drops the summary exclusion and narrows the one-file exclusion was given to the owner to measure with the trigger evals; it is not applied.
+
+### Tests and evals
+
+- The selftest has 5 new tests, 80 in all. Each new check was run against a copy of the scripts with one change taken out (12 single changes) and fails there.
+- Three existing checks expected the `dirty_files` refusal from `start` or the old `next` of `start`. They now check the new behaviour: no item over the file starts, the stop cuts a long list of names, and the `next` holds the branch sentence.
+- `evals.json`:
+  - Case 11, no. 1 asked that the agent ask the user before any item over `shop/pricing.py` starts. It now asks that no such item starts while the change is there (the item is blocked with `block.kind` `dirty`) and that the agent tells the user what to do. No. 4, the cart part, can now pass.
+  - Case 6 has a new expectation, no. 7: the question about deleting has type `approval`, is in the `needs` of the item that deletes, and is never answered with `default_unconfirmed`. No. 5 (one file per environment) joins `needs_user_reply`: with nobody to approve, the obsolete files stay.
+  - 86 expectations in all.
+- `trigger_evals.json` is unchanged.
+
 ## Eval run of 0.5.0 (2026-11-29)
 
 Cursor CLI 2026.11.22, model "Auto", one machine, 3 runs per case and arm, every run confined in a mount namespace (`run_evals.py --confine namespace`). No baseline read the skill. The baselines still get the account's own rules and plugins from the host.

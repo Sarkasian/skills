@@ -7,7 +7,7 @@ import os
 import shlex
 
 SCHEMA = 2
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 TRIES = 3
 MAX_PARALLEL = 4
 MAX_PARALLEL_LIMIT = 64
@@ -22,11 +22,18 @@ TASK_DIR = ".atomic-decompose"
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "decompose.py")  # the entry script
 REPORT_DOC = os.path.join(os.path.dirname(os.path.dirname(SCRIPT)), "references", "report.md")
 LOG_EVENTS = ("compaction", "asked_again", "wrong_engagement", "tokens")
-QUESTION_TYPES = ("scope", "user_only", "confirm")
+QUESTION_TYPES = ("scope", "user_only", "confirm", "approval")
 SOURCES = ("user", "default_accepted", "default_unconfirmed")
 # added to every `needs_user` step: a run with nobody to reply must not take the user's part
 UNATTENDED = ("with nobody to reply (an unattended run), do not do it or decide it for the user: end your turn "
               "and report what is needed")
+
+
+# said where a check fails: a check is evidence about the work, and a wrong one is the user's to settle
+WRONG_CHECK = ("Do not make a check pass that is itself wrong: one that contradicts the item's goal or the request, "
+               "expects a wrong value, or can pass only if you special-case a value, break code that is right, "
+               "weaken another test or change a file the request says to leave alone. That is a question for the "
+               "user, not work to do.")
 
 
 class Fail(Exception):

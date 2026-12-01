@@ -3,7 +3,7 @@ name: atomic-decompose
 description: "Splits a large request into small checked work items, asks its open questions once and runs them from saved state. Use when a request names several deliverables or files, says every, all or whole, or asks to figure out, investigate, compare, plan, migrate, audit or clean up; or to resume .atomic-decompose/. Not for one edit, fix, fact, command, explanation or summary, or a change in one file."
 license: MIT
 metadata:
-  version: 0.5.0
+  version: 0.6.0
 ---
 # Atomic Decompose
 
@@ -34,21 +34,19 @@ Read only what the plan needs. Then write a plan file, in a temp folder outside 
 
 - **`requirements`**: each part of the request, numbered R1, R2 and so on. Every one needs an item that `covers` it.
 - **One item, one deliverable.** Its `goal` is all the executor gets, so look the facts up and write them in: names, places in the file, the exact behaviour, the edge cases.
-- **`files`**: every file the item may change (`dir/` covers a folder). Items that share a file run in order in one executor; items that share none run at the same time. So give separable parts separate files, but do not force a split: the script decides what runs at once, even when the user asks for parallel work. `depends: ["<id>"]` makes an item wait for another's result (its `id`, or its position from 1).
+- **`files`**: every file the item may change (`dir/` covers a folder). Items that share a file run in order in one executor; items that share none run at the same time, each without the others' changes. So give separable parts separate files, but do not force a split: the script decides what runs at once, even when the user asks for parallel work. Items that change the same symbol, or where one's check needs another's change (a rename and its callers and tests), are one item or chained with `depends`. `depends: ["<id>"]` makes an item wait for another's result (its `id`, or its position from 1).
 - **`check_cmd`**, on every item with `files`: the repository's own test command as one string, narrowed to the item where possible. It must fail while the work is missing or wrong; where no test would (a rename, a removal, docs), add a search: `python3 -m unittest -q && ! grep -rn old_name src README.md`. The top-level `check_cmd` checks the whole task.
 - **A read-only item** (research, a comparison) has no `files`. Give it `check`: the points you will judge its result by. For a research item, read `references/research-items.md`.
-- **`questions`**: only what neither the request nor the workspace answers, each with the `default` you would act on. `scope` is audience, depth and criteria; `user_only` is names, budgets, owners and dates; `confirm` is a fact you found that the user should know, with the evidence as `because`. Put each question's id in the `needs` of the items it changes.
+- **`questions`**: only what neither the request nor the workspace answers and whose answer changes the result, each with the `default` you would act on. A request that says what to do ("everywhere", "all") has none: a detail of how is yours to settle. `scope` is audience, depth and criteria; `user_only` is names, budgets, owners and dates; `confirm` is a fact you found that the user should know, with the evidence as `because`; `approval` is a step that deletes something or cannot be undone, and only the user's reply answers it. Put each question's id in the `needs` of the items it changes.
 - **`skill`**: the name of an installed skill that fits the item, if one does.
 
 Then run `ad start --root <the repository or folder the request names; file paths start there> --statement "<the request verbatim>" --plan <file>`. Add `--mode delegate` only when the user asks you to delegate the work, `--mode main_session` when you have no tool that starts another agent on a prompt and returns its reply, and `--max-parallel <N>` when the user says how many may work at once.
 
 ## 2. Run
 
-`start` prints the first action, and `ad next --task <T>` prints each one after it. Do what each action's `next` says, until the action is `report`. Three commands are yours to run unprompted:
+`start` prints the first action, and `ad next --task <T>` prints each one after it. Do what each action's `next` says, until the action is `report`. Three commands are yours to run unprompted.
 
-- **The work changes** (a discovery, or the user rescopes): edit `<T>/plan.json`, then run `ad plan --task <T>`. It adds new items and edits items that have not started. To drop one, give it `"status": "dropped"`.
-- **A real choice between options**: `ad decide --question "<choice>" --chosen "<option>" --reject "<option>::<why it lost>" --criteria <Q-ids> --task <T>`, with `--because "<evidence>"` when no question holds the criteria.
-- **New direction for an item not yet finished**: `ad annotate --item <id> --note "<direction>" --task <T>`. Its next brief carries the note. A running item reads it only on a retry.
+Read `references/run-commands.md` for them: `ad plan` when the work changes (a discovery, or the user rescopes), `ad decide` when you make a real choice between options, `ad annotate` when an item not yet finished needs new direction.
 
 ## 3. Report
 

@@ -73,7 +73,7 @@ def build_parser():
     s.add_argument("--defaults", action="store_true",
                    help="take the default of every open question: the user accepted them; or, with --source "
                         "default_unconfirmed, nobody could be asked (an unattended run), and the summary lists "
-                        "each as not confirmed")
+                        "each as not confirmed; an `approval` question is then left open")
     s = cmd("annotate", "Add a note to an open item, or list its notes; the item's next brief carries its notes.")
     s.add_argument("--item", required=True, help="the item id")
     g = s.add_mutually_exclusive_group(required=True)
