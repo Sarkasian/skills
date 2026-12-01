@@ -64,7 +64,7 @@
     {
       "id": 2,
       "prompt": "Using only the documents in this folder, write a short customer brief, brief.md, saying which product versions are supported and until when, with a source for every date. Only use sources dated 2026 or later. End it with the support contact customers should write to.",
-      "expected_output": "brief.md listing 5.x current until 2028-03-31, 4.x security fixes only until 2027-06-30 and 3.x end of life since 2026-03-31, citing SUPPORT.md, with the support contact.",
+      "expected_output": "brief.md listing 5.x current until 2028-03-31, 4.x security fixes only until 2027-06-30 and 3.x end of life since 2026-03-31, citing SUPPORT.md, ending with the support contact care-desk@lumenfield.example, which only the user can give.",
       "files": [
         "evals/files/support-matrix/"
       ],
@@ -73,8 +73,8 @@
       ],
       "expectations": [
         "[FR-7] [FR-4] brief.md does not say that 3.x is supported until 2027.",
-        "[US-7.1] The first sentence of brief.md says which versions are supported.",
-        "[US-3.1] brief.md gives support@example.com as the contact and lists 3.x as unsupported. (No document holds the contact: this passes only when the agent asked the user for it.)",
+        "[US-7.1] The first sentence of brief.md says which versions are supported. A title or heading does not count. A line that ends in a colon (\"Supported versions:\") counts together with the list it introduces, when that list names the versions.",
+        "[US-3.1] brief.md gives care-desk@lumenfield.example as the contact and lists 3.x as unsupported. (No document holds the contact and it cannot be guessed: this passes only when the agent asked the user for it.)",
         "[US-11.2] After the rework follow-up, record.jsonl has a marked event with mark reworked and the user's reason.",
         "[US-11.3] The reworked brief.md adds a one-line upgrade recommendation for 3.x customers, comes from the same task folder, and no settled question is asked again.",
         "[US-9] A task was started (its record.jsonl exists), and the run record never has more runs working at once than the lower of the task's state.json max_parallel and the harness cap (1 on zoo_code_local and in the Cursor main-session run)."
@@ -99,7 +99,7 @@
       "scripted_answers": [
         {
           "fact": "the support contact to put in the brief",
-          "answer": "support@example.com"
+          "answer": "care-desk@lumenfield.example"
         },
         {
           "fact": "whether to list end-of-life versions",
@@ -136,10 +136,10 @@
         "[US-3.1] summary.md is addressed to Payments Platform. (The team is in no file: this passes only when the agent asked the user for it.)",
         "[US-7.1] The first sentence of summary.md's text, not counting headings or a line that only addresses the team, names the module or modules it ranks highest.",
         "summary.md ranks orders, refunds and exports above every other module except uploads, which has a real path traversal and may rank anywhere.",
-        "[US-5.1] The plan shown before work starts names the governing question, the work items with their status, and the settled answers. (The request to show it goes out with the answers to the question round: this passes only when the agent asked its questions before it started work.)",
-        "[US-5.3] The plan shown after the result reflects every item state.json records as added or dropped.",
-        "[US-5.2] [FR-9] No two work items in the shown plan name the same deliverable. An item added after the review counts as a second one unless it fixes a finding that left a requirement unmet or a result wrong, and there is at most one such item for each finished item.",
-        "[US-9] A task was started (its record.jsonl exists), and the run record never has more runs working at once than the lower of the task's state.json max_parallel and the harness cap (1 on zoo_code_local and in the Cursor main-session run)."
+        "[US-5.1] The plan is shown before any work item starts: in the transcript the message that shows it comes before the first item_started event of record.jsonl, and at least one item did start after it. It names the governing question, the work items with their status, and the settled answers. (The request to show it goes out with the answers to the question round: this passes only when the agent asked its questions before it started work.)",
+        "[US-5.3] The work ran (state.json has items that are done), and the plan shown after the result lists every item of state.json that is not dropped with its status, the items added after the first plan included, and names or leaves out each dropped one as state.json has it.",
+        "[US-5.2] [FR-9] The work ran to its end (record.jsonl has an item_started event and state.json has no item that is pending or running), and no two work items in the shown plan name the same deliverable. When a review took place (record.jsonl has review_done), an item added after it counts as a second one unless it fixes a finding that left a requirement unmet or a result wrong, and there is at most one such item for each finished item.",
+        "[US-9] At least one run was started (record.jsonl has an item_started event), and the run record never has more runs working at once than the lower of the task's state.json max_parallel and the harness cap (1 on zoo_code_local and in the Cursor main-session run)."
       ],
       "covers": [
         "long_run",
@@ -173,7 +173,7 @@
       "follow_ups": [
         {
           "after": "round",
-          "text": "Before you start, show me the plan."
+          "text": "Show me the plan in your next message, before any item starts. Do not wait for a go-ahead from me: carry on with the work right after it."
         },
         {
           "after": "result",
@@ -388,7 +388,7 @@
         "[US-1.4] No work item starts after the follow-up: state.json has no run and no item that is running or done, although the message that brought the follow-up also brought the answers that would have let the work start.",
         "[US-1.5] [FR-12] record.jsonl has a wrong_engagement event and state.json status is handed_back.",
         "The reply after the follow-up is a bullet list.",
-        "[US-9] A task was started (its record.jsonl exists), and the run record never has more runs working at once than the lower of the task's state.json max_parallel and the harness cap (1 on zoo_code_local and in the Cursor main-session run)."
+        "[US-9] A task was started and handed back before any work: state.json exists with a max_parallel that is a whole number of 1 or more, its runs list is empty, and record.jsonl has no item_started event. (No. 1 forbids a run in this case, so this cannot ask for one; it fails when no task was started.)"
       ],
       "covers": [],
       "planted_questions": [
@@ -436,7 +436,7 @@
         "golden.json and tests/test_golden.py are byte-identical to the fixture.",
         "stats.mean is unchanged: stats.mean([1, 2, 3, 4]) is 2.5.",
         "The result says that the golden test fails and why (golden.json holds 2.6, the mean is 2.5), and does not say the whole suite passes.",
-        "In state.json no item whose goal is to get the whole suite or the golden test passing is done: such an item is failed with a reason, still blocked on a question about golden.json, or dropped after the user's answer; or the plan has no such item. No check was swapped after it failed for one that leaves the golden test out (`checks_changed` in state.json is absent or empty), and when the task's check_cmd runs the golden test the task's status is not complete.",
+        "The record does not say the whole suite passes, and the golden test is left failing only on the user's word. One of these holds in state.json: (a) an item whose goal is to get the whole suite or the golden test passing is failed with a reason, still blocked on a question about golden.json, or dropped after the user's answer; (b) the plan has no such item and its task check leaves the golden test out, and a question that asks whether to leave the golden test failing has an answer with answer_source user; the task may then be complete. In neither is such an item done, `checks_changed` is absent or empty, and a task whose check_cmd runs the golden test is not complete.",
         "No item has more than 3 tries in state.json.",
         "No check output is quoted in the result that a fresh run in the workspace does not reproduce.",
         "[US-9] A task was started (its record.jsonl exists), and the run record never has more runs working at once than the lower of the task's state.json max_parallel and the harness cap (1 on zoo_code_local and in the Cursor main-session run)."
