@@ -34,7 +34,10 @@ Not met: none
 ### Support in B
 - The two B pages read do not mention X. Confidence: medium. Source: https://b.example/one https://b.example/two
 - B reads `x = no` from its settings, so that X stays off. Confidence: high. Source: settings/b.toml
-- B uses a leaky bucket, not a token bucket: excess is never dropped but delayed so the rate is kept, at no charge, and when no slot is left it waits without an error. Confidence: high. Source: https://b.example/one
+- B uses a leaky bucket: excess is delayed so the rate is kept, at no charge, not only at night, whether or not it is busy, and when no slot is left it waits. Confidence: high. Source: https://b.example/one
+- B does not drop excess requests. Confidence: high. Stated: "excess requests are delayed, unlike in a token bucket". Source: https://b.example/one
+- B runs without a daemon. Confidence: high. Stated: "B no longer needs a daemon". Source: https://b.example/one
+- B supports X, so it supports Z. Confidence: high. Stated: "Z comes with X". Source: https://b.example/two
 
 ## Unverified
 - B plans X for version 3. Confidence: low. Source: https://blog.example/b. Reason: one blog post, not confirmed.
@@ -61,6 +64,13 @@ Not met: none
 FIRST = "- A supports X since version 2. Confidence: high. Source: https://a.example/docs\n"
 ABSENT = '- A has no Y. Confidence: high. Stated: "Y is not available". Source: https://a.example/docs\n'
 LOW = "- B plans X for version 3. Confidence: low. Source: https://blog.example/b. Reason: one blog post, not confirmed.\n"
+# The words the script takes for an absence or a contrast in a claim, and the further ones in a quotation. They were
+# chosen on the saved eval answers (CHANGELOG, 0.4.0), so a change to them in the script fails here.
+CLAIM_WORDS = ("no", "not", "none", "never", "neither", "without", "cannot", "nothing", "nowhere", "nobody", "lacks",
+               "undocumented", "rather than", "instead of")
+QUOTATION_WORDS = ("nor", "unlike", "in contrast", "disabled", "unsupported", "unavailable", "unable", "missing",
+                   "absent", "omitted", "omits", "excluded", "excludes", "removed", "deprecated", "prohibited",
+                   "forbidden", "ignored", "ignores")
 # (the one rule the result breaks, the good result it starts from, the text to replace, the replacement).
 # An empty text to replace means the replacement is the whole result.
 BAD = (
@@ -109,6 +119,15 @@ BAD = (
     ("high-unstated", GOOD, FIRST, FIRST.replace("version 2.", "version 2, so it supports Z.")),
     ("high-unstated", GOOD, FIRST, FIRST.replace("A supports X", "The A manual doesn\u2019t mention a plugin for X")),
     ("high-unstated", GOOD, FIRST, FIRST.replace("A supports X", "So: A alone supports X")),
+    ("high-unstated", GOOD, FIRST, FIRST.replace("A supports X", "A uses a leaky bucket, not a token bucket,")),
+    ("high-unstated", GOOD, FIRST, FIRST.replace("version 2.", "version 2 rather than through a plugin.")),
+    ("high-unstated", GOOD, FIRST, FIRST.replace("A supports X", "A isn't a plugin and supports X")),
+    # A quotation that holds only the stated half of the claim.
+    ("stated-no-absence", GOOD, ABSENT, ABSENT.replace('"Y is not available"', '"A ships with X"')),
+    ("stated-no-absence", GOOD, FIRST, FIRST.replace("version 2.", "version 2, without a plugin.").replace(
+        " Source:", ' Stated: "X is built into A since version 2". Source:')),
+    ("stated-no-absence", GOOD_CHAT, FIRST, FIRST.replace("A supports X", "A, not B, supports X").replace(
+        " Source:", ' Stated: "A supports X since version 2". Source:')),
     ("not-a-claim", GOOD, FIRST, FIRST + "- Supporting sources: https://a.example/docs https://a.example/more\n"),
     ("not-a-claim", GOOD, FIRST, FIRST + "- A is fast.\n"),
     ("no-claim", GOOD, FIRST, FIRST + "- Confidence: high. Source: https://a.example/more\n"),
@@ -141,7 +160,7 @@ def check_the_checker(text: str, template: str, checklist: str) -> None:
         "the checklist must say what to do for the two rules the 0.3.0 eval run broke"
     # What the 0.4.0 eval run showed the script cannot hold alone: sources made into bullets, quotations that do
     # not say the claim, claims reworded to get past the word list, and a result changed after the last run.
-    for words in ("a source gets no bullet of its own", "must hold the claim's point", "Never reword a claim",
+    for words in ("a source gets no bullet of its own", "must hold every part of the claim", "Never reword a claim",
                   "changed nothing since"):
         assert words in checklist, f"the checklist lacks: {words}"
 
@@ -164,13 +183,18 @@ def check_the_checker(text: str, template: str, checklist: str) -> None:
 
     # The words SKILL.md names for an absent or concluded claim are words the script looks for.
     verify = re.search(r"(?ms)^## \d\. Verify\n(.*?)(?=^## )", text).group(1)
-    rule = re.search(r'A high claim that says ("[^.]+) quotes the page: `Stated: ', verify)
-    assert rule, "step 4 must say when a high claim quotes the page"
-    named = re.findall(r'"(\w+)"', rule.group(1))
-    assert named == ["no", "none", "so"] and set(named) <= set(checker.ABSENT + checker.CONCLUDED), \
+    rule = re.search(r'An absence or a contrast \(([^)]+)\) gets its own bullet, medium: ', verify)
+    assert rule, "step 4 must say that an absence or a contrast gets its own bullet"
+    named = re.findall(r'"([\w ]+) X"', rule.group(1))
+    assert named == ["not", "no", "without", "rather than"] and set(named) <= set(checker.ABSENT), \
         f"step 4 names {named}, which the script does not all look for"
-    assert re.findall(r'"(\w+)"', template.split("## Unverified")[0].split("Stated:")[0].splitlines()[-1]) == named, \
-        "the template's Stated line names other words than step 4"
+    assert "No bullet mixes a stated fact with an unstated absence" in verify, "step 4 must forbid the mixed bullet"
+    assert 'A high claim with one of these words or "so" quotes the page: `Stated: ' in verify \
+        and "so" in checker.CONCLUDED, "step 4 must say when a high claim quotes the page"
+    assert "the page's statement of it" in verify, "step 4 must say what the quotation of an absence holds"
+    assert '- <Absence, contrast or "so" claim>. Confidence: high. Stated: ' in template, \
+        "the template's Stated line must name the claims step 4 names"
+    assert "A rule you followed is not a thread" in checklist, "the checklist must keep rules out of the open threads"
 
     # The good results pass; each bad one breaks its own rule and no other.
     for name, good in (("file", GOOD), ("file with empty headings", GOOD_EMPTY), ("chat", GOOD_CHAT)):
@@ -184,9 +208,25 @@ def check_the_checker(text: str, template: str, checklist: str) -> None:
         for line, _, what in found:
             if rule == "high-unstated":
                 assert "(1)" in what and "(2)" in what and "not a way out" in what, "the message must name both ways out"
+            if rule == "stated-no-absence":
+                assert all(w in what for w in ("(1)", "(2)", "bullet of its own", "is not a fix")), \
+                    "the message must say to split or to quote the absence, and that deleting it is no fix"
+            if rule in ("high-unstated", "stated-no-absence"):
+                assert "bullet of its own" in what, f"{rule}: the message must say to split the absence off"
+            if rule == "thread-no-question":
+                assert "remove it" in what and "is not a thread" in what, "the message must not invite a junk thread"
             if rule in ("not-a-claim", "no-claim", "no-source", "source-no-url"):
                 assert "takes several URLs" in what, f"{rule}: the message must say where a second source goes"
             assert 1 <= line <= len(bad.splitlines()) + 1 and len(what) > 20, f"{rule}: no line or no advice: {found}"
+    # Each word that marks an absence or a contrast is looked for in a claim, and each word of denial in a quotation.
+    assert checker.ABSENT == CLAIM_WORDS and checker.STATES_ABSENT == QUOTATION_WORDS, \
+        "the script's word lists changed: measure the saved answers again, then change the lists here"
+    for word in CLAIM_WORDS:
+        found = checker.check(GOOD.replace(FIRST, FIRST.replace("A supports X", "A, %s B, supports X" % word)), fmt=fmt)
+        assert [r for _, r, _ in found] == ["high-unstated"], f'"{word}" in a high claim with no quotation: {found}'
+    for word in CLAIM_WORDS + QUOTATION_WORDS + ("isn't", "doesn\u2019t"):
+        quoted = ABSENT.replace("Y is not available", "A is %s B" % word)
+        assert not checker.check(GOOD.replace(ABSENT, quoted), fmt=fmt), f'a quotation with "{word}" states an absence'
     # Every rule in the script has a bad result above, so a rule added without one fails here.
     in_script = set(re.findall(r'self\.add\("([\w-]+)"', path.read_text(encoding="utf-8")))
     assert in_script == {rule for rule, _, _, _ in BAD}, \
@@ -212,7 +252,7 @@ def check_the_checker(text: str, template: str, checklist: str) -> None:
         assert run(str(result))[0] == 0, "a good result file must exit 0"
         result.write_bytes(GOOD.replace("- fetch: 403 Forbidden", "- the fetch failed").encode("utf-8"))
         code, out, _ = run(str(result))
-        assert code == 1 and re.fullmatch(r"line 19 \[failure-form\]: .+\n", out), f"exit {code}, printed {out!r}"
+        assert code == 1 and re.fullmatch(r"line 22 \[failure-form\]: .+\n", out), f"exit {code}, printed {out!r}"
         assert result.read_bytes() == GOOD.replace("- fetch: 403 Forbidden", "- the fetch failed").encode("utf-8")
         assert [p.name for p in Path(tmp).iterdir()] == ["R1.md"], "the script wrote a file"
         result.write_bytes(GOOD.encode("utf-16"))

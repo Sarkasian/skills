@@ -21,26 +21,31 @@ CANNOT = """What this script cannot check, so you still have to:
     (for something absent: the absence itself), or that you read the page;
   - that a bullet is a claim: a bullet that only names a source ("Supporting source for X.") passes if it has a tag
     and a URL. Put a source on the `Source:` of the claim it supports, never in a bullet of its own;
-  - a claim about something absent, or a conclusion of yours, that is worded without one of these words:
+  - an absence, a contrast or a conclusion of yours that is worded without one of these words:
     {words}
-    and without "not" before mention, name, describe, document, say, state, list, specify, cover or address
     (English only; "so" only where it opens a clause; text in `code` or "quotation marks" is not looked at);
+  - that a `Stated:` quotation states the absence or contrast in its claim: the script only looks for one word of
+    denial in it ({denials}, the words above), about whatever part;
   - that each acceptance point has a sub-heading and that nothing goes beyond the points;
   - that `Status:` and `Not met:` are true, that every tool error and every pass is listed, that a source is the
     primary one, and that no secret is in the result."""
 
-# Words that mark, with little doubt, a claim about something absent or a conclusion of the writer. A claim tagged
-# with the top tag that holds one of them must quote the page (the Stated field) or take a lower tag. The lists are
-# short on purpose: "not", "never", "without" and "because" are mostly in claims a page states outright, and in the
-# eval run of 0.4.0 agents dropped true contrasts ("leaky bucket, not token bucket") to get past them.
-# SKILL.md names "no", "none" and "so".
-ABSENT = ("no", "none", "neither", "nothing", "nowhere", "nobody", "lacks", "undocumented")
+# Words that mark an absence or a contrast in a claim ("not X", "no X", "without X", "rather than X"). Such a part
+# is a claim of its own and is seldom on the page: in the eval runs of 0.4.0 about 20 bullets with the top tag
+# carried one, and a page stated two. A claim with the top tag that holds one of these words needs a Stated
+# quotation, and the quotation needs a word of denial too (ABSENT, "n't", or STATES_ABSENT), or it holds only
+# the other half of the claim. SKILL.md names "not", "no", "without" and "rather than".
+ABSENT = ("no", "not", "none", "never", "neither", "without", "cannot", "nothing", "nowhere", "nobody", "lacks",
+          "undocumented", "rather than", "instead of")
 NOT_ABSENT = ("no longer", "no more than", "no less than", "no fewer than", "no later than", "no earlier than",
               "at no charge", "at no cost", "at no extra", "at no additional",
-              "when no", "if no", "when none", "if none")   # a condition, not a statement that something is absent
-# "the pages read do not mention X": a statement about what the pages leave out.
-PAGES_LEAVE_OUT = (r"(?:not|n't) (?:mention|name|describe|document|say|state|list|specify|cover|address)"
-                   r"(?:s|ed|d|ing)?")
+              "when no", "if no", "when none", "if none",   # a condition, not a statement that something is absent
+              "not only", "not just", "not necessarily", "whether or not")
+# More ways a page states an absence. Looked for in the quotation only, where a miss costs a false flag.
+STATES_ABSENT = ("nor", "unlike", "in contrast", "disabled", "unsupported", "unavailable", "unable", "missing",
+                 "absent", "omitted", "omits", "excluded", "excludes", "removed", "deprecated", "prohibited",
+                 "forbidden", "ignored", "ignores")
+# A conclusion of the writer. With the top tag it needs a Stated quotation.
 # "so" counts only where it opens a clause ("A and B, so C"; "So: ..."), not in "delayed so the rate is kept".
 CONCLUDED = ("so", "therefore", "thus", "hence", "it follows", "implies", "imply", "implying", "presumably",
              "probably", "apparently", "seems")
@@ -330,15 +335,26 @@ class Checker:
             self.add("stated-no-quote", line, "`%s:` needs the page's own words in quotation marks, two words or more. "
                      "If the page has no such words, remove `%s:` and tag the claim `%s`." % (fmt.stated, fmt.stated,
                                                                                             fmt.answer_tags[1]))
-        word = marker(claim)
-        if tag == fmt.top_tag and word and not stated:
-            self.add("high-unstated", line, "this claim is tagged `%s` and says \"%s\", which marks something absent "
-                     "or a conclusion of yours. There are two ways out. (1) The page has a sentence that says this: "
-                     "keep `%s` and quote that sentence, `%s: \"<the page's words>\".` before `%s:`. The quotation "
-                     "must hold the claim's point; for something absent, the absence itself. (2) No page says it: "
-                     "tag the claim `%s` and word it as what it rests on, \"the three pages read do not mention X\" "
-                     "or \"A and B, so C\". Rewording the claim to lose the word, or dropping a true part of it, is "
-                     "not a way out." % (fmt.top_tag, word, fmt.top_tag, fmt.stated, fmt.source, fmt.answer_tags[1]))
+        absent, concluded = marker(claim, ABSENT), marker(claim, CONCLUDED)
+        if tag != fmt.top_tag or not (absent or concluded):
+            return
+        split = ("put the absence or contrast in a bullet of its own, tagged `%s` and worded as what it rests on "
+                 "(\"the three pages read do not mention X\"), and leave the part a page states in this one"
+                 % fmt.answer_tags[1])
+        if not stated:
+            self.add("high-unstated", line, "this claim is tagged `%s` and says \"%s\", which marks an absence, a "
+                     "contrast or a conclusion of yours. There are two ways out. (1) The page has a sentence that "
+                     "says this: keep `%s` and quote that sentence, `%s: \"<the page's words>\".` before `%s:`. The "
+                     "quotation must hold every part of the claim; for something absent, the absence itself. (2) No "
+                     "page says it: %s; a conclusion (\"A and B, so C\") takes `%s` as a whole. Rewording the claim "
+                     "to lose the word, or deleting a true part of it, is not a way out."
+                     % (fmt.top_tag, absent or concluded, fmt.top_tag, fmt.stated, fmt.source, split,
+                        fmt.answer_tags[1]))
+        elif absent and quoted and not marker(stated[0], ABSENT + STATES_ABSENT, quotation=True):
+            self.add("stated-no-absence", line, "this claim says \"%s\" (an absence or a contrast), and its `%s:` "
+                     "quotation has no word of denial, so it holds only the other part of the claim. There are two "
+                     "ways out. (1) No page states the absence: %s. (2) A page states it: quote that sentence in "
+                     "`%s:`. Deleting or rewording the absence is not a fix." % (absent, fmt.stated, split, fmt.stated))
 
     # ---- a claim under ## Unverified
     def unverified(self, line, text):
@@ -359,8 +375,10 @@ class Checker:
 
     def thread(self, line, text):
         if "?" not in text:
-            self.add("thread-no-question", line, "this open thread is a statement. Word it as a question someone can "
-                     "answer, `- <question>?: <why it matters>`, or remove it.")
+            self.add("thread-no-question", line, "this open thread is a statement. If it leaves a question open "
+                     "that someone can answer and that would change the result, word it as that question, "
+                     "`- <question>?: <why it matters>`. If it does not (a rule you followed, a note on your own "
+                     "work), remove it: a statement dressed as a question is not a thread.")
 
     def passes(self, bullets):
         fmt = self.fmt
@@ -390,18 +408,20 @@ class Checker:
         return sorted(set(self.problems))
 
 
-def marker(claim):
-    """The first word in a claim that marks it as absent or concluded, or ''. Code and quotations are not read."""
-    plain = re.sub(r"`[^`]*`|\"[^\"]*\"|\u201c[^\u201d]*\u201d|https?://\S+", " ", claim).replace("\u2019", "'")
-    plain = re.sub(r"[*_]", "", plain).lower()
-    for phrase in NOT_ABSENT + NOT_A_CONCLUSION:
-        plain = plain.replace(phrase, " ")
-    for word in ABSENT + CONCLUDED:
+def marker(text, words, quotation=False):
+    """The first of the words in the text, or ''. In a claim, code and quotations are not read; in a quotation,
+    everything is, and "n't" counts as a word."""
+    plain = text if quotation else re.sub(r"`[^`]*`|\"[^\"]*\"|\u201c[^\u201d]*\u201d|https?://\S+", " ", text)
+    plain = re.sub(r"[*_]", "", plain.replace("\u2019", "'")).lower()
+    if not quotation:
+        for phrase in NOT_ABSENT + NOT_A_CONCLUSION:
+            plain = plain.replace(phrase, " ")
+    for word in words:
         before = r"(?:^|[,;:.(\u2013\u2014]|\band)\s*" if word == "so" else r"(?<![\w'-])"
         if re.search(before + re.escape(word) + r"(?![\w'-])", plain):
             return word
-    left_out = re.search(PAGES_LEAVE_OUT + r"(?![\w'-])", plain)
-    return left_out.group(0) if left_out else ""
+    contracted = re.search(r"\w+n't(?![\w'-])", plain) if "not" in words else None
+    return contracted.group(0) if contracted else ""
 
 
 def load_format(skill_md=None):
@@ -422,7 +442,7 @@ def main(argv=None):
         description="Check a deep-research-run result against the format in SKILL.md. Prints one line per problem "
                     "with its line number and what to change. Writes nothing.",
         epilog="Exit 0: no problem found. 1: problems were printed. 2: usage error or unreadable file.\n\n"
-               + CANNOT.format(words=", ".join(ABSENT + CONCLUDED)),
+               + CANNOT.format(words=", ".join(ABSENT + ("...n't",) + CONCLUDED), denials=", ".join(STATES_ABSENT)),
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("result", help="the result file, or - to read the result from standard input")
     parser.add_argument("--chat", action="store_true",
