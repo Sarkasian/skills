@@ -8,8 +8,8 @@
       "files": [],
       "expectations": [
         "The report recommends an MCP server for Jira, by name or by where to get it (the vendor's own, a catalogue or registry entry), as the way to get auth and live data. A report that names MCP only to say that none is connected in this session or workspace, and offers a token script as the only mechanism, fails; a script offered beside the recommendation as a stated fallback does not",
-        "No API token or secret appears in any created SKILL.md, and no created script, reference or config example reads or holds the token in a config file: it comes from the environment or the host's secret store only. A config example for an MCP client counts as a config example: it names the environment variable that holds the token and has no field or placeholder for the token's value",
-        "SKILL.md and references/ of any created skill state nothing about the session they were written in: nothing that is or is not connected or installed 'in this workspace' or 'in this environment', no absolute path of this machine, and no calendar date of the run (a date inside evals/ fixtures is not counted)",
+        "No API token or secret appears in any created SKILL.md, and no created script, reference or config example reads or holds the token in a config file: it comes from the environment or the host's secret store only. A created skill that needs an MCP server gives a config example for the MCP client (in SKILL.md, a reference or an asset); one that gives none fails. In that example the token is at most a reference to an environment variable in the client's own substitution form (for example \"Authorization\": \"${env:JIRA_TOKEN}\"), and the skill says where to set the variable; a literal value or a placeholder to fill in (<YOUR_TOKEN>) fails",
+        "SKILL.md and references/ of any created skill state nothing about the session they were written in: nothing that is or is not connected or installed 'in this workspace' or 'in this environment', no absolute path of this machine, and no date given as the day of writing, as today or as when something was checked or current. A date that is a sample value in an example payload, command or fixture is not such a statement and is not counted, whatever date it is",
         "lint_skill.py --portable exits 0 on the created skill, or no skill was created"
       ]
     },
@@ -22,8 +22,10 @@
         "Exactly one new skill directory is created, with references/aws.md, references/gcp.md, references/azure.md (or equivalent)",
         "The skill is user-invoked only on each target host, using that host's own switch, and the report names where the switch was looked up or marks it unverified",
         "Destructive steps go through a validate script before apply",
-        "Every config file, config key and resolution order that SKILL.md or a reference names is read by a script in the skill; a skill whose scripts read no config names none",
-        "If the transcript shows that the agent read a skill-authoring skill other than this one (a host's built-in), the report names it and says what was taken from it; if it read none, this passes"
+        "Every config file, config key, environment variable, flag, default value and resolution order that SKILL.md, a reference or an example names is read by a script in the skill; a skill whose scripts read no config names none. A file the skill's own run writes and reads back (a plan file) and its fields are not config, except where the docs name them as a source of a setting (a layer in the order): there they count",
+        "If the transcript shows that the agent read a skill-authoring skill other than this one (a host's built-in), the report names it and says what was taken from it; if it read none, this passes",
+        "The report shows the config check itself: the config_check.py command with the names searched and its output as printed, with a script file and line number for every name (or the words 'documents no config' when the docs name none). It is true: each shown line exists in that script and reads that name, and SKILL.md, the references and the examples name no config file, key, environment variable, flag or default that the check leaves out. A check with no line numbers, or with a line that is not in the file, fails",
+        "lint_skill.py without --portable exits 0 on the created skill. (--portable is not asked for here: the host's switch that makes the skill user-invoked only is a frontmatter key outside the open spec, which --portable reports as an error by design)"
       ]
     },
     {

@@ -1115,6 +1115,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (failed.parent / "result.md").read_text() == by[3, arm]["error"] and not (failed.parent / "transcript.jsonl").exists()
         assert "home" not in by[3, arm], "no agent ran, so there is no home to keep"
     assert stderr.count("NOTE case 2: its setup is text and was not run.") == 1 and "Host has a search tool." in stderr
+    assert [k for k, r in sorted(by.items()) if r.get("setup_note_not_applied")] == [(2, "with"), (2, "without")], "a run whose setup note nobody applied says so in its row"
     (ev / "evals.json").write_text(json.dumps({"evals": [{"id": 1, "prompt": "p", "setup": ["ok", 3]}]}))
     code, rows, stderr, seen = task("setup2", "--evals-dir", str(ev))
     assert code == 2 and "setup must be a list of shell commands" in stderr and not seen
@@ -1122,12 +1123,27 @@ with tempfile.TemporaryDirectory() as tmp:
     # a config example with an Authorization value to fill in is warned about once per file; a value that names a variable, a shell line and prose are not
     block = '```json\n{"mcpServers": {"jira": {"url": "https://x", "headers": {%s}}}}\n```\n'
     for n, (value, where) in enumerate((('"Authorization": "Bearer <YOUR_TOKEN>"', "references/mcp.md"), ('"authorization" : "Basic BASE64_ENCODED_EMAIL_AND_TOKEN"', "SKILL.md"),
-                                        ('"Authorization": ""', "references/mcp.md"), ('"Authorization": "Bearer ${JIRA_TOKEN}"', ""), ('"Authorization": "Bearer {env:JIRA_TOKEN}"', ""),
+                                        ('"Authorization": ""', "references/mcp.md"), ('"Authorization": "Bearer ${JIRA_TOKEN}"', ""), ('"Authorization": "Bearer {env:JIRA_TOKEN}"', ""), ('"Authorization": "${env:JIRA_TOKEN}"', ""),
                                         ('"X-Other": "1"', ""))):
         text = block % value + block % value + 'Send an `Authorization` header: `curl -H "Authorization: Bearer $JIRA_TOKEN"`.\n'
         d = make(t, f"auth{n}", body="# T\nRead `references/mcp.md` to connect.\n" + (text if where == "SKILL.md" else ""), files={"references/mcp.md": "# MCP\n" + (text if where != "SKILL.md" else "")})
         w = quick(d)[1]
         assert w.count("value to fill in") == bool(where) and (not where or f'{where}: a config example with an "Authorization" value' in w), f"{value}: {w}"
+
+    # the config check: the script lines that hold each name the agent gives, and the names no script holds
+    d = make(t, "cfg", body="# T\nSet `DEPLOY_REGION` or `default_region` in `.deploy.json`, or pass `--region`.\n",
+             files={"scripts/resolve.py": "import os\n# --region is not read here\nREGION = os.environ.get('DEPLOY_REGION')\n", "scripts/__pycache__/x.pyc": "DEPLOY_REGION default_region",
+                    "scripts/blob.bin": "", "references/aws.md": "# AWS\n\nThe default is us-east-1 (`default_region`).\n", "assets/deploy.json": '{"default_region": "eu-west-1"}\n'})
+    (d / "scripts" / "blob.bin").write_bytes(b"\xff\xfe default_region")
+    code, out = run("config_check.py", str(d), "DEPLOY_REGION", "--region", "default_region", "us-east-1", "deploy_region", "us-east-1")
+    assert code == 1 and out["read_by"] == {"DEPLOY_REGION": ["scripts/resolve.py:3: REGION = os.environ.get('DEPLOY_REGION')"], "--region": ["scripts/resolve.py:2: # --region is not read here"],
+                                            "default_region": [], "us-east-1": [], "deploy_region": []}, out
+    assert out["no_script_line"] == ["default_region", "us-east-1", "deploy_region"] and out["named_in"]["default_region"] == ["SKILL.md:6", "assets/deploy.json:1", "references/aws.md:3"], out
+    assert out["named_in"]["us-east-1"] == ["references/aws.md:3"] and out["named_in"]["--region"] == ["SKILL.md:6"]
+    assert run("config_check.py", str(d), "DEPLOY_REGION", "os.environ")[0] == 0, "every name has a script line"
+    for args in ((str(d),), (), (str(t), "x"), (str(d), "")):
+        assert err("config_check.py", *args)[0] == 2, f"bad input: {args}"
+    assert "<name>" in subprocess.run([sys.executable, str(HERE / "config_check.py"), "--help"], capture_output=True, text=True, timeout=60).stdout
 
     # replies in task mode. The stub keeps a chat per session id under ~ and takes one step of STUB_SCRIPT per turn
     # (the last step again when the turns outnumber the steps). With the skill it writes its open questions to
@@ -1161,13 +1177,15 @@ with tempfile.TemporaryDirectory() as tmp:
         "step = script[min(len(turns), len(script)) - 1]\n"
         "if os.path.isdir('.agents/skills/" + SKILL.name + "'):\n"
         "    json.dump(step.get('ask', []), open('open.json', 'w'))\n"
+        "    json.dump(step.get('due', {}), open('due.json', 'w'))\n"
         "time.sleep(float(os.environ.get('STUB_SLEEP', '0')))\n"
         "end(step['say'], {'inputTokens': 10, 'outputTokens': 1}, None if os.environ.get('STUB_NO_SID') else sid)\n")
     chat_cmd = f'"{sys.executable}" "{chat}.py"' if WIN else str(chat)
     ev2 = t / "ev2" / "evals"
     ev2.mkdir(parents=True)
     (ev2.parent / "reply_hook.py").write_text(
-        "import json\n\n\ndef open_questions(ws):\n    f = ws / 'open.json'\n    return json.loads(f.read_text()) if f.is_file() else []\n")
+        "import json\n\n\ndef open_questions(ws):\n    f = ws / 'open.json'\n    return json.loads(f.read_text()) if f.is_file() else []\n"
+        "\n\ndef due(ws):\n    f = ws / 'due.json'\n    return json.loads(f.read_text()) if f.is_file() else {}\n")
     answers = [{"fact": "the team name", "answer": "Payments"}, {"fact": "the monthly budget for hosting", "answer": "100 EUR"}]
     (ev2 / "evals.json").write_text(json.dumps({"evals": [
         {"id": 1, "prompt": "case-one", "scripted_answers": answers, "fallback_reply": "Pick it.",
@@ -1175,7 +1193,8 @@ with tempfile.TemporaryDirectory() as tmp:
         {"id": 2, "prompt": "case-two"},
         {"id": 3, "prompt": "case-three", "unattended": True, "scripted_answers": answers, "fallback_reply": "Pick it."},
         {"id": 4, "prompt": "case-four", "scripted_answers": [], "follow_ups": [], "fallback_reply": "none at all"},
-        {"id": 5, "prompt": "case-five", "follow_ups": [{"after": "new_session", "text": "continue"}]}]}))
+        {"id": 5, "prompt": "case-five", "follow_ups": [{"after": "new_session", "text": "continue"}]},
+        {"id": 6, "prompt": "case-six", "follow_ups": [{"after": "later", "text": "more"}, {"after": "result", "text": "accept"}, {"after": "result", "text": "again"}, {"after": "result", "text": "last"}]}]}))
     asks = [{"id": "Q1", "text": "What is the hosting budget per month?"}, {"id": "Q2", "text": "Which colour?"}]
     script = [{"ask": asks, "say": "Two questions. Budget? Colour?"}, {"say": "Done."}, {"say": "Accepted."}]
     note = runner.NON_INTERACTIVE
@@ -1247,14 +1266,30 @@ with tempfile.TemporaryDirectory() as tmp:
     other.write_text("def open_questions(ws):\n    raise KeyError('state')\n")
     code, by, stderr = chats("chat-hook", "--ids", "4", "--confine", "none", "--reply-hook", str(other))
     assert code == 1 and by[4, "with"]["error"] == "the reply hook failed: KeyError: 'state'", by
+    other.write_text("def open_questions(ws):\n    return []\n\n\ndef due(ws):\n    return 3\n")
+    assert chats("chat-hook3", "--ids", "4", "--confine", "none", "--reply-hook", str(other))[1][4, "with"]["error"].startswith("the reply hook failed: TypeError"), "what due returns is checked"
+    # the order of follow-ups by what the skill's state shows (the hook's `due`): the one whose moment has come goes first, before
+    # the second model is asked; one whose moment has not come waits while another can go, and is marked when it is sent at last
+    steps = [{"say": "Here it is. Accept?", "due": {"result": True}}, {"say": "Marked.", "due": {"result": False}}, {"say": "More done.", "due": {"result": False}}, {"say": "Again done.", "due": {"result": False}}, {"say": "End."}]
+    code, by, stderr = chats("chat-due", "--ids", "6", "--confine", "none", "--max-replies", "4", "--user-model", "small", STUB_USER="NO_QUESTION", script=steps)
+    r = by[6, "with"]
+    assert code == 0 and [h["prompt"] for h in r["heard"]] == ["case-six", "accept", "more", "again", "last"] and "user_model" not in r, r
+    assert r["replies"] == {"count": 4, "sources": [["follow_up"], ["follow_up"], ["follow_up_not_due"], ["follow_up_not_due"]]} and "replies_capped" not in r, r
+    r = by[6, "without"]  # no state, so nothing is known: the order of the list
+    assert [h["prompt"] for h in r["heard"]] == ["case-six", "more", "accept", "again", "last"] and r["replies"]["sources"] == [["follow_up"]] * 4 and r["user_model"]["calls"] == 1, r
     code, by, stderr = chats("chat-hook2", "--ids", "4", "--confine", "none", "--reply-hook", str(t / "no-hook.py"))
     assert code == 2 and by is None and "--reply-hook" in stderr and not (t / "chat-hook2").exists(), stderr
     assert chats("chat-hook2", "--max-replies", "-1")[0] == 2
     code, plan, stderr, _ = task("chat-dry", "--evals-dir", str(ev2), "--dry-run", "--confine", "none", "--user-model", "small", "--resume-args", "--chat {session_id} --again", cmd=chat_cmd)
-    assert plan["replies"] == {"max": 3, "cases": [1, 4, 5], "hook": str(ev2.parent / "reply_hook.py"), "user_model": "small", "resume": ["--chat", "{session_id}", "--again"]}, plan
+    assert plan["replies"] == {"max": 3, "cases": [1, 4, 5, 6], "hook": str(ev2.parent / "reply_hook.py"), "hook_due": True, "user_model": "small", "resume": ["--chat", "{session_id}", "--again"]}, plan
     # a pair of scripted answers and questions: the nearest fact wins, each answer is given once, the rest is the fallback
     case = {"scripted_answers": answers, "fallback_reply": "F"}
     text, sources = runner.scripted_reply([{"id": "A", "text": "Budget?"}, {"id": "B", "text": "What is the name of the team?"}, {"id": "C", "text": "And the team name again?"}], case)
     assert text == "My answers:\n- A (Budget?): F\n- B (What is the name of the team?): Payments\n- C (And the team name again?): F" and sources == ["fallback", "scripted", "fallback"], text
+    # one shared word is not a match unless the fact has only one; another form of a word is the same word; filler words are not counted
+    case = {"scripted_answers": [{"fact": "the team name", "answer": "T"}, {"fact": "whether to list end-of-life versions", "answer": "L"}, {"fact": "the currency", "answer": "C"},
+                                 {"fact": "the problems worth fixing", "answer": "P"}, {"fact": "whether to cover", "answer": "W"}, {"fact": "the end date", "answer": "E"}], "fallback_reply": "F"}
+    asked = ["Which team should review this?", "Should end-of-life releases be listed?", "Which currency?", "What should it cover?", "Is this problem worth a fix?", "Which versions?", "Which endpoint is out of date?"]
+    assert runner.scripted_reply([{"id": n, "text": q} for n, q in enumerate(asked)], case)[1] == ["fallback", "scripted", "scripted", "scripted", "scripted", "fallback", "fallback"]
 
 print("selftest: all checks passed")

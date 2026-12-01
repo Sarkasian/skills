@@ -384,7 +384,7 @@ def lint(skill: Path, portable: bool, evals_dir: Path | None = None) -> dict:
         for m in AUTH_VALUE.finditer(text):  # a value that names a variable ("Bearer ${TOKEN}") is not one to fill in
             if "$" not in m.group(1) and "env" not in m.group(1).lower():
                 warns.append(f"{'SKILL.md' if doc == md else 'references/' + doc.name}: a config example with an \"Authorization\" value to fill in; "
-                             "name the environment variable that holds the credential and leave no field or placeholder for its value")
+                             "refer to the environment variable that holds the credential in the client's own form (\"${env:VAR}\") and leave no value or placeholder")
                 break
         where = "" if doc == md else f" (named in references/{doc.name})"
         said: dict[tuple[bool, str], tuple[list[str], str] | None] = {}  # a path named again in this file is not looked up again
