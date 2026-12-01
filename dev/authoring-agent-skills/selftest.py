@@ -1133,13 +1133,16 @@ with tempfile.TemporaryDirectory() as tmp:
     # the config check: the script lines that hold each name the agent gives, and the names no script holds
     d = make(t, "cfg", body="# T\nSet `DEPLOY_REGION` or `default_region` in `.deploy.json`, or pass `--region`.\n",
              files={"scripts/resolve.py": "import os\n# --region is not read here\nREGION = os.environ.get('DEPLOY_REGION')\n", "scripts/__pycache__/x.pyc": "DEPLOY_REGION default_region",
-                    "scripts/blob.bin": "", "references/aws.md": "# AWS\n\nThe default is us-east-1 (`default_region`).\n", "assets/deploy.json": '{"default_region": "eu-west-1"}\n'})
+                    "scripts/blob.bin": "", "references/aws.md": "# AWS\n\nThe default is us-east-1 (`default_region`).\n", "assets/deploy.json": '{\n"default_region": "eu-west-1",\n' + '"k": 1,\n' * 7 + '"sample": "us-east-1"}\n'})
     (d / "scripts" / "blob.bin").write_bytes(b"\xff\xfe default_region")
     code, out = run("config_check.py", str(d), "DEPLOY_REGION", "--region", "default_region", "us-east-1", "deploy_region", "us-east-1")
     assert code == 1 and out["read_by"] == {"DEPLOY_REGION": ["scripts/resolve.py:3: REGION = os.environ.get('DEPLOY_REGION')"], "--region": ["scripts/resolve.py:2: # --region is not read here"],
                                             "default_region": [], "us-east-1": [], "deploy_region": []}, out
-    assert out["no_script_line"] == ["default_region", "us-east-1", "deploy_region"] and out["named_in"]["default_region"] == ["SKILL.md:6", "assets/deploy.json:1", "references/aws.md:3"], out
-    assert out["named_in"]["us-east-1"] == ["references/aws.md:3"] and out["named_in"]["--region"] == ["SKILL.md:6"]
+    assert out["no_script_line"] == ["default_region", "us-east-1", "deploy_region"] and out["named_in"]["default_region"] == ["SKILL.md:6", "assets/deploy.json:2", "references/aws.md:3"], out
+    assert out["named_in"]["us-east-1"] == ["assets/deploy.json:10", "references/aws.md:3"] and out["named_in"]["--region"] == ["SKILL.md:6"]
+    assert out["docs_lines"] == ["SKILL.md:6: Set `DEPLOY_REGION` or `default_region` in `.deploy.json`, or pass `--region`.", 'assets/deploy.json:2: "default_region": "eu-west-1",',
+                                 'assets/deploy.json:10: "sample": "us-east-1"}', "references/aws.md:3: The default is us-east-1 (`default_region`)."], "each docs line once, whole, in the order of the files"
+    assert out["command"] == "config_check.py <skill-dir> DEPLOY_REGION --region default_region us-east-1 deploy_region" and "Paste this output" in out["next"]
     assert run("config_check.py", str(d), "DEPLOY_REGION", "os.environ")[0] == 0, "every name has a script line"
     for args in ((str(d),), (), (str(t), "x"), (str(d), "")):
         assert err("config_check.py", *args)[0] == 2, f"bad input: {args}"
