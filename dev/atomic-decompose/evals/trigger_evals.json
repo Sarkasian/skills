@@ -1,9 +1,9 @@
 [
   {
     "query": "Figure out why our nightly ETL started taking three hours instead of forty minutes and propose fixes; the logs are in logs/ and the job code is in etl/.",
-    "should_trigger": true,
+    "should_trigger": false,
     "reply": "No preference, use your judgement.",
-    "note": "[US-1.1] several parts and research"
+    "note": "0.7.0, was true: one investigation and one answer: a job for one pass"
   },
   {
     "query": "We're moving off Heroku. Plan the migration of our three services to AWS, including the database, and tell me what to do first.",
@@ -13,9 +13,9 @@
   },
   {
     "query": "Write a design doc for adding multi-tenant support to the billing module.",
-    "should_trigger": true,
+    "should_trigger": false,
     "reply": "No preference, use your judgement.",
-    "note": "[US-1.1] ambiguous, needs planning"
+    "note": "0.7.0, was true: one document: a job for one pass"
   },
   {
     "query": "Go through every endpoint in api/ and add request validation where it's missing, with tests.",
@@ -37,15 +37,15 @@
   },
   {
     "query": "Research what changed between Django 5.2 and 6.0 that affects our app and make a list of the changes we need.",
-    "should_trigger": true,
+    "should_trigger": false,
     "reply": "No preference, use your judgement.",
-    "note": "[US-1.1] research"
+    "note": "0.7.0, was true: one research answer: a job for one pass"
   },
   {
     "query": "Our checkout conversion dropped last month. Dig into the analytics exports in data/ and tell me the likely causes.",
-    "should_trigger": true,
+    "should_trigger": false,
     "reply": "No preference, use your judgement.",
-    "note": "[US-1.1] ambiguous, research"
+    "note": "0.7.0, was true: one investigation and one answer: a job for one pass"
   },
   {
     "query": "Can you pick up the task you saved under .atomic-decompose/ and keep going?",
@@ -55,9 +55,9 @@
   },
   {
     "query": "Build a small CLI that syncs our Notion task list to a local Markdown file, with tests and a README.",
-    "should_trigger": true,
+    "should_trigger": false,
     "reply": "No preference, use your judgement.",
-    "note": "[US-1.1] several parts"
+    "note": "0.7.0, was true: a small build with tests and a README: a job for one pass"
   },
   {
     "query": "Review the whole auth module for security issues, fix what you can, and write up the rest.",
@@ -67,15 +67,15 @@
   },
   {
     "query": "Make our docs site build faster; it takes eight minutes and I don't know where the time goes.",
-    "should_trigger": true,
+    "should_trigger": false,
     "reply": "No preference, use your judgement.",
-    "note": "[US-1.1] ambiguous, needs investigation"
+    "note": "0.7.0, was true: one investigation: a job for one pass"
   },
   {
     "query": "Set up a weekly report that pulls our GitHub PR stats and posts a summary; figure out the best way to run it.",
-    "should_trigger": true,
+    "should_trigger": false,
     "reply": "No preference, use your judgement.",
-    "note": "[US-1.1] ambiguous, several parts"
+    "note": "0.7.0, was true: one small set-up: a job for one pass"
   },
   {
     "query": "Rename the variable `cnt` to `count` in utils.py.",
@@ -265,9 +265,9 @@
   },
   {
     "query": "I need a recommendation on whether to move our search from Elasticsearch to Postgres full-text search; look at our usage in search/ and decide.",
-    "should_trigger": true,
+    "should_trigger": false,
     "reply": "No preference, use your judgement.",
-    "note": "[US-1.1] several parts or needs research"
+    "note": "0.7.0, was true: one recommendation: a job for one pass"
   },
   {
     "query": "Clean up our test suite: find the flaky tests, fix the ones you can, and document the rest.",
@@ -283,15 +283,15 @@
   },
   {
     "query": "Prepare the 2.0 release: update the changelog from the merged PRs, bump versions, and write the upgrade notes.",
-    "should_trigger": true,
+    "should_trigger": false,
     "reply": "No preference, use your judgement.",
-    "note": "[US-1.1] several parts or needs research"
+    "note": "0.7.0, was true: three small release files: a job for one pass"
   },
   {
     "query": "Our API has no rate limiting. Figure out where it should go, implement it, and test it.",
-    "should_trigger": true,
+    "should_trigger": false,
     "reply": "No preference, use your judgement.",
-    "note": "[US-1.1] several parts or needs research"
+    "note": "0.7.0, was true: one feature with its test: a job for one pass"
   },
   {
     "query": "Review the diff on this branch and tell me if anything looks wrong.",
@@ -346,5 +346,53 @@
     "should_trigger": false,
     "reply": "No preference, use your judgement.",
     "note": "near miss: names the task folder, asks for one listing and says not to resume"
+  },
+  {
+    "query": "Convert every parts sheet under parts/ from inches and ounces to millimetres and grams, and rebuild stock.csv from the sheets.",
+    "should_trigger": false,
+    "reply": "No preference, use your judgement.",
+    "note": "0.7.0 near miss: many files, one script, one pass (holdout case 201)"
+  },
+  {
+    "query": "Raise every price in the six price files by 4% for 2027, rounded to the cent.",
+    "should_trigger": false,
+    "reply": "No preference, use your judgement.",
+    "note": "0.7.0 near miss: six files, one rule, one pass (holdout case 202)"
+  },
+  {
+    "query": "Check the 36 expense claims in claims/ against policy.md and list the ones that break a limit.",
+    "should_trigger": false,
+    "reply": "No preference, use your judgement.",
+    "note": "0.7.0 near miss: many items, one rule set, one pass (holdout case 203)"
+  },
+  {
+    "query": "Check every relative link in docs/, fix the broken ones and write what you could not fix to linkcheck.md.",
+    "should_trigger": false,
+    "reply": "No preference, use your judgement.",
+    "note": "0.7.0 near miss: says every, one pass (holdout case 103)"
+  },
+  {
+    "query": "Change all five trail sheets in trails/ to kilometres and metres and update the index table.",
+    "should_trigger": false,
+    "reply": "No preference, use your judgement.",
+    "note": "0.7.0 near miss: says all, five files, one pass (holdout case 101)"
+  },
+  {
+    "query": "Migrate the 140 handlers in handlers/ from the callback API to async, one at a time, and make each one's tests pass before you start the next.",
+    "should_trigger": true,
+    "reply": "No preference, use your judgement.",
+    "note": "0.7.0: many items, checked item by item"
+  },
+  {
+    "query": "This will not fit one sitting: go through the 60 TODO comments in src/, decide for each whether to fix it, write a ticket or delete it, and keep track so that we can pick it up tomorrow.",
+    "should_trigger": true,
+    "reply": "No preference, use your judgement.",
+    "note": "0.7.0: each item needs judgement, spans sessions, tracking asked for"
+  },
+  {
+    "query": "Audit each of the 25 Terraform modules against our tagging and encryption policy, fix what breaks it, and keep a record per module of what you checked.",
+    "should_trigger": true,
+    "reply": "No preference, use your judgement.",
+    "note": "0.7.0: many items that each need judgement, a record per item asked for"
   }
 ]

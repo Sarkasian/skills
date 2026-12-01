@@ -9,7 +9,7 @@ import shutil
 from ad.common import cmd_line, Fail, _now, TASK_DIR, TRIES
 from ad.state import _quiet
 from ad.vcs import covered, dirty_files, git, git_top, head, restore_paths, save_patch, untracked
-from ad.checks import run_checks
+from ad.checks import check_unrunnable, run_checks, tail
 
 
 def items_by_id(st):
@@ -415,7 +415,8 @@ def start_review(task, st):
 
 
 def task_checks(task, st, stem):
-    """Run the task checks on HEAD once per HEAD. Returns the failure (command, log) or None."""
+    """Run the task checks on HEAD once per HEAD. Returns the failure (command, exit code, log) or None, and
+    keeps the failure in `task_check`: `broken` when the command did not run, `fails` when the work fails it."""
     if not st["check_cmd"]:
         return None
     now = head(st["git_top"]) if st["git_top"] else None
@@ -423,6 +424,12 @@ def task_checks(task, st, stem):
         return None
     for command, code, log in run_checks(task, st["check_cmd"], st["root"], stem, st["check_timeout_s"]):
         if code != 0:
+            why = check_unrunnable(command, code, tail(log, 200)) if code is not None else None
+            st["task_check"] = {"result": "FAILED", "kind": "broken" if why else "fails",
+                                "why": why or ("it ran past its time limit" if code is None else
+                                               f"it ran and exits {code}"),
+                                "command": command, "exit_code": code, "log": log}
             return command, code, log
     st["checked_head"] = now
+    st.pop("task_check", None)
     return None

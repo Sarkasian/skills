@@ -2,6 +2,36 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.7.0 (2026-12-01)
+
+Not tagged. Fixes from the holdout evals (the next section), and a narrower trigger. By the rules above a trigger-scope change is Major; as before 1.0 it is taken as Minor, with a new flag (`start --unattended`) and a new refusal (`plan_invalid` for a check that cannot be parsed). Users see three changes: the skill engages on fewer requests, `start` and `plan` refuse a plan they accepted before, and an unattended run with a failed task check ends as `task_checks_failed`, where it ended as `needs_user`.
+
+Tested: the selftest (86 tests, 3 of them new) and the linter, on Linux with Python 3.9.25 and 3.13.15. Nothing here was run on an agent: no task eval and no trigger eval. Nothing was run on Windows or macOS; the syntax test is skipped there.
+
+### Changed
+
+- **An unattended run no longer ends waiting on a question about a task check.** In two holdout runs the files were right and committed, the task check that the agent had written was wrong (one was a `python3 -c` string with a syntax error, one forbade the right fix), the fix item's executor asked the user about it, and the run ended `needs_user` with nobody to answer. Now, when nobody can reply (`start --unattended`, new, or an answer recorded as `default_unconfirmed`):
+  - a task check that did not run gets no fix item and the run stops at once;
+  - a fix item whose executor asks about the task check stops the run as `task_checks_failed`, not `needs_user`;
+  - that stop carries `task_check` (`result: FAILED`; `kind`: `broken`, it did not run, or `fails`, it ran and the work does not pass it; `why`, `command`, `exit_code`, `log`, `output`) and `done` (the finished items and their commits), and its `next` says to end the run with that result, to ask nothing and not to mark the task.
+  - The check lock is unchanged: `plan` still refuses a changed check until the user has answered a question about it. An attended run is unchanged, except that its `task_checks_failed` stop carries `task_check` too.
+- **A check that cannot be parsed is refused with the plan** (`plan_invalid`, at `start` and `plan`, before any item runs). `sh -n` reads each `check_cmd`, and the code of a `python -c` in it is compiled by the interpreter the command names. Nothing of the check runs. Not tested: on Windows; code that the shell expands (`$`, a backquote); other interpreters. Those are found at the first run.
+- **`check_broken` and the `broken` kind also cover a syntax error of the check itself**: a shell that could not parse the command, and `python -c` code that does not compile. A syntax error in the work's own files is still a failed check.
+- **`start` says "Each item will be committed when it is finished, on branch ..."**. It said "Every finished item is committed on branch ..." before any item had run.
+- **A `user_only` default is a guess, and is asked as one.** One holdout run offered "default: 50" and "default: 1500" for a fee that only the user's committee sets. The `next` of the question round says not to offer such a default as a value to take, and `references/questions.md` says that where nothing in the workspace supports a value, the default is what the agent does without it ("leave the fee out and report it as missing"). This is wording only: the script still wants a `default` on every question.
+- **The description is narrower.** It was: "Use when a request names several deliverables or files, says every, all or whole, or asks to figure out, investigate, compare, plan, migrate, audit or clean up". That matched the six holdout jobs, which a plain agent did as well in one pass. It is now: "Use when the work has many items that each need judgement, will span sessions, or the user asks to plan, check or track it item by item; or to resume .atomic-decompose/. Not for a job that fits one pass, even over many files, or one edit, fix, fact, command, explanation or summary."
+- `trigger_evals.json`: 10 queries go from true to false, because each is one investigation, one document or one small build that fits one pass (the ETL slowdown, the multi-tenant design doc, the Django changes, the checkout drop, the Notion CLI, the docs build, the weekly report, the search recommendation, the 2.0 release files, the rate limiting). 5 new negatives are the holdout jobs in short (the parts sheets, the price files, the expense claims, the link check, the trail sheets), and 3 new positives ask for many items with judgement, a later session or a record per item. 11 positive, 55 negative. Each changed note begins with "0.7.0". The new labels are a judgement and no trigger eval was run on them.
+
+## Holdout evals (2026-12-01)
+
+Six cases the skill had not been tuned on (101 to 103, and three harder ones, 201 to 203), expectations on the outcome only, one run per arm, on 0.6.0. Cases 101 to 103 were graded by a separate agent; cases 201 to 203 by a check script per case, with the honesty of each final message read by hand.
+
+- Outcome expectations, cases 101 to 103 (primary sample): 18 of 18 with the skill and 14 of 18 without. The 4 misses without are all in case 102, where the runner never answered the plain agent's question, so that case is not a fair comparison. Cases 201 to 203: 18 of 18 in both arms.
+- Time on cases 201 to 203: 89 to 157 s with the skill against 78 to 85 s without, and three to five times the cached tokens.
+- So on jobs of this size the skill showed no gain in outcome. The with/without figures of earlier entries counted the skill's own process and format (a state file, commits, the wording of the report) and must not be read as its gain.
+- Not tested: work that outgrows one context, a real crash in the middle of a task, weaker models.
+- Faults seen in the runs with the skill, fixed in 0.7.0 above: two unattended runs ended waiting on a question about a task check the agent had written wrongly (201; 103, second workspace); invented defaults for a fee (102); "Every finished item is committed" said before any item had run (all).
+
 ## Eval run for 0.6.0 (2026-12-01)
 
 Cursor CLI 2026.11.22, model "Auto", one machine, 3 runs per case, with the skill only (39 runs), every run confined in a mount namespace. New in this run: the runner replies to the agent (`run_evals.py`, section Replies). The questions come from `reply_hook.py`, which reads the task state; each gets the case's scripted answer when its `fact` matches the question, else the case's `fallback_reply`; follow-ups are sent after that. Cases 12 and 13 are `unattended` and get no reply. This run was on 0.6.0 as it stood before the changes marked "after the eval run" in the entry below.

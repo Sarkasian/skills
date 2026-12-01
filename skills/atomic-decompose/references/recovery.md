@@ -27,7 +27,7 @@ The coordinator names failed items in the report, or retries one by editing it i
 
 ## check_broken
 
-The check command itself could not run: the command was not found, or the module is missing. It does not use up a try. If the command is wrong, the executor parks the item with `block <id> --question "the check <cmd> is wrong: <why>"`. That question stops the task (`needs_user`) like any other, and `plan` is refused while it is stopped. So the coordinator tells the user that the check is wrong and what it will run instead, records the reply with `answer`, and runs `resume`. Only then does it fix `check_cmd` in `plan.json` and run `plan`, then `next`: the item reruns with the new check. The `next` of `resume` says the same: after an answer to an item's question it names `plan` before `next`, because `next` starts the item again as it is and `plan` does not edit a running item.
+The check command itself could not run: the command was not found, the module is missing, the shell could not parse it, or the code of its `python -c` does not compile. It does not use up a try. If the command is wrong, the executor parks the item with `block <id> --question "the check <cmd> is wrong: <why>"`. That question stops the task (`needs_user`) like any other, and `plan` is refused while it is stopped. So the coordinator tells the user that the check is wrong and what it will run instead, records the reply with `answer`, and runs `resume`. Only then does it fix `check_cmd` in `plan.json` and run `plan`, then `next`: the item reruns with the new check. The `next` of `resume` says the same: after an answer to an item's question it names `plan` before `next`, because `next` starts the item again as it is and `plan` does not edit a running item.
 
 ## outside_files, no_changes, no_result, not_running, out_of_order
 
@@ -41,7 +41,7 @@ These go to the executor.
 
 ## Refused by start or plan
 
-- **plan_invalid:** the message lists every problem in the plan file. Fix them all and rerun the same command. `"status": "dropped"` works only on an item that is pending, failed or blocked; `check_timeout_s` is a whole number of seconds, 1 or more.
+- **plan_invalid:** the message lists every problem in the plan file. Fix them all and rerun the same command. `"status": "dropped"` works only on an item that is pending, failed or blocked; `check_timeout_s` is a whole number of seconds, 1 or more. A `check_cmd` that "can never pass" could not be parsed (a shell syntax error, or the code of a `python -c` that does not compile; tested without running it, on POSIX only): write it so that it parses, with longer code in a script file.
 - **plan_unreadable:** the plan file is not there or cannot be read. Give the right path.
 - **files_not_found:** none of the planned files is under `--root`. Give `--root` the folder the request changes. If every file really is new, add `--new-files`.
 - **nested_repo:** a planned file is in a git repository below the root. Rerun `start` with the `--root` the message names.
@@ -65,7 +65,7 @@ Two things keep an item from starting while the rest of the task goes ahead. Whe
 - **land_blocked:** git will not put a finished run's commits on HEAD, because of staged or uncommitted changes in the main folder. Tell the user what git named. Once they commit, unstage or stash it, run `resume`, then `next`.
 - A run whose commits clash with work that landed meanwhile does not stop: its items go back to be redone on the current files. The earlier attempt stays on the branch the note names, and the summary lists that branch in `branches_left` for the user to delete.
 - The task-wide checks run when no item is left to do, not after each round: a check that looks for what a later item writes would fail until then. A failure adds a fix item.
-- **task_checks_failed:** the task-wide checks still fail after 2 automatic fix items, or they fail at `finish` while an item is failed (the detail names the item and why). Show the user the log it names, and ask whether to add a fix item or stop.
+- **task_checks_failed:** the task-wide checks still fail after 2 automatic fix items, or they fail at `finish` while an item is failed (the detail names the item and why). Show the user the log it names, and ask whether to add a fix item or stop. The stop carries `task_check`: `kind` is `broken` when the check did not run (not found, a syntax error of its own) and `fails` when it ran and the work does not pass it. In an unattended run (`references/unattended.md`) a `broken` task check stops the run at once, and so does a fix item whose executor asks about the check: that stop's `next` says to end the run with the result, without a question.
 
 ## uncommitted_changes, not_finished, review_needed, checks_failed, not_complete
 

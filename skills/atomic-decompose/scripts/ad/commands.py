@@ -10,7 +10,7 @@ import shutil
 
 from ad.common import (AUTO_FIXES, CHECK_TIMEOUT_S, cmd_line, _csv, ENV_MAX_PARALLEL, Fail, MAX_PARALLEL,
                        MAX_PARALLEL_LIMIT, names, _now, PROJECT_CONFIG, REPORT_DOC, SCHEMA, SCRIPT, TASK_DIR, TRIES, _ts,
-                       UNATTENDED, USER_WORDS, VERSION, WRONG_CHECK)
+                       UNATTENDED, unattended, USER_WORDS, VERSION, WRONG_CHECK)
 from ad.state import locked, _quiet, resolve_max_parallel, Task, usable_max_parallel, user_config_path
 from ad.plan import (add_question_to_plan_file, apply_plan, _list, _norm_path, plan_items, read_plan_file,
                      write_plan_file)
@@ -58,7 +58,8 @@ def cmd_start(a):
           "max_parallel": max_parallel, "max_parallel_layer": max_layer,
           "review": a.review, "review_state": "none", "auto_fixes": 0,
           "status": "active", "stop": None, "questions": [], "decisions": [], "items": [], "runs": [],
-          "base_head": head(top) if top else None, "started_at": _now(), "updated_at": None, "mark": None}
+          "base_head": head(top) if top else None, "started_at": _now(), "updated_at": None, "mark": None,
+          "unattended": a.unattended}
     planned = sorted({f for raw in plan_items(plan) if isinstance(raw, dict)
                       for f in (_norm_path(x) for x in _list(raw.get("files")))})
     found = [f for f in planned if os.path.lexists(os.path.join(root, f))]
@@ -96,7 +97,7 @@ def cmd_start(a):
            **locked(task, lambda s: advance(task, s))}
     if top:  # the user did not start this by name, so say where the commits go before the first one is made
         branch = git(top, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()
-        out["commits"] = (f"Every finished item is committed on {f'branch {branch}' if branch else 'the detached HEAD'}"
+        out["commits"] = (f"Each item will be committed when it is finished, on {f'branch {branch}' if branch else 'the detached HEAD'}"
                           f" of {top}, one commit per item; nothing is pushed.")
         out["next"] = (f"before anything else, write the user one line that names the branch: \"{out['commits']}\" "
                        "Then " + out["next"])
@@ -182,7 +183,8 @@ def advance(task, st):
         return {"action": "ask", "questions": [qview(q) for q in unasked],
                 "plan_items": [{"id": it["id"], "title": it["title"], "files": it["files"]}
                                for it in st["items"] if it["status"] != "dropped"],
-                "next": "ask all of these in one question, each labelled with its type and default, with "
+                "next": "ask all of these in one question, each labelled with its type and default (the default of a "
+                        "`user_only` question is your guess: say so, and never offer it as a value to take), with "
                         f"`plan_items` in the prompt; record each reply with {cmd_line(task, 'answer', '--id', '<Q>', '--text', shlex.quote('<reply>'))} "
                         f"(or `answer --defaults` when the user accepts them), then {nxt}. {USER_WORDS} "
                         f"{unasked_defaults(task)}"}
@@ -233,6 +235,10 @@ def advance(task, st):
         if failed:
             command, code, log = failed
             st["check_failed"] = True
+            if unattended(st) and st["task_check"]["kind"] == "broken":
+                # no fix item makes a command run that cannot run, and nobody is there to allow another check
+                return do_stop(task, st, "task_checks_failed", f"task check `{command}` did not run: "
+                                                               f"{st['task_check']['why']}; log {log}")
             if st["auto_fixes"] >= AUTO_FIXES:
                 return do_stop(task, st, "task_checks_failed", f"`{command}` still fails after {AUTO_FIXES} fix "
                                                                f"items; log {log}")
@@ -265,8 +271,11 @@ def advance(task, st):
     live_needs = {q for it in st["items"] if it["status"] in ("pending", "blocked") for q in it["needs"]}
     waiting = [q for q in st["questions"] if q["answer"] is None and q["id"] in live_needs]
     if blocked or waiting:
-        return do_stop(task, st, "needs_user", "; ".join(
-            [q["id"] + (" (approval: only the user's reply answers it)" if q["type"] == "approval" else "")
+        # with nobody to reply, a fix item that asks about the failed task check ends the run as a failed check
+        ends = unattended(st) and st.get("task_check") and any(it.get("origin") == "task_checks" for it in blocked)
+        return do_stop(task, st, "task_checks_failed" if ends else "needs_user", "; ".join(
+            ([f"task check `{st['task_check']['command']}` fails: {st['task_check']['why']}"] if ends else [])
+            + [q["id"] + (" (approval: only the user's reply answers it)" if q["type"] == "approval" else "")
              + f": {q['text']}" for q in waiting]
             + [f"item {it['id']} is not started: {it['block']['text']} that are not this task's work; the user "
                "has to commit, stash or undo them" for it in blocked if it["block"]["kind"] == "dirty"]
@@ -327,10 +336,21 @@ def stop_action(task, st):
         how.append(f"then {cmd_line(task, 'resume', '--approve', '<ids>', '--deny', '<ids>')} as the user said")
     else:
         how.append(f"then {cmd_line(task, 'resume')}")
+    check = st.get("task_check") if stop["condition"] == "task_checks_failed" else None
+    ended = ({"done": [{k: it[k] for k in ("id", "title", "commit")} for it in st["items"] if it["status"] == "done"],
+              "next": "nobody can reply, so the run ends here: ask nothing and do not wait. Your last message is "
+                      "the result: say first that the task check FAILED and which of the two it is (`task_check."
+                      "kind`: `broken`, the check did not run, so it says nothing about the work; `fails`, it ran "
+                      "and the work does not pass it), with its command and `output`; then the items in `done` "
+                      "with their commits, each open question as what an executor says about the check and not "
+                      "as settled, and that the task is not marked. Do not change the check or the work to make "
+                      "it pass, and do not run mark. For a later session with the user: " + ", ".join(how) + "."}
+             if check and unattended(st) else {})
     return {"action": "stop", "condition": stop["condition"], "detail": stop["detail"],
             "questions": [qview(q) for q in st["questions"] if q["answer"] is None], "approvals": approvals,
+            **({"task_check": {**check, "output": tail(check["log"], 15)}} if check else {}),
             "next": "tell the user what the stop needs, all in one message, and wait for the reply; never approve "
-                    "a step yourself. After the reply: " + ", ".join(how) + f". {USER_WORDS} Or, " + UNATTENDED}
+                    "a step yourself. After the reply: " + ", ".join(how) + f". {USER_WORDS} Or, " + UNATTENDED, **ended}
 
 
 def cmd_next(task, a):
