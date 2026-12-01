@@ -2,6 +2,8 @@
 
 Read this before `start` when nobody can answer during the run: the request says so (unattended, non-interactive, headless, "do not ask me questions"), or you have no way to put a question to the user and wait for the reply.
 
+Add `--unattended` to `ad start`. It tells the script that nobody can reply; the script also takes that from an answer recorded with `--source default_unconfirmed`. It changes one thing: how a failed task check ends the run (below).
+
 Every rule of SKILL.md still holds. Silence is not a reply. A request that says "do not ask me, state your assumptions and carry on" lets you act on your own defaults for the plan's questions. It does not let you do the user's part of a stop: make their commit, stash or undo their changes, approve a step, or run `resume`.
 
 ## The plan's questions (the action is `ask`)
@@ -25,6 +27,17 @@ Do not do what the message asks the user to do, and do not work round it by doin
 4. how to go on afterwards: the `start` command to rerun, or `ad answer` and `ad resume` with the task folder.
 
 The task folder keeps the state, so a later session continues from it with `ad status --task <T>`.
+
+## A task check that fails (the stop `task_checks_failed`)
+
+The run never ends waiting on a question about a task check. It ends by itself, stopped, and the stop is the result:
+
+- A task check that did not run at all (the command was not found, the shell could not parse it, the code of its `python -c` does not compile) gets no fix item: no item makes it run, and nobody is there to allow another check. The run stops at once.
+- A task check that ran and that the work fails gets a fix item, as in any run. When that item's executor asks a question about the check (`block --question`), the run stops as `task_checks_failed`, not as `needs_user`.
+
+The stop then carries `task_check` (`kind`: `broken`, the check did not run, so it says nothing about the work; or `fails`, it ran and the work does not pass it; with `why`, `command`, `exit_code`, `log` and the `output` tail) and `done`, the finished items with their commits. Its `next` says what your last message holds. Write it as the result, not as a question: the task check FAILED, which of the two kinds, its command and output; the finished items and their commits; what an executor says about the check, as its claim and not as settled; that the task is not marked. Do not change the check or the work to make it pass: `plan` refuses a changed check (`check_locked`) until the user has answered a question about it. A later session with the user goes on with `ad answer` and `ad resume`.
+
+`start` and `plan` refuse a plan whose check cannot be parsed (`plan_invalid`), before any item runs: fix the command and rerun. This is tested on POSIX only, by `sh -n` and by compiling the code of a `python -c`; nothing of the check runs.
 
 ## The report (the action is `report`)
 

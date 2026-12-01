@@ -2357,6 +2357,107 @@ def test_the_question_round_asks_for_the_users_own_words():
           "[F4] SKILL.md names questions.md and the rule for a fact no file gives")
 
 
+def test_a_check_that_cannot_be_parsed_is_refused_with_the_plan():
+    if os.name != "posix":
+        print("NOTE not checked here: a check's syntax is tested with `sh -n`, on POSIX only")
+        return
+    root = repo()
+    # the task check of holdout run 201: a regex in escaped double quotes, with an inch mark as one more of them
+    inch = (f'{PY} -c "import re\nfor ln in open(\'README.md\'):\n'
+            ' if re.search(r\\"\\d+(?:\\.\\d+)?\\s*in|\\d+(?:\\.\\d+)?\\"|\\d+\\s*oz\\", ln): raise SystemExit(ln)"')
+    err = refused("plan_invalid", 2, "start", "--root", root, "--statement", "s", "--plan",
+                  plan_file([item("A", ["mod.py"])], check_cmd=(inch,)))
+    check("can never pass" in err and "does not compile" in err and "SyntaxError" in err
+          and not os.path.exists(os.path.join(root, ".atomic-decompose")),
+          f"[H201] a task check whose `python -c` code does not compile is refused before any item runs: {err}")
+    err = refused("plan_invalid", 2, "start", "--root", root, "--statement", "s", "--plan",
+                  plan_file([item("A", ["mod.py"], check_cmd=[f"{TEST} && ("])]))
+    check("the shell cannot parse it" in err, f"[H201] so is an item check the shell cannot parse: {err}")
+    marker = os.path.join(root, "ran.txt")
+    ok = f'{PY} -c "import re; open(r\'{marker}\', \'w\'); print(re.sub(r\'\\d\', \'\', \'a1\'))" && ! grep -rn old_name mod.py'
+    t, out = start(root, [item("A", ["mod.py"], check_cmd=[ok])], check_cmd=(ok,))
+    check(out["action"] == "do_yourself" and not os.path.exists(marker),
+          "[H201] a check that parses is accepted, and the syntax test runs nothing of it")
+
+
+def _unparsed_at_run_time():
+    """A task check that is broken, and that the plan's syntax test does not see (the shell expands `$`)."""
+    return f'{PY} -c "x = \'$HOME\' ("'
+
+
+def test_an_unattended_run_ends_on_a_task_check_that_did_not_run():
+    root = repo()
+    t, out = start(root, [item("A", ["mod.py"], check_cmd=["true"])], "--unattended",
+                   check_cmd=(_unparsed_at_run_time(),))
+    check("will be committed when it is finished" in out["commits"] and "Every finished" not in out["commits"],
+          f"[H2] before any item has run, start does not speak of finished items: {out['commits']}")
+    append(os.path.join(root, "mod.py"), "#\n")
+    run("done", "1", "--task", t)
+    out, _ = run("next", "--task", t)
+    st = state(t)
+    check(out["action"] == "stop" and out["condition"] == "task_checks_failed" and len(st["items"]) == 1
+          and out["questions"] == [], f"[H1] no fix item and no question for a task check that did not run: {out}")
+    tc = out["task_check"]
+    check(tc["result"] == "FAILED" and tc["kind"] == "broken" and "does not compile" in tc["why"]
+          and "SyntaxError" in tc["output"] and tc["command"] == _unparsed_at_run_time(),
+          f"[H1] the stop reports the task check as failed and broken, with its output: {tc}")
+    check([d["id"] for d in out["done"]] == ["1"] and out["done"][0]["commit"] == st["items"][0]["commit"]
+          and out["done"][0]["commit"], f"[H1] it lists the finished item with its commit: {out['done']}")
+    check(out["next"].startswith("nobody can reply, so the run ends here") and "not marked" in out["next"]
+          and "wait for the reply" not in out["next"] and st["status"] == "stopped" and st["mark"] is None,
+          f"[H1] its next ends the run with the result, and the task is not complete or marked: {out['next']}")
+    refused("task_stopped", 1, "plan", "--task", t)
+    refused("task_stopped", 1, "answer", "--defaults", "--source", "default_unconfirmed", "--task", t)
+    run("resume", "--task", t)
+    edit_plan(t, lambda p: p.update(check_cmd=["true"]))
+    err = refused("check_locked", 1, "plan", "--task", t)
+    check(state(t)["check_cmd"] == [_unparsed_at_run_time()],
+          f"[H1] the agent cannot swap the failed check for one that passes: {err}")
+    # with a user to ask, nothing changes: the fix item is made, and its executor can ask
+    root = repo()
+    t, _ = start(root, [item("A", ["mod.py"], check_cmd=["true"])], check_cmd=(_unparsed_at_run_time(),))
+    append(os.path.join(root, "mod.py"), "#\n")
+    run("done", "1", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "do_yourself" and out["items"] == ["2"] and state(t)["task_check"]["kind"] == "broken",
+          f"[H1] an attended run still gets its fix item: {out}")
+
+
+def test_an_unattended_run_ends_when_the_fix_item_asks_about_the_task_check():
+    for attended in (False, True):
+        root = repo()
+        t, out = start(root, [item("A", ["mod.py"], check_cmd=["true"], needs=["Q1"])], check_cmd=(FAIL_CHECK,),
+                       questions=[{"type": "user_only", "text": "Which fee?", "default": "leave it out"}])
+        check("the default of a `user_only` question is your guess" in out["next"],
+              f"[H2] the question round does not offer a user_only default as a value: {out['next']}")
+        run("answer", "--defaults", "--task", t, *(() if attended else ("--source", "default_unconfirmed")))
+        run("next", "--task", t)
+        append(os.path.join(root, "mod.py"), "#\n")
+        run("done", "1", "--task", t)
+        out, _ = run("next", "--task", t)
+        check(out["action"] == "do_yourself" and out["items"] == ["2"],
+              f"[H1] a task check that ran and fails gets its fix item, attended or not: {out}")
+        run("block", "2", "--question", "the check is wrong: it forbids the right fix", "--task", t)
+        out, _ = run("next", "--task", t)
+        if attended:
+            check(out["condition"] == "needs_user" and "task_check" not in out and "done" not in out
+                  and out["next"].startswith("tell the user"), f"[H1] with a user, the question waits for them: {out}")
+            continue
+        tc = out["task_check"]
+        check(out["action"] == "stop" and out["condition"] == "task_checks_failed" and tc["kind"] == "fails"
+              and tc["exit_code"] == 1 and tc["command"] == FAIL_CHECK and "it forbids the right fix" in out["detail"],
+              f"[H103] with nobody to reply, the fix item's question ends the run as a failed task check: {out}")
+        check([q["id"] for q in out["questions"]] == ["Q2"] and [d["id"] for d in out["done"]] == ["1"]
+              and out["next"].startswith("nobody can reply, so the run ends here")
+              and state(t)["status"] == "stopped" and it(t, "2")["status"] == "blocked",
+              f"[H103] the question stays on record, the work stays done and the task is not complete: {out}")
+        run("answer", "--id", "Q2", "--text", "use test -f mod.py", "--task", t)
+        run("resume", "--task", t)
+        edit_plan(t, lambda p: (p.update(check_cmd=["test -f mod.py"]), p["items"][1].update(check_cmd=["test -f mod.py"])))
+        run("plan", "--task", t)
+        check(state(t)["checks_changed"], "[H103] a later session with the user's answer can change the check")
+
+
 def main():
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

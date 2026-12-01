@@ -1,9 +1,9 @@
 ---
 name: atomic-decompose
-description: "Splits a large request into small checked work items, asks its open questions once and runs them from saved state. Use when a request names several deliverables or files, says every, all or whole, or asks to figure out, investigate, compare, plan, migrate, audit or clean up; or to resume .atomic-decompose/. Not for one edit, fix, fact, command, explanation or summary, or a change in one file."
+description: "Runs work too large for one pass as small checked items from saved state, asking its open questions once. Use when the work has many items that each need judgement, will span sessions, or the user asks to plan, check or track it item by item; or to resume .atomic-decompose/. Not for a job that fits one pass, even over many files, or one edit, fix, fact, command, explanation or summary."
 license: MIT
 metadata:
-  version: 0.6.0
+  version: 0.7.0
 ---
 # Atomic Decompose
 

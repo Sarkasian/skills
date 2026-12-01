@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
+import shutil
 import signal
 import subprocess
 
@@ -41,6 +43,41 @@ def check_unrunnable(command, exit_code, log_text):
     m = re.search(r"(?:^|\s)-m\s+([\w.]+)", command)
     if m and re.search(rf"No module named '?{re.escape(m.group(1))}'?(?![\w.])", log_text):
         return f"the module {m.group(1)} is not installed"
+    # The shell could not parse the command, or the code of a `python -c` in it did not compile. A syntax error in
+    # the work is another thing: the shell names the script, and Python prints a traceback or names the file.
+    m = re.search(r"^(?:/bin/)?(?:sh|bash|dash): .*syntax error.*", log_text, re.M | re.I)
+    if m:
+        return f"the shell could not parse it ({m.group(0).strip()})"
+    m = re.search(r"^(?:Syntax|Indentation|Tab)Error: .*", log_text, re.M)
+    if m and 'File "<string>"' in log_text and "Traceback (most recent call last)" not in log_text:
+        return f"its `python -c` code does not compile ({m.group(0).strip()})"
+    return None
+
+
+def check_syntax(command):
+    """Why `command` cannot be parsed, else None. Nothing of it runs: `sh -n` only reads it, and the code of a
+    `python -c` in it is compiled, not executed, by the interpreter the command names."""
+    # ponytail: POSIX only (cmd.exe has no parse-only mode), and only a `python... -c` written as plain words,
+    # whose code the shell does not expand (`$`, backquote). Any other broken check is found when it first runs
+    # (`check_unrunnable`). Upgrade path: a parse-only call per interpreter (`node --check`, `ruby -c`).
+    if os.name != "posix" or not os.path.exists("/bin/sh"):
+        return None
+    p = subprocess.run(["/bin/sh", "-n", "-c", command], capture_output=True, text=True, errors="replace")
+    if p.returncode:
+        return f"the shell cannot parse it ({' '.join(p.stderr.split()) or f'sh -n exits {p.returncode}'})"
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    for i, word in enumerate(words[:-2]):
+        code = words[i + 2]
+        if re.fullmatch(r"python[\d.]*", os.path.basename(word)) and words[i + 1] == "-c" \
+                and not re.search(r"[$`]", code) and shutil.which(word):
+            p = subprocess.run([word, "-c", "import sys; compile(sys.argv[1], '<check>', 'exec')", code],
+                               capture_output=True, text=True, errors="replace")
+            m = re.search(r"^(?:Syntax|Indentation|Tab)Error: .*", p.stderr, re.M)
+            if p.returncode and m:
+                return f"the code of its `{word} -c` does not compile ({m.group(0).strip()})"
     return None
 
 

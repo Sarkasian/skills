@@ -7,7 +7,7 @@ import os
 import shlex
 
 SCHEMA = 2
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 TRIES = 3
 MAX_PARALLEL = 4
 MAX_PARALLEL_LIMIT = 64
@@ -41,6 +41,11 @@ WRONG_CHECK = ("Do not make a check pass that is itself wrong: one that contradi
                "expects a wrong value, or can pass only if you special-case a value, break code that is right, "
                "weaken another test or change a file the request says to leave alone. That is a question for the "
                "user, not work to do.")
+
+
+def unattended(st):
+    """Nobody can reply in this run: `start --unattended` said so, or a default was recorded as not confirmed."""
+    return bool(st.get("unattended")) or any(q["answer_source"] == "default_unconfirmed" for q in st["questions"])
 
 
 class Fail(Exception):

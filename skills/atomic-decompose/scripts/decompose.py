@@ -53,6 +53,9 @@ def build_parser():
     s.add_argument("--root", default=".", help="the folder the items change, where their file paths start "
                                                "(default: the current folder)")
     s.add_argument("--new-files", action="store_true", help="every planned file is new")
+    s.add_argument("--unattended", action="store_true",
+                   help="nobody can reply during this run: a task check that fails then ends the run with the "
+                        "check reported as failed, instead of waiting on a question")
     s.add_argument("--mode", choices=("auto", "delegate", "main_session"), default="auto",
                    help="auto: one run is done in the main session, more go to executors; delegate: always "
                         "executors; main_session: everything in the main session")

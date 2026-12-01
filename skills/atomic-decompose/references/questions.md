@@ -5,7 +5,7 @@ Read this before you write a question into the plan.
 ## The types
 
 - `scope`: audience, depth and criteria.
-- `user_only`: names, budgets, owners, contacts, dates and thresholds. A fact the result must hold that neither the request nor a file gives is one of these: ask it, and never leave it out of the result or make it up. Two settings in the configuration with no owner in the owners file are two `user_only` questions, not two missing lines.
+- `user_only`: names, budgets, owners, contacts, dates and thresholds. A fact the result must hold that neither the request nor a file gives is one of these: ask it, and never leave it out of the result or make it up. Two settings in the configuration with no owner in the owners file are two `user_only` questions, not two missing lines. Its `default` is your guess, and the question says so. When nothing in the workspace supports a value (a fee, a price or a limit that somebody has to decide), do not make one up: the default is what you do without the value, such as "leave the fee out and report it as missing".
 - `confirm`: a fact you found that the user should know, with the evidence as `because`.
 - `approval`: a step that deletes something or cannot be undone. Only the user's reply answers it.
 
