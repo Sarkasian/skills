@@ -109,6 +109,9 @@ LINK = re.compile(r"\]\((?=([^)#\s]{1,500}))\1(?:#(?=([^)\s]{0,500}))\2)?(?:\s+\
                   r"|(?:\$\{?\w{0,40}SKILL\w{0,40}\}?/|(?<![\w./<>\\-])(?:\./)?)"
                   r"((?:references|scripts|assets)[/\\][^`\s)\"',;#]*[^`\s)\"',;#.:?!*\]}|>])")
 
+# A JSON field for an Authorization header, as in an MCP client config example. Both gaps and the value are capped in length.
+AUTH_VALUE = re.compile(r'"Authorization"\s{0,20}:\s{0,20}"([^"\n]{0,300})"', re.I)
+
 
 def read(p: Path, errors: str = "strict") -> str:
     try:
@@ -378,6 +381,11 @@ def lint(skill: Path, portable: bool, evals_dir: Path | None = None) -> dict:
     if any("\\" in (m.group(1) or m.group(3)) for _, text in docs if "\\" in text for m in LINK.finditer(text)):
         errors.append("backslash in a file path; use forward slashes")
     for doc, text in docs:
+        for m in AUTH_VALUE.finditer(text):  # a value that names a variable ("Bearer ${TOKEN}") is not one to fill in
+            if "$" not in m.group(1) and "env" not in m.group(1).lower():
+                warns.append(f"{'SKILL.md' if doc == md else 'references/' + doc.name}: a config example with an \"Authorization\" value to fill in; "
+                             "name the environment variable that holds the credential and leave no field or placeholder for its value")
+                break
         where = "" if doc == md else f" (named in references/{doc.name})"
         said: dict[tuple[bool, str], tuple[list[str], str] | None] = {}  # a path named again in this file is not looked up again
         for m in LINK.finditer(text):

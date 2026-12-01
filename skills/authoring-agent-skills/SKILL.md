@@ -3,7 +3,7 @@ name: authoring-agent-skills
 description: "Creates, fixes and reviews agent skills (SKILL.md) and plugins: skill vs MCP vs plugin vs hook, evals, lint, description tuning. Use when creating, splitting or reviewing a skill or plugin, when a skill is not picked up, or when a procedure the agent is told again and again should load by itself. Not for ordinary code or docs, using an existing skill, or product documents about skills."
 license: MIT
 metadata:
-  version: 1.4.1
+  version: 1.5.0
 ---
 # Authoring agent skills
 
@@ -66,8 +66,9 @@ Read `references/authoring.md`. Hard rules:
 - At a size limit, restructure: text that only one situation needs goes to `references/` with its load condition, a long script becomes modules behind the same entry script. The core steps and the "never" rules stay in SKILL.md. When the new text fits in a reference, add its load condition to the end of an existing line: adding words to a line is not a cut. Never cut instructions, help text, tests or blank lines to fit, never merge several rules into one line, and never edit the check. If that is not enough, change no file, stop and ask whether the limit may move.
 - Generic verbs ("read the file", "run `python3 scripts/<name>.py`"), relative forward-slash paths, no harness tool names.
 - Frontmatter: only `name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`, unless a target host needs more (e.g. its switch that makes a side-effecting skill user-invoked only; look the key up per host).
-- No secrets in the skill; scripts read them from env or the host's secret store. A config file is not a secret store: no script reads a token, password or key from one, and no config example has a field for one.
+- No secrets in the skill; scripts read them from env or the host's secret store. A config file is not a secret store: no script reads a token, password or key from one, and no config example has a field for one. An MCP client config example counts: it names the environment variable that holds the token and says where to set it, and has no header (`Authorization`), field or placeholder (`<YOUR_TOKEN>`) for the token's value.
 - Document only what a script in the skill reads: no config file, key or layer order in SKILL.md or a reference without the code that resolves it.
+- Config check, made when the files are written and shown in your report: list every config file, key and layer that SKILL.md, a reference or an example names, each with the script file and line that reads it. Delete from the docs every entry that has no such line, and every example field that would hold a credential's value. A skill with nothing to list reports "documents no config".
 - Nothing about this session goes into the skill: not what is connected or installed here ("no X server in this workspace"), not today's date, not a path or account of this machine. Write the condition and what to do ("if no X server is connected, …"), take dates from a flag or the clock, and put the session's facts in your report.
 
 ## 6. Runtime

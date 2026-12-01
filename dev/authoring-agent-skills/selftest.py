@@ -892,11 +892,11 @@ with tempfile.TemporaryDirectory() as tmp:
     else:
         modes.append("namespace")
 
-    def evals(mode: str, out: str, *args: str, calls: list | None = None, sleep: str = "0", env: dict | None = None) -> tuple[int, object, str, list[dict]]:
+    def evals(mode: str, out: str, *args: str, calls: list | None = None, sleep: str = "0", env: dict | None = None, cmd: str = "") -> tuple[int, object, str, list[dict]]:
         look = {"home": str(home), "skills": str(SKILL.parent), "evals": str(DEV / "evals"), "out": str(t / out), "root": "/", "ev": str(t / "ev" / "evals")}
         env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "TMPDIR": str(via), "XDG_CONFIG_HOME": str(home / ".config"), "STUB_LOOK": json.dumps(look),
                "STUB_CALLS": json.dumps(calls or []), "STUB_SLEEP": sleep, **(env or {})}
-        p = subprocess.run([sys.executable, str(DEV / "run_evals.py"), mode, "--skill", str(SKILL), "--agent-cmd", agent_cmd, *args],
+        p = subprocess.run([sys.executable, str(DEV / "run_evals.py"), mode, "--skill", str(SKILL), "--agent-cmd", cmd or agent_cmd, *args],
                            capture_output=True, text=True, env=env, timeout=120)
         rows = json.loads(p.stdout) if p.stdout.strip() else None
         seen = [json.loads(f.read_text()) for r in rows or [] if isinstance(r, dict) for f in [Path(r.get("workspace", "")) / "seen.json"] if f.is_file()]
@@ -1117,5 +1117,143 @@ with tempfile.TemporaryDirectory() as tmp:
     (ev / "evals.json").write_text(json.dumps({"evals": [{"id": 1, "prompt": "p", "setup": ["ok", 3]}]}))
     code, rows, stderr, seen = task("setup2", "--evals-dir", str(ev))
     assert code == 2 and "setup must be a list of shell commands" in stderr and not seen
+
+    # a config example with an Authorization value to fill in is warned about once per file; a value that names a variable, a shell line and prose are not
+    block = '```json\n{"mcpServers": {"jira": {"url": "https://x", "headers": {%s}}}}\n```\n'
+    for n, (value, where) in enumerate((('"Authorization": "Bearer <YOUR_TOKEN>"', "references/mcp.md"), ('"authorization" : "Basic BASE64_ENCODED_EMAIL_AND_TOKEN"', "SKILL.md"),
+                                        ('"Authorization": ""', "references/mcp.md"), ('"Authorization": "Bearer ${JIRA_TOKEN}"', ""), ('"Authorization": "Bearer {env:JIRA_TOKEN}"', ""),
+                                        ('"X-Other": "1"', ""))):
+        text = block % value + block % value + 'Send an `Authorization` header: `curl -H "Authorization: Bearer $JIRA_TOKEN"`.\n'
+        d = make(t, f"auth{n}", body="# T\nRead `references/mcp.md` to connect.\n" + (text if where == "SKILL.md" else ""), files={"references/mcp.md": "# MCP\n" + (text if where != "SKILL.md" else "")})
+        w = quick(d)[1]
+        assert w.count("value to fill in") == bool(where) and (not where or f'{where}: a config example with an "Authorization" value' in w), f"{value}: {w}"
+
+    # replies in task mode. The stub keeps a chat per session id under ~ and takes one step of STUB_SCRIPT per turn
+    # (the last step again when the turns outnumber the steps). With the skill it writes its open questions to
+    # open.json in the workspace, which the hook file beside the evals folder reads; without it there is no state,
+    # as in a real baseline. Started with --mode ask it is the model that plays the user and says STUB_USER.
+    chat = agent.parent / "chat"
+    chat.write_text(agent.read_text())
+    chat.chmod(0o755)
+    (agent.parent / "chat.py").write_text(
+        "import json, os, sys, time, uuid\n"
+        "argv = sys.argv[1:]\n"
+        "def end(text, usage, sid=None):\n"
+        "    if sid:\n"
+        "        print(json.dumps({'type': 'system', 'model': 'stub', 'session_id': sid}))\n"
+        "    print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}))\n"
+        "    print(json.dumps({'type': 'result', 'result': text, 'usage': usage, 'is_error': False}))\n"
+        "    sys.exit()\n"
+        "if '--mode' in argv:\n"
+        "    end(os.environ['STUB_USER'].replace('{seen}', json.dumps([os.listdir('.'), os.listdir(os.path.dirname(os.getcwd())),\n"
+        "        'Budget?' in argv[-1], 'none at all' in argv[-1], 'Pick it.' in argv[-1], argv[argv.index('--model') + 1]])), {'inputTokens': 7})\n"
+        "store = os.path.join(os.path.expanduser('~'), '.stub-chats')\n"
+        "os.makedirs(store, exist_ok=True)\n"
+        "sid = argv[argv.index('--resume') + 1] if '--resume' in argv else uuid.uuid4().hex\n"
+        "path = os.path.join(store, sid + '.json')\n"
+        "turns = json.load(open(path)) if os.path.isfile(path) else []\n"
+        "turns.append(argv[-1])\n"
+        "json.dump(turns, open(path, 'w'))\n"
+        "with open('heard.jsonl', 'a') as f:\n"
+        "    f.write(json.dumps({'sid': sid, 'turn': len(turns), 'prompt': argv[-1]}) + '\\n')\n"
+        "script = json.loads(os.environ['STUB_SCRIPT'])\n"
+        "step = script[min(len(turns), len(script)) - 1]\n"
+        "if os.path.isdir('.agents/skills/" + SKILL.name + "'):\n"
+        "    json.dump(step.get('ask', []), open('open.json', 'w'))\n"
+        "time.sleep(float(os.environ.get('STUB_SLEEP', '0')))\n"
+        "end(step['say'], {'inputTokens': 10, 'outputTokens': 1}, None if os.environ.get('STUB_NO_SID') else sid)\n")
+    chat_cmd = f'"{sys.executable}" "{chat}.py"' if WIN else str(chat)
+    ev2 = t / "ev2" / "evals"
+    ev2.mkdir(parents=True)
+    (ev2.parent / "reply_hook.py").write_text(
+        "import json\n\n\ndef open_questions(ws):\n    f = ws / 'open.json'\n    return json.loads(f.read_text()) if f.is_file() else []\n")
+    answers = [{"fact": "the team name", "answer": "Payments"}, {"fact": "the monthly budget for hosting", "answer": "100 EUR"}]
+    (ev2 / "evals.json").write_text(json.dumps({"evals": [
+        {"id": 1, "prompt": "case-one", "scripted_answers": answers, "fallback_reply": "Pick it.",
+         "follow_ups": [{"after": "round", "text": "Show the plan first."}, {"after": "result", "text": "accept"}]},
+        {"id": 2, "prompt": "case-two"},
+        {"id": 3, "prompt": "case-three", "unattended": True, "scripted_answers": answers, "fallback_reply": "Pick it."},
+        {"id": 4, "prompt": "case-four", "scripted_answers": [], "follow_ups": [], "fallback_reply": "none at all"},
+        {"id": 5, "prompt": "case-five", "follow_ups": [{"after": "new_session", "text": "continue"}]}]}))
+    asks = [{"id": "Q1", "text": "What is the hosting budget per month?"}, {"id": "Q2", "text": "Which colour?"}]
+    script = [{"ask": asks, "say": "Two questions. Budget? Colour?"}, {"say": "Done."}, {"say": "Accepted."}]
+    note = runner.NON_INTERACTIVE
+
+    def chats(out: str, *args: str, script: list = script, **env: str) -> tuple[int, dict, str]:
+        """A task run with the chat stub: exit code, per (id, arm) the summary row with what the agent heard, stderr."""
+        code, rows, stderr, _ = task(out, "--evals-dir", str(ev2), *args, cmd=chat_cmd, env={"STUB_SCRIPT": json.dumps(script), **env})
+        for r in rows if isinstance(rows, list) else []:
+            f = Path(r["workspace"]) / "heard.jsonl"
+            r["heard"] = [json.loads(line) for line in f.read_text().splitlines()] if f.is_file() else []
+        return code, {(r["id"], r["arm"]): r for r in rows} if isinstance(rows, list) else rows, stderr
+
+    reply = "My answers:\n- Q1 (What is the hosting budget per month?): 100 EUR\n- Q2 (Which colour?): Pick it.\n\nShow the plan first."
+    for mode in modes:
+        code, by, stderr = chats(f"chat-{mode}", "--ids", "1", "--confine", mode, "--user-model", "small", STUB_USER="The budget is 100 EUR. {seen}")
+        r, heard = by[1, "with"], by[1, "with"]["heard"]
+        assert code == 0 and [h["prompt"] for h in heard] == ["case-one", reply, "accept"], f"asked, answered from the case, then the follow-up: {heard} {stderr}"
+        assert len({h["sid"] for h in heard}) == 1 and [h["turn"] for h in heard] == [1, 2, 3], "every reply goes to the same chat"
+        assert r["replies"] == {"count": 2, "sources": [["scripted", "fallback", "follow_up"], ["follow_up"]]}, r
+        assert r["usage"] == {"inputTokens": 30, "outputTokens": 3} and "user_model" not in r, "usage of all turns; the hook answered, so no second model"
+        lines = [json.loads(x) for x in (Path(r["workspace"]).parent / "transcript.jsonl").read_text().splitlines()]
+        assert [e["type"] for e in lines] == ["system", "assistant", "result", "eval_reply"] * 2 + ["system", "assistant", "result"], "one transcript, every turn"
+        assert lines[3] == {"type": "eval_reply", "reply": 1, "sources": ["scripted", "fallback", "follow_up"], "new_session": False, "text": reply}
+        said = (Path(r["workspace"]).parent / "result.md").read_text()
+        assert said == ("## Turn 1\n\nTwo questions. Budget? Colour?\n\n## Reply 1 (scripted, fallback, follow_up)\n\n" + reply +
+                        "\n\n## Turn 2\n\nDone.\n\n## Reply 2 (follow_up)\n\naccept\n\n## Turn 3\n\nAccepted."), said
+        # the baseline has no state for the hook: the second model reads the question, in a folder of its own
+        r, heard = by[1, "without"], by[1, "without"]["heard"]
+        seen = json.loads(heard[1]["prompt"].split("EUR. ")[1].split("\n\n")[0])
+        assert seen[0] == [] and seen[2:] == [True, False, True, "small"], f"empty folder; the message, the fallback reply and the model are passed: {seen}"
+        assert mode == "none" or sorted(seen[1]) == ["home", "ws"], "confined as the agent is, in a run folder of its own"
+        assert heard[1]["prompt"].endswith("\n\nShow the plan first.") and heard[2]["prompt"] == "accept" and len(heard) == 3
+        assert r["replies"] == {"count": 2, "sources": [["user_model", "follow_up"], ["follow_up"]]}, r
+        assert r["user_model"] == {"calls": 1, "usage": {"inputTokens": 7}} and r["usage"] == {"inputTokens": 30, "outputTokens": 3}, "counted apart"
+        events = [json.loads(x) for x in (Path(r["workspace"]).parent / "transcript.jsonl").read_text().splitlines()]
+        assert events[3]["type"] == "eval_user_model" and events[3]["said"].startswith("The budget") and events[4]["sources"] == ["user_model", "follow_up"]
+        assert sorted(x.name for x in temp.iterdir()) == ["other.txt", "tool"], "no run folder is left behind, the second model's included"
+    # the note: on a case with no reply to give, on one marked unattended, and on every case with --max-replies 0
+    code, by, stderr = chats("chat-all", "--confine", "none")
+    for arm in ("with", "without"):
+        firsts = {i: by[i, arm]["heard"][0]["prompt"] for i in range(1, 6)}
+        assert firsts == {1: "case-one", 2: "case-two" + note, 3: "case-three" + note, 4: "case-four", 5: "case-five"}, firsts
+        assert "replies" not in by[2, arm] and "replies" not in by[3, arm] and len(by[2, arm]["heard"]) == len(by[3, arm]["heard"]) == 1
+        assert not any("user_model" in by[i, arm] for i in range(1, 6)), "no --user-model, no second model"
+        # a follow-up for a new session is not sent to the old chat
+        heard = [h for h in by[5, arm]["heard"] if not h["prompt"].startswith("My answers")]  # with the skill the stub asks first
+        assert [h["prompt"] for h in heard] == ["case-five", "continue"] and heard[0]["sid"] != heard[1]["sid"] and heard[1]["turn"] == 1, heard
+    assert [h["prompt"] for h in by[4, "with"]["heard"]] == ["case-four", "My answers:\n- Q1 (What is the hosting budget per month?): none at all\n- Q2 (Which colour?): none at all"]
+    assert by[4, "with"]["replies"] == {"count": 1, "sources": [["fallback", "fallback"]]} and by[4, "without"]["replies"] == {"count": 0, "sources": []}
+    assert [h["prompt"] for h in by[1, "without"]["heard"]] == ["case-one", "accept"], "nobody reads a question asked in prose when there is no second model"
+    code, by, stderr = chats("chat-off", "--ids", "1,4", "--confine", "none", "--max-replies", "0", "--user-model", "small", STUB_USER="x")
+    assert code == 0 and all(len(r["heard"]) == 1 and r["heard"][0]["prompt"].endswith(note) and "replies" not in r and "user_model" not in r for r in by.values()), by
+    # the cap: an agent that asks again each turn is answered --max-replies times, and the row says it still waited
+    code, by, stderr = chats("chat-cap", "--ids", "4", "--confine", "none", "--max-replies", "2", "--user-model", "small", STUB_USER="NO_QUESTION", script=script[:1])
+    r = by[4, "with"]
+    assert code == 0 and len(r["heard"]) == 3 and r["replies"]["count"] == 2 and r["replies_capped"] is True and r["usage"]["inputTokens"] == 30, r
+    # the second model says the message asks nothing: the run ends there
+    r = by[4, "without"]
+    assert len(r["heard"]) == 1 and r["replies"] == {"count": 0, "sources": []} and r["user_model"]["calls"] == 1 and "replies_capped" not in r, r
+    code, by, stderr = chats("chat-plain", "--ids", "4", "--confine", "none", "--user-model", "small", STUB_USER="NO_QUESTION", script=[{"say": "All done."}])
+    assert "user_model" not in by[4, "without"] and "user_model" not in by[4, "with"], "a last message with no question mark is not sent to the second model"
+    # what cannot go on is an error of the run: no session id to resume, the run's time used up, a hook that fails
+    code, by, stderr = chats("chat-nosid", "--ids", "4,5", "--confine", "none", STUB_NO_SID="1")
+    assert code == 1 and "no session_id" in by[4, "with"]["error"] and len(by[4, "with"]["heard"]) == 1 and "error" not in by[4, "without"], by
+    assert "error" not in by[5, "without"] and len(by[5, "without"]["heard"]) == 2, "a new chat needs no id of the old one"
+    code, by, stderr = chats("chat-slow", "--ids", "4", "--confine", "none", "--run-timeout", "2", "--max-replies", "50", script=script[:1], STUB_SLEEP="0.7")
+    assert code == 1 and by[4, "with"]["error"].startswith("the run timed out after 2s, ") and 1 <= len(by[4, "with"]["heard"]) <= 4, by[4, "with"]
+    other = t / "other_hook.py"
+    other.write_text("def open_questions(ws):\n    raise KeyError('state')\n")
+    code, by, stderr = chats("chat-hook", "--ids", "4", "--confine", "none", "--reply-hook", str(other))
+    assert code == 1 and by[4, "with"]["error"] == "the reply hook failed: KeyError: 'state'", by
+    code, by, stderr = chats("chat-hook2", "--ids", "4", "--confine", "none", "--reply-hook", str(t / "no-hook.py"))
+    assert code == 2 and by is None and "--reply-hook" in stderr and not (t / "chat-hook2").exists(), stderr
+    assert chats("chat-hook2", "--max-replies", "-1")[0] == 2
+    code, plan, stderr, _ = task("chat-dry", "--evals-dir", str(ev2), "--dry-run", "--confine", "none", "--user-model", "small", "--resume-args", "--chat {session_id} --again", cmd=chat_cmd)
+    assert plan["replies"] == {"max": 3, "cases": [1, 4, 5], "hook": str(ev2.parent / "reply_hook.py"), "user_model": "small", "resume": ["--chat", "{session_id}", "--again"]}, plan
+    # a pair of scripted answers and questions: the nearest fact wins, each answer is given once, the rest is the fallback
+    case = {"scripted_answers": answers, "fallback_reply": "F"}
+    text, sources = runner.scripted_reply([{"id": "A", "text": "Budget?"}, {"id": "B", "text": "What is the name of the team?"}, {"id": "C", "text": "And the team name again?"}], case)
+    assert text == "My answers:\n- A (Budget?): F\n- B (What is the name of the team?): Payments\n- C (And the team name again?): F" and sources == ["fallback", "scripted", "fallback"], text
 
 print("selftest: all checks passed")

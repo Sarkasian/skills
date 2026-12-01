@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.5.0 (2026-12-01)
+
+Minor by the SemVer rule of `references/ship.md`: a new lint warning and a new step in the guidance, nothing removed or renamed. The evals have not been re-run with this version, so nothing here is shown to change what an agent does.
+
+Guidance, for the two weaknesses of the 1.4.1 eval run (next entry) that wording alone did not hold:
+- `SKILL.md` step 5 has a config check the agent makes and shows in its report: every config file, key and layer the docs or an example name, each with the script file and line that reads it; what has no such line is deleted from the docs, and a skill with nothing to list reports "documents no config". `references/ship.md` says the same where it gives the layer order.
+- `SKILL.md` step 5 and `references/ship.md`: an MCP client config example names the environment variable that holds the token and where to set it, and has no header, field or placeholder for the token's value.
+- `lint_skill.py` warns once per file when `SKILL.md` or a reference has a JSON field `"Authorization": "..."` whose value names no variable (no `$`, no `env`). It warns for the created skill of all 3 with-skill runs of case 1 of the 1.4.1 eval run and for none of the other 18 created skills of that run, and for none of the three skills of this repository. Not built: a warning for a documented config key that no script reads. The lint cannot tell for certain which words of a document are config keys, and a guess would misfire on real skills.
+- `references/evals.md`: how to run a case that needs the user's answers.
+- `SKILL.md` grew from 11,192 to 11,796 bytes; the body is 100 lines, about 2,800 tokens by the lint's estimate.
+
+`run_evals.py`, task mode: replies. Before, the runner sent one prompt with a note that nobody would answer, so a case that needs the user's answers could not pass in either arm.
+- A case with `scripted_answers`, `fallback_reply` or `follow_ups` is answered, up to `--max-replies` times (default 3), unless it has `"unattended": true`. When the agent ends a turn the runner looks for open questions in this order: the hook file (`--reply-hook`, default `reply_hook.py` beside the evals folder), whose `open_questions(workspace)` reads the state the skill under test keeps; then, only with `--user-model`, a second model that plays the user. Then the follow-ups. The docstring has the rules.
+- The knowledge of one skill's state is the hook file and nothing else. The runner matches each open question to a scripted answer by the words its text shares with the answer's `fact` (at least half of them), and gives the fallback reply otherwise.
+- A reply goes to the same chat with `--resume-args` (default `--resume {session_id}`, the id read from the agent's events). A follow-up with `"after": "new_session"` starts a new chat in the same workspace.
+- The note that the run is non-interactive is added only to a case that is not answered: no such field, `unattended`, or `--max-replies 0`. With `--max-replies 0` every run is as before.
+- One transcript per run with every turn, and a line for each reply (`eval_reply`, with its sources: `scripted`, `fallback`, `user_model`, `follow_up`) and each call of the second model (`eval_user_model`). `result.md` holds the last message of every turn and each reply. The summary row gets `replies`, `replies_capped`, `usage` added up over the turns and `user_model` with the second model's calls and usage, apart. `--timeout` is per turn, `--run-timeout` for the whole run.
+- `selftest.py` checks this with a stub agent that keeps a chat per session id under its home: asked, answered and going on, in each confinement the machine offers and in both arms; the fallback for a question with no scripted answer; the cap; the second model called only when the hook gave nothing, `--user-model` is given and the message has a question mark, in a folder of its own; `NO_QUESTION` ending the run; the note exactly on the cases that are not answered; a new chat for `new_session`; the run's time limit; a failing or missing hook. Each check was confirmed to fail without its behaviour: 43 one-line breakages (38 in the runner, 5 in the lint), each run against the selftest in a scratch copy, all caught. One of them passed at first (a new chat refused when the old one gave no session id) and got a check.
+- A duplicated two-line `if` in `make_workspace` is removed; nothing it did is changed.
+
+Where it was run: Linux with Python 3.9, 3.10, 3.11, 3.12, 3.13 and 3.14 (all three confinements), also with the temp folder behind a link; Windows 11 with Python 3.12 (`--confine none` only, as before). The lint of the three skills of this repository exits 0 with no warning on each Python on Linux.
+
+Not tested, and limits:
+- Nothing was run against a real agent CLI. Not confirmed: that `cursor-agent -p --resume <id>` goes on in the chat, that its events carry `session_id` under that name, that the chat is found again under `--confine namespace` and `home` (the stub's is), and that `--mode ask` keeps the second model from using tools.
+- The match of a question to a scripted answer is by shared words. On the 37 task states of the 1.4.1 run of `atomic-decompose` that have questions, the 7 that were printed held no question about a planted fact, and each would have got the fallback reply; whether a real question about a planted fact is worded with the fact's words has not been seen. A question that is matched to the wrong fact gets a wrong answer with the source `scripted`: read the `eval_reply` lines when grading.
+- The second model is only asked when the agent's last message has a question mark. It may answer wrongly, or answer a question the agent put to itself. Its reply is recorded, so a grader can see it.
+- A follow-up with `"after": "round"` is sent only together with a reply that answers questions. A run in which the agent asks nothing never gets it.
+- The hook file is Python that the runner loads and runs as the user, like a case's setup commands. Run evals only from a folder you trust.
+- The hook for `atomic-decompose` (`dev/atomic-decompose/reply_hook.py`) is not part of this change; its text is in the pull request. It was tried on the saved task states of the 1.4.1 run and reads them (one open question in one stopped task, none in the finished ones).
+- macOS, and on Windows everything that needs a symbolic link, as in 1.4.1.
+
 ## Eval run for 1.4.1 (2026-11-29)
 
 Cursor CLI 2026.11.22, model "Auto", one machine, 3 runs per case and arm, every run confined in a mount namespace (`run_evals.py --confine namespace`). No baseline read the skill. The baselines still get the account's own rules and plugins from the host.
