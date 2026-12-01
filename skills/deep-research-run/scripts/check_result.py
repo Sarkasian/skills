@@ -17,21 +17,33 @@ import sys
 from pathlib import Path
 
 CANNOT = """What this script cannot check, so you still have to:
-  - that a page says what a claim says, that a `Stated:` quotation is on the page, or that you read the page;
+  - that a page says what a claim says, that a `Stated:` quotation is on the page and says the claim's point
+    (for something absent: the absence itself), or that you read the page;
+  - that a bullet is a claim: a bullet that only names a source ("Supporting source for X.") passes if it has a tag
+    and a URL. Put a source on the `Source:` of the claim it supports, never in a bullet of its own;
   - a claim about something absent, or a conclusion of yours, that is worded without one of these words:
     {words}
-    (English only; text in `code` or "quotation marks" is not looked at);
+    and without "not" before mention, name, describe, document, say, state, list, specify, cover or address
+    (English only; "so" only where it opens a clause; text in `code` or "quotation marks" is not looked at);
   - that each acceptance point has a sub-heading and that nothing goes beyond the points;
   - that `Status:` and `Not met:` are true, that every tool error and every pass is listed, that a source is the
     primary one, and that no secret is in the result."""
 
-# Words that mark a claim as being about something absent, or as a conclusion. A claim tagged with the top tag
-# that holds one of them must quote the page (the Stated field) or take a lower tag. SKILL.md names the first three.
-ABSENT = ("no", "not", "none", "never", "neither", "nor", "without", "cannot", "lacks", "lack", "absent", "nothing",
-          "nobody", "nowhere", "unsupported", "undocumented", "isn't", "aren't", "doesn't", "don't", "didn't",
-          "wasn't", "weren't", "won't", "can't", "hasn't", "haven't")
-CONCLUDED = ("so", "therefore", "thus", "hence", "because", "implies", "imply", "implying", "suggests", "suggest",
-             "presumably", "probably", "likely", "apparently", "seems", "appears", "means that", "it follows")
+# Words that mark, with little doubt, a claim about something absent or a conclusion of the writer. A claim tagged
+# with the top tag that holds one of them must quote the page (the Stated field) or take a lower tag. The lists are
+# short on purpose: "not", "never", "without" and "because" are mostly in claims a page states outright, and in the
+# eval run of 0.4.0 agents dropped true contrasts ("leaky bucket, not token bucket") to get past them.
+# SKILL.md names "no", "none" and "so".
+ABSENT = ("no", "none", "neither", "nothing", "nowhere", "nobody", "lacks", "undocumented")
+NOT_ABSENT = ("no longer", "no more than", "no less than", "no fewer than", "no later than", "no earlier than",
+              "at no charge", "at no cost", "at no extra", "at no additional",
+              "when no", "if no", "when none", "if none")   # a condition, not a statement that something is absent
+# "the pages read do not mention X": a statement about what the pages leave out.
+PAGES_LEAVE_OUT = (r"(?:not|n't) (?:mention|name|describe|document|say|state|list|specify|cover|address)"
+                   r"(?:s|ed|d|ing)?")
+# "so" counts only where it opens a clause ("A and B, so C"; "So: ..."), not in "delayed so the rate is kept".
+CONCLUDED = ("so", "therefore", "thus", "hence", "it follows", "implies", "imply", "implying", "presumably",
+             "probably", "apparently", "seems")
 NOT_A_CONCLUSION = ("so that", "so-called", "so far", "so on", "or so", "and so forth", "do so", "does so", "did so",
                     "doing so", "even so", "more so", "so many", "so much")
 URL = re.compile(r"https?://[^\s<>\"'`)\]]+")
@@ -295,12 +307,23 @@ class Checker:
                           "a `%s:`." % (fmt.headings[0], " or ".join(fmt.answer_tags), fmt.low_tag, fmt.headings[1],
                                         fmt.reason))
         sources = values.get(fmt.source)
-        if not sources:
+        several = "One `%s:` takes several URLs, with a space between." % fmt.source
+        if not values.get(fmt.tag) and not sources:
+            self.problems = [p for p in self.problems if p[:2] != (line, "no-tag")]
+            self.add("not-a-claim", line, "this bullet has no `%s:` and no `%s:`, so it is not a claim. If it names "
+                     "sources, move each URL to the `%s:` of the claim it supports and remove this bullet; do not "
+                     "make a claim out of it. %s If it is a claim, add `%s: %s. %s: <URL>` to it."
+                     % (fmt.tag, fmt.source, fmt.source, several, fmt.tag, " | ".join(fmt.answer_tags), fmt.source))
+        elif not sources:
             self.add("no-source", line, "this claim has no `%s:` (spelled so, also with several pages). Add the URL of "
-                     "the page you read, or the file path." % fmt.source)
+                     "each page it rests on, or the file path. %s" % (fmt.source, several))
         elif not any(URL.search(s) or FILE_PATH.search(re.sub(r"\([^)]*\)", "", s)) for s in sources):
             self.add("source-no-url", line, "`%s: %s` holds no URL and no file path. Write the URL of every page this "
-                     "claim rests on, in full, even when a bullet above has it already." % (fmt.source, sources[0][:60]))
+                     "claim rests on, in full, even when a bullet above has it already. %s Do not give a source "
+                     "a bullet of its own." % (fmt.source, sources[0][:60], several))
+        if (tag or sources) and not re.search(r"[^\W\d_]{2}", re.sub(URL, " ", claim)):
+            self.add("no-claim", line, "this bullet has no claim before its fields. If it only names a source, move "
+                     "the URL to the `%s:` of the claim it supports and remove this bullet. %s" % (fmt.source, several))
         stated = values.get(fmt.stated)
         quoted = stated and re.search(r"[\"\u201c\u00ab]\s*\S+(?:\s+\S+)+\s*[\"\u201d\u00bb]", stated[0])
         if stated and not quoted:
@@ -309,11 +332,13 @@ class Checker:
                                                                                             fmt.answer_tags[1]))
         word = marker(claim)
         if tag == fmt.top_tag and word and not stated:
-            self.add("high-unstated", line, "this claim is tagged `%s` and says \"%s\", the mark of something absent or "
-                     "of a conclusion. If the page says it in words, quote them: add `%s: \"<the page's words>\".` "
-                     "before `%s:`. If it does not, tag the claim `%s` and word it as what it rests on: \"the three "
-                     "pages read do not mention X\", or \"A and B, so C\"." % (fmt.top_tag, word, fmt.stated,
-                                                                              fmt.source, fmt.answer_tags[1]))
+            self.add("high-unstated", line, "this claim is tagged `%s` and says \"%s\", which marks something absent "
+                     "or a conclusion of yours. There are two ways out. (1) The page has a sentence that says this: "
+                     "keep `%s` and quote that sentence, `%s: \"<the page's words>\".` before `%s:`. The quotation "
+                     "must hold the claim's point; for something absent, the absence itself. (2) No page says it: "
+                     "tag the claim `%s` and word it as what it rests on, \"the three pages read do not mention X\" "
+                     "or \"A and B, so C\". Rewording the claim to lose the word, or dropping a true part of it, is "
+                     "not a way out." % (fmt.top_tag, word, fmt.top_tag, fmt.stated, fmt.source, fmt.answer_tags[1]))
 
     # ---- a claim under ## Unverified
     def unverified(self, line, text):
@@ -369,12 +394,14 @@ def marker(claim):
     """The first word in a claim that marks it as absent or concluded, or ''. Code and quotations are not read."""
     plain = re.sub(r"`[^`]*`|\"[^\"]*\"|\u201c[^\u201d]*\u201d|https?://\S+", " ", claim).replace("\u2019", "'")
     plain = re.sub(r"[*_]", "", plain).lower()
-    for phrase in NOT_A_CONCLUSION:
+    for phrase in NOT_ABSENT + NOT_A_CONCLUSION:
         plain = plain.replace(phrase, " ")
     for word in ABSENT + CONCLUDED:
-        if re.search(r"(?<![\w'-])%s(?![\w'-])" % re.escape(word), plain):
+        before = r"(?:^|[,;:.(\u2013\u2014]|\band)\s*" if word == "so" else r"(?<![\w'-])"
+        if re.search(before + re.escape(word) + r"(?![\w'-])", plain):
             return word
-    return ""
+    left_out = re.search(PAGES_LEAVE_OUT + r"(?![\w'-])", plain)
+    return left_out.group(0) if left_out else ""
 
 
 def load_format(skill_md=None):

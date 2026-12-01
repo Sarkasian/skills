@@ -2,7 +2,7 @@
 name: deep-research-run
 description: "Answers one research question with sources: takes the cheapest route (known facts, one search, library docs, then a deep-research tool if present), reads primary sources and tags each claim by how far it was checked. Use for a planner's research item, or a question needing a survey, comparison or synthesis across sources. Not for a single fact, a quick web search or the user's own codebase."
 license: MIT
-compatibility: "Needs a page fetch tool, and a web search tool for anything beyond known URLs, and Python 3.9+ for the result check. A deep-research tool is optional, for example the local-deep-research MCP server."
+compatibility: "Needs a page fetch tool, and a web search tool for anything beyond known URLs, and Python 3.9+ for the check. A deep-research tool is optional, for example the local-deep-research MCP server."
 metadata:
   version: 0.4.0
 ---
@@ -62,9 +62,9 @@ The default is search and fetch:
 The one exception is a deep-research pass. Consider one only when you have a deep-research tool and searching by hand is not enough: item 4 above, or the question needs more than about 10 searches. Then read `references/pass-limits.md` and follow its procedure. In short:
 
 - With a result path, write the result file first. Check the tool once, and run no pass without the agreement the "never" rule asks for.
-- A pass may take the limit the brief or the user gives for one, otherwise 15 minutes. At most two passes, one at a time, and a retry counts as one. The total has no limit unless the brief or the user gives one for the whole item.
+- A pass may take the limit the brief or the user gives for one, otherwise 15 minutes. At most two passes, and a retry counts as one.
 - What a pass returns is leads. Every claim still goes through step 4.
-- With the tools of local-deep-research (`quick_research`, `detailed_research`, `list_search_engines`), read `references/local-deep-research.md` too, before the check: it has the exact check and the times. Read `references/local-model-setup.md` only if that check fails and the engine runs on a local model: it names the values most often wrong, for your report.
+- With the tools of local-deep-research (`quick_research`, `detailed_research`, `list_search_engines`), read `references/local-deep-research.md` before the check. Read `references/local-model-setup.md` only if that check fails and the engine runs on a local model.
 
 ## 4. Verify
 
@@ -74,7 +74,7 @@ Read the source page for every claim an acceptance point rests on. You have read
 - **medium**: a page you read states it, that page is not the primary source, and a second independent page or an engine's synthesis agrees.
 - **low**: one unconfirmed source, a source you doubt, or what you know without a page you read. A low claim goes under `## Unverified` with a reason, never under `## Answers`.
 
-A claim that no page states is medium at most, and its wording says what it rests on. Something absent: "the three pages read do not mention X", not "none supports X". A conclusion of yours: "A and B, so C". A high claim that says "no", "not" or "so" quotes the page: `Stated: "<its words>"`.
+A claim that no page states is medium at most, and its wording says what it rests on. Something absent: "the three pages read do not mention X", not "none supports X". A conclusion of yours: "A and B, so C". A high claim that says "no", "none" or "so" quotes the page: `Stated: "<its words>"`.
 
 When two sources disagree, give both with their URLs and say which is closer to the primary data.
 
@@ -84,8 +84,8 @@ With a result path: write the file in the format below, whatever the status, the
 
 Check every box before you finish:
 
-- [ ] Every claim under `## Answers` has `Confidence: high` or `Confidence: medium` and a `Source:`. Write the URL out on every bullet: "the pages above" is not a source.
-- [ ] Before `Confidence: high`, find the page's sentence that says the claim. If there is none (absent, or your conclusion), write `Confidence: medium`.
+- [ ] Every claim under `## Answers` has `Confidence: high` or `Confidence: medium` and a `Source:` with the URL of every page it rests on: "the pages above" is not a source, and a source gets no bullet of its own.
+- [ ] Before `Confidence: high`, find the page's sentence that says the claim. If there is none (absent, or your conclusion), write `Confidence: medium`. The `Stated:` words must hold the claim's point (for an absence, the absence itself). Never reword a claim to pass the script.
 - [ ] Each acceptance point has its own sub-heading under `## Answers`, and nothing there goes beyond the points: no other sub-heading, table or summary. Extra material you found is one line under `## Open threads`.
 - [ ] Each thing is called by its specific name (the product, the standard, the person), not a generic label.
 - [ ] `## Unverified` holds every low-confidence claim, with a reason, and only claims. What no source can settle is not a claim: it goes on the `Not met:` line if an acceptance point needs it, and is otherwise left out.
@@ -93,7 +93,7 @@ Check every box before you finish:
 - [ ] `## Open threads` holds the follow-up questions, each one answerable, and each assumption you made about the question, as the question it leaves open.
 - [ ] `## Passes` holds every deep-research pass, and a `Not run:` line for each pass that the brief allowed or a point needed and you did not run.
 - [ ] `Status:` is true: `done` only if every acceptance point is met.
-- [ ] Run `python3 <dir>/scripts/check_result.py <result file>` (`<dir>` holds this file; pipe a chat answer to it with `--chat -`). Fix every line it prints and run it again. Report only when it exits 0.
+- [ ] Run `python3 <dir>/scripts/check_result.py <result file>` (`<dir>` holds this file; pipe a chat answer to it with `--chat -`). Fix every line it prints and run it again. Report only when it exits 0 and you changed nothing since.
 
 A result file always has all five headings. Write `None.` under one that is empty.
 
@@ -105,8 +105,8 @@ Not met: <acceptance points not met and why, or "none">
 
 ## Answers
 ### <acceptance point 1>
-- <Claim that names the specific thing>. Confidence: high | medium. Source: <URL or file path>
-- <Claim that says "no", "not" or "so">. Confidence: high. Stated: "<the page's own words>". Source: <URL>
+- <Claim that names the specific thing>. Confidence: high | medium. Source: <URLs or file paths>
+- <Claim that says "no", "none" or "so">. Confidence: high. Stated: "<the page's own words>". Source: <URL>
 
 ## Unverified
 - <Claim>. Confidence: low. Source: <URL or "none">. Reason: <why it could not be confirmed>

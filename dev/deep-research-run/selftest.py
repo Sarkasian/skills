@@ -33,7 +33,8 @@ Not met: none
 - A has no Y. Confidence: high. Stated: "Y is not available". Source: https://a.example/docs
 ### Support in B
 - The two B pages read do not mention X. Confidence: medium. Source: https://b.example/one https://b.example/two
-- B reads `x = no` from its settings so that X stays off. Confidence: high. Source: settings/b.toml
+- B reads `x = no` from its settings, so that X stays off. Confidence: high. Source: settings/b.toml
+- B uses a leaky bucket, not a token bucket: excess is never dropped but delayed so the rate is kept, at no charge, and when no slot is left it waits without an error. Confidence: high. Source: https://b.example/one
 
 ## Unverified
 - B plans X for version 3. Confidence: low. Source: https://blog.example/b. Reason: one blog post, not confirmed.
@@ -106,7 +107,12 @@ BAD = (
     ("stated-no-quote", GOOD, ABSENT, ABSENT.replace('"Y is not available"', '"no"')),
     ("high-unstated", GOOD, ABSENT, ABSENT.replace(' Stated: "Y is not available".', "")),
     ("high-unstated", GOOD, FIRST, FIRST.replace("version 2.", "version 2, so it supports Z.")),
-    ("high-unstated", GOOD, FIRST, FIRST.replace("A supports X", "A doesn\u2019t need a plugin for X")),
+    ("high-unstated", GOOD, FIRST, FIRST.replace("A supports X", "The A manual doesn\u2019t mention a plugin for X")),
+    ("high-unstated", GOOD, FIRST, FIRST.replace("A supports X", "So: A alone supports X")),
+    ("not-a-claim", GOOD, FIRST, FIRST + "- Supporting sources: https://a.example/docs https://a.example/more\n"),
+    ("not-a-claim", GOOD, FIRST, FIRST + "- A is fast.\n"),
+    ("no-claim", GOOD, FIRST, FIRST + "- Confidence: high. Source: https://a.example/more\n"),
+    ("no-claim", GOOD, FIRST, FIRST + "- https://a.example/more. Confidence: medium. Source: https://a.example/more\n"),
     ("high-unstated", GOOD_CHAT, FIRST, FIRST.replace("A supports X", "None of the three uses X")),
     ("unverified-no-source", GOOD, LOW, LOW.replace(" Source: https://blog.example/b.", "")),
     ("no-reason", GOOD, LOW, LOW.replace(" Reason: one blog post, not confirmed.", "")),
@@ -133,6 +139,11 @@ def check_the_checker(text: str, template: str, checklist: str) -> None:
         "the checklist must say: run the script (also on a chat answer), fix what it prints, report at exit 0"
     assert "(absent, or your conclusion)" in checklist and '"the pages above" is not a source' in checklist, \
         "the checklist must say what to do for the two rules the 0.3.0 eval run broke"
+    # What the 0.4.0 eval run showed the script cannot hold alone: sources made into bullets, quotations that do
+    # not say the claim, claims reworded to get past the word list, and a result changed after the last run.
+    for words in ("a source gets no bullet of its own", "must hold the claim's point", "Never reword a claim",
+                  "changed nothing since"):
+        assert words in checklist, f"the checklist lacks: {words}"
 
     # One format: what the script reads from the template is what this selftest holds the template to.
     fmt = checker.load_format()
@@ -156,7 +167,7 @@ def check_the_checker(text: str, template: str, checklist: str) -> None:
     rule = re.search(r'A high claim that says ("[^.]+) quotes the page: `Stated: ', verify)
     assert rule, "step 4 must say when a high claim quotes the page"
     named = re.findall(r'"(\w+)"', rule.group(1))
-    assert named == ["no", "not", "so"] and set(named) <= set(checker.ABSENT + checker.CONCLUDED), \
+    assert named == ["no", "none", "so"] and set(named) <= set(checker.ABSENT + checker.CONCLUDED), \
         f"step 4 names {named}, which the script does not all look for"
     assert re.findall(r'"(\w+)"', template.split("## Unverified")[0].split("Stated:")[0].splitlines()[-1]) == named, \
         "the template's Stated line names other words than step 4"
@@ -171,6 +182,10 @@ def check_the_checker(text: str, template: str, checklist: str) -> None:
         found = checker.check(bad, chat=good is GOOD_CHAT, fmt=fmt)
         assert {r for _, r, _ in found} == {rule}, f"a result that breaks only {rule} gives: {found}"
         for line, _, what in found:
+            if rule == "high-unstated":
+                assert "(1)" in what and "(2)" in what and "not a way out" in what, "the message must name both ways out"
+            if rule in ("not-a-claim", "no-claim", "no-source", "source-no-url"):
+                assert "takes several URLs" in what, f"{rule}: the message must say where a second source goes"
             assert 1 <= line <= len(bad.splitlines()) + 1 and len(what) > 20, f"{rule}: no line or no advice: {found}"
     # Every rule in the script has a bad result above, so a rule added without one fails here.
     in_script = set(re.findall(r'self\.add\("([\w-]+)"', path.read_text(encoding="utf-8")))
@@ -197,7 +212,7 @@ def check_the_checker(text: str, template: str, checklist: str) -> None:
         assert run(str(result))[0] == 0, "a good result file must exit 0"
         result.write_bytes(GOOD.replace("- fetch: 403 Forbidden", "- the fetch failed").encode("utf-8"))
         code, out, _ = run(str(result))
-        assert code == 1 and re.fullmatch(r"line 18 \[failure-form\]: .+\n", out), f"exit {code}, printed {out!r}"
+        assert code == 1 and re.fullmatch(r"line 19 \[failure-form\]: .+\n", out), f"exit {code}, printed {out!r}"
         assert result.read_bytes() == GOOD.replace("- fetch: 403 Forbidden", "- the fetch failed").encode("utf-8")
         assert [p.name for p in Path(tmp).iterdir()] == ["R1.md"], "the script wrote a file"
         result.write_bytes(GOOD.encode("utf-16"))
