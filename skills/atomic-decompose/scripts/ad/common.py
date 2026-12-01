@@ -7,7 +7,7 @@ import os
 import shlex
 
 SCHEMA = 2
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 TRIES = 3
 MAX_PARALLEL = 4
 MAX_PARALLEL_LIMIT = 64
@@ -24,6 +24,9 @@ REPORT_DOC = os.path.join(os.path.dirname(os.path.dirname(SCRIPT)), "references"
 LOG_EVENTS = ("compaction", "asked_again", "wrong_engagement", "tokens")
 QUESTION_TYPES = ("scope", "user_only", "confirm")
 SOURCES = ("user", "default_accepted", "default_unconfirmed")
+# added to every `needs_user` step: a run with nobody to reply must not take the user's part
+UNATTENDED = ("with nobody to reply (an unattended run), do not do it or decide it for the user: end your turn "
+              "and report what is needed")
 
 
 class Fail(Exception):

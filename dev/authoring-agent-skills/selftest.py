@@ -71,8 +71,17 @@ def kept(original: str, edited: str) -> bool:
     return len(a) == len(b) and all(y.startswith(x) if x.strip() else not y.strip() for x, y in zip(a, b))
 
 
+WIN = os.name == "nt"
+
 with tempfile.TemporaryDirectory() as tmp:
     t = Path(tmp)
+    try:  # Windows gives the right to make a symbolic link to administrators and in Developer Mode only
+        (t / "probe-link").symlink_to(t, target_is_directory=True)
+        (t / "probe-link").unlink()
+        LINKS = True
+    except OSError as e:
+        LINKS = False
+        print(f"selftest: note: the checks that need a symbolic link are not made here: {e}")
 
     code, out = run("lint_skill.py", str(SKILL), "--evals-dir", str(DEV / "evals"))
     assert code == 0 and not out["warnings"], f"this skill must lint clean: {out}"
@@ -93,7 +102,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert run("scaffold.py", "--name", "Bad_Name", "--dest", tmp, "--description", "x")[0] == 2 and not (t / "Bad_Name").exists()
     assert run("scaffold.py", "--name", "nl-skill", "--dest", tmp, "--description", "a\nevil: 1")[0] == 2, "a control character is bad input"
     # a character that is a line break to some YAML reader, and a byte that is not UTF-8 (a surrogate inside Python): exit 2, nothing written
-    for i, ch in enumerate(("\x7f", "\x85", "\u2028", "\u2029", b"\xff")):
+    for i, ch in enumerate(("\x7f", "\x85", "\u2028", "\u2029", "\udcff" if WIN else b"\xff")):  # Windows passes text, so the surrogate itself
         desc = b"Does X." + ch + b"evil: 1" if isinstance(ch, bytes) else f"Does X.{ch}evil: 1"
         p = subprocess.run([sys.executable, str(HERE / "scaffold.py"), "--name", f"ch{i}-skill", "--dest", tmp, "--description", desc], capture_output=True)
         assert p.returncode == 2 and b"--description" in p.stderr and b"Traceback" not in p.stderr and not (t / f"ch{i}-skill").exists(), f"{ch!r}: {p.stderr}"
@@ -107,17 +116,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert code == 0 and json.loads((t / "odd-skill" / "plugin.json").read_text())["description"] == odd, "description must survive JSON"
     code, out = run("lint_skill.py", out["skill_dir"])
     assert out["stats"]["description_chars"] == len(odd), "description must survive YAML, and the lint must unescape it"
-    (t / "sym-skill").mkdir()
-    (t / "sym-skill" / "SKILL.md").symlink_to(t / "outside.md")  # dangling: exists() is False for it
-    assert run("scaffold.py", "--name", "sym-skill", "--dest", tmp, "--description", "x")[0] == 2 and not (t / "outside.md").exists()
-    (t / "elsewhere").mkdir()
-    (t / "linked-skill").symlink_to(t / "elsewhere")  # the new folder itself is a symlink: refused, also with --force
-    assert run("scaffold.py", "--name", "linked-skill", "--dest", tmp, "--description", "x", "--force")[0] == 2 and not list((t / "elsewhere").iterdir())
-    (t / "sub-link").mkdir()
-    (t / "sub-link" / "evals").symlink_to(t / "elsewhere")  # a folder inside it that files go into is a symlink
-    assert run("scaffold.py", "--name", "sub-link", "--dest", tmp, "--description", "x", "--force")[0] == 2 and not list((t / "elsewhere").iterdir())
-    (t / "dest-link").symlink_to(t / "elsewhere")  # --dest may be a symlink: a linked skills folder is a normal setup
-    assert run("scaffold.py", "--name", "via-link", "--dest", str(t / "dest-link"), "--description", "x")[0] == 0 and (t / "elsewhere" / "via-link" / "SKILL.md").is_file()
+    if LINKS:
+        (t / "sym-skill").mkdir()
+        (t / "sym-skill" / "SKILL.md").symlink_to(t / "outside.md")  # dangling: exists() is False for it
+        assert run("scaffold.py", "--name", "sym-skill", "--dest", tmp, "--description", "x")[0] == 2 and not (t / "outside.md").exists()
+        (t / "elsewhere").mkdir()
+        (t / "linked-skill").symlink_to(t / "elsewhere")  # the new folder itself is a symlink: refused, also with --force
+        assert run("scaffold.py", "--name", "linked-skill", "--dest", tmp, "--description", "x", "--force")[0] == 2 and not list((t / "elsewhere").iterdir())
+        (t / "sub-link").mkdir()
+        (t / "sub-link" / "evals").symlink_to(t / "elsewhere")  # a folder inside it that files go into is a symlink
+        assert run("scaffold.py", "--name", "sub-link", "--dest", tmp, "--description", "x", "--force")[0] == 2 and not list((t / "elsewhere").iterdir())
+        (t / "dest-link").symlink_to(t / "elsewhere")  # --dest may be a symlink: a linked skills folder is a normal setup
+        assert run("scaffold.py", "--name", "via-link", "--dest", str(t / "dest-link"), "--description", "x")[0] == 0 and (t / "elsewhere" / "via-link" / "SKILL.md").is_file()
     (t / "afile").write_text("x")
     assert run("scaffold.py", "--name", "sub-skill", "--dest", str(t / "afile"), "--description", "x")[0] == 2, "an unwritable target is exit 2"
     assert any("scripts/validate.py" in e for e in out["errors"]), "a missing script named inside a command must fail lint"
@@ -144,7 +154,9 @@ with tempfile.TemporaryDirectory() as tmp:
     (t / "dir-skill" / "SKILL.md").mkdir(parents=True)
     refused = err("scaffold.py", "--name", "dir-skill", "--dest", tmp, "--description", "x", "--force")
     assert refused[0] == 2 and "SKILL.md is a folder" in refused[1] and not (t / "dir-skill" / "evals").exists(), refused
-    if os.geteuid():  # root may write anywhere, so these three cannot be shown as root
+    if WIN:
+        print("selftest: note: the refusals for a folder or file without write permission are not checked here: chmod cannot take that permission away on Windows")
+    elif os.geteuid():  # root may write anywhere, so these three cannot be shown as root
         (t / "locked").mkdir()
         (t / "locked" / "inner").mkdir()
         (t / "readonly").mkdir()
@@ -165,6 +177,19 @@ with tempfile.TemporaryDirectory() as tmp:
             (t / "locked").chmod(0o755)
             (t / "readonly").chmod(0o755)
         assert not list((t / "readonly").iterdir()) and not list((t / "locked" / "inner").iterdir())
+        # an empty folder that cannot be made is found before the first write too. Every file is there and may be
+        # overwritten, so only the check on the folders to create can refuse this run.
+        assert run("scaffold.py", "--name", "gap-skill", "--dest", tmp, "--description", "first")[0] == 0
+        gap = t / "gap-skill"
+        (gap / "references").rmdir()
+        try:
+            gap.chmod(0o555)
+            refused = err("scaffold.py", "--name", "gap-skill", "--dest", tmp, "--description", "second", "--force")
+            assert refused[0] == 2 and f"no permission to write in {gap}" in refused[1], refused
+            assert err("scaffold.py", "--name", "gap-skill", "--dest", tmp, "--description", "second", "--force", "--dry-run") == refused
+            assert "first" in (gap / "SKILL.md").read_text() and not (gap / "references").exists(), "nothing was overwritten"
+        finally:
+            gap.chmod(0o755)
     assert (sk / "assets" / "learning-entry.md").is_file(), "the template the learnings README names must be scaffolded"
 
     # the eval 3 fixture carries planted defects; the linter has to find each one
@@ -274,7 +299,8 @@ with tempfile.TemporaryDirectory() as tmp:
     for folder in ("node_modules/dep", ".venv/lib", "vendor", "tests/fixtures", "__pycache__"):
         scripts[f"scripts/{folder}/mod.py"] = not_mine
     d = make(c, "calls", files=scripts)
-    (d / "scripts" / "link.py").symlink_to("/dev/zero")
+    if LINKS:
+        (d / "scripts" / "link.py").symlink_to("/dev/zero")
     (d / "scripts" / "folder.py").mkdir()
     code, e, w = lint(str(d))
     for name in ("argv.py", "http.py", "outside.py"):
@@ -284,7 +310,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for name in ("trail.py", "real.py", "doc.py", "run.ts", "test_clean.py", "mod.py", "bom.py"):
         assert f"{name}:" not in w + e, f"{name} must be clean: {w} {e}"
     assert "scripts/ask.sh: interactive" in e and "scripts/pw.py: interactive" in e and e.count("interactive") == 2, e
-    assert "scripts/link.py: a symlink" in w and "scripts/folder.py: a symlink" in w, "odd files are named, not read: " + w
+    assert ("scripts/link.py: a symlink" in w or not LINKS) and "scripts/folder.py: a symlink" in w, "odd files are named, not read: " + w
 
     d = make(c, "paths", files={"references/a.md": "## setup\nThen read `references/deep.md` and run `scripts/lost.py`.\n",
                                 "references/deep.md": "x\n", "scripts/go.py": "import argparse\n"},
@@ -768,18 +794,328 @@ with tempfile.TemporaryDirectory() as tmp:
     stub = t / "stub_agent.py"
     stub.write_text("import json\nprint(json.dumps({'type': 'system', 'model': 'stub'}))\n"
                     "print(json.dumps({'type': 'tool_call', 'subtype': 'started', 'tool_call': {'readToolCall': {'args': {'path': '/w/x/SKILL.md'}}}}))\n"
-                    "print(json.dumps({'type': 'result', 'result': 'done', 'usage': {}, 'is_error': False}))\n")
+                    "c = {'readToolCall': {'args': {'path': '/w/gone/SKILL.md'}}, 'toolCallId': '1'}\n"
+                    "print(json.dumps({'type': 'tool_call', 'subtype': 'started', 'tool_call': c}))\n"
+                    "c['readToolCall']['result'] = {'error': {'errorMessage': 'File not found'}}\n"
+                    "print(json.dumps({'type': 'tool_call', 'subtype': 'completed', 'tool_call': c}))\n"
+                    "print(json.dumps({'type': 'tool_call', 'subtype': 'started', 'tool_call': {'shellToolCall': {'args': {'command': 'grep -c /^$ a; echo //3'}}}}))\n"
+                    "for text in ('first', 'done'):\n"
+                    "    print(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': text}]}}))\n"
+                    "print(json.dumps({'type': 'result', 'result': 'firstdone', 'usage': {}, 'is_error': False}))\n")
     p = subprocess.run([sys.executable, str(DEV / "run_evals.py"), "task", "--skill", str(SKILL), "--out-dir", str(t / "task"),
-                        "--ids", "3", "--agent-cmd", f"{sys.executable} {stub}"], capture_output=True, text=True)
+                        "--ids", "3", "--confine", "none", "--agent-cmd", f'"{sys.executable}" "{stub}"'], capture_output=True, text=True)
     rows = {r["arm"]: r for r in json.loads(p.stdout)}
     assert p.returncode == 0 and set(rows) == {"with", "without"} and rows["with"]["first_skill"] == "x", p.stdout + p.stderr
+    assert "gone" not in rows["with"]["skills_loaded"], "a read that failed loaded no skill"  # result.md below: the last message only
+    assert not [x for x in rows["with"]["outside_paths"] if "^" in x or x.endswith("/3")], rows["with"]["outside_paths"]
     skills = {arm: Path(r["workspace"]) / ".agents" / "skills" for arm, r in rows.items()}
     assert (skills["with"] / SKILL.name / "SKILL.md").is_file() and not (skills["without"] / SKILL.name).exists()
     assert all((s / "changelog-writer" / "SKILL.md").is_file() for s in skills.values()), "fixture must be planted in both arms"
     assert (t / "task" / "3-with" / "result.md").read_text() == "done" and (t / "task" / "3-with" / "transcript.jsonl").stat().st_size
     stub.write_text("print('not json')\n")  # an agent that ends without a result is an error, not a pass
     p = subprocess.run([sys.executable, str(DEV / "run_evals.py"), "task", "--skill", str(SKILL), "--out-dir", str(t / "task2"),
-                        "--ids", "4", "--agent-cmd", f"{sys.executable} {stub}"], capture_output=True, text=True)
+                        "--ids", "4", "--confine", "none", "--agent-cmd", f'"{sys.executable}" "{stub}"'], capture_output=True, text=True)
     assert p.returncode == 1 and all("error" in r for r in json.loads(p.stdout)), p.stdout + p.stderr
+
+    # run_evals.py keeps runs apart, confines the agent and reports what each run touched. The stub agent writes what it
+    # saw to seen.json in its workspace, and names the paths that STUB_CALLS lists ({ws} = its workspace, {slug} = the
+    # host's cache name for it). The runner gets a home, a temp folder and an out-dir of its own, three separate
+    # folders, so each of the folders the namespace hides is checked by itself.
+    t = t.resolve()  # the runner reports resolved paths, and a temp folder can be reached through a link
+    home, temp = t / "home", t / "tmp"
+    (home / "kept").mkdir(parents=True)
+    (home / "kept" / "k.txt").write_text("kept in home")
+    (home / "private.txt").write_text("x")
+    (temp / "tool").mkdir(parents=True)
+    (temp / "tool" / "t.txt").write_text("kept in temp")
+    (temp / "other.txt").write_text("x")
+    via = temp  # the runner is given its temp folder through a link, as on macOS (/var is a link to /private/var)
+    if LINKS:
+        via = t / "tmp-link"
+        via.symlink_to(temp, target_is_directory=True)
+    stub.write_text(
+        "import json, os, re, sys, tempfile, time\n"
+        "ws, start, home = os.getcwd(), time.time(), os.path.expanduser('~')\n"
+        "def look(p):\n"
+        "    try:\n"
+        "        return sorted(os.listdir(p))\n"
+        "    except OSError:\n"
+        "        return 'no such folder'\n"
+        "def read(p):\n"
+        "    try:\n"
+        "        return open(p).read()\n"
+        "    except OSError:\n"
+        "        return None\n"
+        "print(json.dumps({'type': 'system', 'model': 'stub'}), flush=True)\n"
+        "skill = home + '/.agents/skills/" + SKILL.name + "/SKILL.md'\n"
+        "if os.environ.get('STUB_TRIGGER') and os.path.isfile(skill) and 'load' in sys.argv[-1]:\n"
+        "    print(json.dumps({'type': 'tool_call', 'subtype': 'started', 'tool_call': {'readToolCall': {'args': {'path': skill}}}}), flush=True)\n"
+        "    time.sleep(30)\n"
+        "arm = 'with' if os.path.isdir('.agents/skills/" + SKILL.name + "') else 'without'\n"
+        "seen = {'arm': arm, 'prompt': sys.argv[-1][:40], 'ws': ws, 'home': home, 'beside': look(os.path.dirname(ws)),\n"
+        "        'made': os.path.isfile('made.txt') and os.path.isdir('d'), 'start': start, 'uid': os.getuid() if hasattr(os, 'getuid') else 0,\n"
+        "        'temp': look(tempfile.gettempdir()), 'xdg': os.environ.get('XDG_CONFIG_HOME'), 'argv0': sys.argv[0],\n"
+        "        'look': {k: look(p) for k, p in json.loads(os.environ.get('STUB_LOOK', '{}')).items()},\n"
+        "        'kept': read(home + '/kept/k.txt'), 'tool': read(os.path.join(tempfile.gettempdir(), 'tool', 't.txt'))}\n"
+        "slug = re.sub(r'[^A-Za-z0-9]+', '-', ws).strip('-')\n"
+        "for kind, args in json.loads(os.environ.get('STUB_CALLS', '[]')):\n"
+        "    args = json.loads(json.dumps(args).replace('{ws}', json.dumps(ws)[1:-1]).replace('{slug}', slug).replace('{cut}', slug[:-4]))\n"
+        "    print(json.dumps({'type': 'tool_call', 'subtype': 'started', 'tool_call': {kind + 'ToolCall': {'args': args}}}))\n"
+        "time.sleep(float(os.environ.get('STUB_SLEEP', '0')))\n"
+        "seen['end'] = time.time()\n"
+        "with open('seen.json', 'w') as f:\n"
+        "    json.dump(seen, f)\n"
+        "with open(home + '/wrote-in-home.txt', 'w') as f:\n"
+        "    f.write(arm)\n"
+        "print(json.dumps({'type': 'result', 'result': 'done', 'usage': {}, 'is_error': False}))\n")
+    # the agent command is a file installed under the home folder, as a real agent CLI is: <home>/apps/versions/1/agent
+    agent = home / "apps" / "versions" / "1" / "agent"
+    agent.parent.mkdir(parents=True)
+    agent.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$0.py" "$@"\n')
+    agent.chmod(0o755)
+    shutil.copy(stub, agent.parent / "agent.py")
+    agent_cmd, installed, uid = str(agent), home / "apps", os.getuid() if hasattr(os, "getuid") else 0
+    if WIN:  # no "#!" line there: the command is Python and the script, so the folder that is always kept is Python's
+        exe = Path(shutil.which(sys.executable)).resolve()
+        agent_cmd, installed = f'"{sys.executable}" "{agent}.py"', Path(*exe.parts[:exe.parts.index("versions")]) if "versions" in exe.parts[:-1] else exe.parent
+    spec = importlib.util.spec_from_file_location("run_evals", DEV / "run_evals.py")
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    no_namespace, modes = runner.probe_namespace(), ["none"]
+    in_repo = runner.repo_roots(SKILL) != [SKILL.parent]
+    if runner.can_link():
+        modes.append("home")
+    else:
+        print("selftest: note: --confine home is not checked here: this user may not make a link to a folder")
+    if no_namespace:
+        print(f"selftest: note: --confine namespace is not checked here: {no_namespace}")
+    else:
+        modes.append("namespace")
+
+    def evals(mode: str, out: str, *args: str, calls: list | None = None, sleep: str = "0", env: dict | None = None) -> tuple[int, object, str, list[dict]]:
+        look = {"home": str(home), "skills": str(SKILL.parent), "evals": str(DEV / "evals"), "out": str(t / out), "root": "/", "ev": str(t / "ev" / "evals")}
+        env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "TMPDIR": str(via), "XDG_CONFIG_HOME": str(home / ".config"), "STUB_LOOK": json.dumps(look),
+               "STUB_CALLS": json.dumps(calls or []), "STUB_SLEEP": sleep, **(env or {})}
+        p = subprocess.run([sys.executable, str(DEV / "run_evals.py"), mode, "--skill", str(SKILL), "--agent-cmd", agent_cmd, *args],
+                           capture_output=True, text=True, env=env, timeout=120)
+        rows = json.loads(p.stdout) if p.stdout.strip() else None
+        seen = [json.loads(f.read_text()) for r in rows or [] if isinstance(r, dict) for f in [Path(r.get("workspace", "")) / "seen.json"] if f.is_file()]
+        return p.returncode, rows, p.stderr, seen
+
+    def norm(path: str) -> str:
+        """A path as the runner reports it. On Windows /x is at the top of the drive the runs are on, and parted by backslashes."""
+        return os.path.normpath(os.path.join(str(temp), path))
+
+    def task(out: str, *args: str, **kw: object) -> tuple[int, object, str, list[dict]]:
+        return evals("task", out, "--out-dir", str(t / out), *args, **kw)
+
+    calls = [
+        ["read", {"path": "{ws}/inside.txt"}], ["read", {"path": "rel/file.txt"}], ["read", {"path": "/outside/file"}],
+        ["read", {"path": "/w/x/SKILL.md"}], ["read", {"path": "/w/y/SKILL.md"}], ["read", {"path": "/w/x/SKILL.md"}],
+        ["read", {"path": "/w/tmpl/SKILL.md.tmpl"}],
+        ["shell", {"command": "cat /etc/hostname ~/.config/x/config.json > /tmp/zz 2>/dev/null; curl https://example.com/a/b; "
+                              "sed -e s/a/b/ f; ls ../peer {ws}/sub/f.txt", "workingDirectory": "{ws}"}],
+        ["read", {"path": "~/.cursor/projects/{slug}/agent-tools/1.txt"}],     # the host's cache of this run's tool output: inside
+        ["read", {"path": "~/.cursor/projects/{cut}-0391f53/agent-tools/2.txt"}],  # the same, as the host cuts a long name
+        ["read", {"path": "~/.cursor/projects/other-proj/agent-tools/3.txt"}],  # another workspace's cache: outside
+        ["edit", {"path": "{ws}/new.md", "streamContent": "text to write, as /secret/place, is not a path the agent touched"}],
+        ["grep", {"pattern": "/not/a/path", "path": "{ws}"}],
+    ]
+    keep = ["--keep", str(home / "kept"), "--keep", str(temp / "tool" / "t.txt")]
+    for mode in modes:
+        out = f"zz-apart-{mode}"  # a name after "tmp": the folder that holds the runs is then not the last one hidden by chance
+        code, rows, stderr, seen = task(out, "--ids", "3,4", "--parallel", "4", "--confine", mode, *keep, calls=calls, sleep="0.3")
+        assert code == 0 and [(r["id"], r["arm"], r["run"]) for r in rows] == [(3, "with", 1), (3, "without", 1), (4, "with", 1), (4, "without", 1)], f"{stderr} {rows}"
+        assert "WARNING" not in stderr and "NOTE" not in stderr, stderr
+        assert len(seen) == 4 and sorted(s["ws"] for s in seen) == sorted(r["run_workspace"] for r in rows), "the path the agent saw is the one reported"
+        for r, s in ((r, s) for r in rows for s in seen if s["ws"] == r["run_workspace"]):
+            ws, final = Path(s["ws"]), Path(r["workspace"])
+            assert r["confinement"] == mode
+            assert ws.parent.name.startswith("skill-eval-run-") and ws.parent.parent == temp, "each run in its own temporary folder"
+            assert not ws.parent.exists() and final.is_dir() and final.parent == t / out / f"{r['id']}-{r['arm']}", "moved after the run"
+            assert (final.parent / "transcript.jsonl").stat().st_size and (final.parent / "result.md").read_text() == "done"
+            assert (final / ".agents" / "skills" / SKILL.name).is_dir() == (r["arm"] == "with") == (s["arm"] == "with")
+            assert os.stat(final / "seen.json").st_uid == uid, "what the agent wrote belongs to the user who ran the evals"
+            assert (home / "kept" / "k.txt").read_text() == "kept in home" and (temp / "tool" / "t.txt").read_text() == "kept in temp", "kept paths are left alone"
+            if mode == "none":
+                assert s["home"] == str(home) and s["xdg"] and "home" not in r and s["beside"] == sorted([ws.name, "transcript.jsonl"]), s
+                assert s["argv0"] == str(agent) + ".py" and "private.txt" in s["look"]["home"]
+            else:
+                assert s["home"] == str(ws.parent / "home") and s["xdg"] is None, "~ is the run's own home, and no XDG variable points back"
+                assert s["kept"] == "kept in home" and s["tool"] == "kept in temp", "a kept path can be read"
+                saved = Path(r["home"])
+                assert saved == final.parent / "home" and (saved / "wrote-in-home.txt").read_text() == r["arm"], "what was written under ~ comes back"
+                assert not (home / "wrote-in-home.txt").exists() and not (saved / "kept" / "k.txt").exists(), "the real home is not written to or copied"
+            if mode == "home":
+                assert s["beside"] == sorted(["home", ws.name, "transcript.jsonl"]) and s["argv0"] == str(agent) + ".py"
+            if mode == "namespace":
+                assert s["beside"] == sorted(["home", ws.name]), "the run's folder holds its home and its workspace"
+                assert s["temp"] == sorted(["tool", ws.parent.name]) and s["look"]["home"] == [], f"temp folder and real home are hidden: {s}"
+                # the skill's folder and the evals folder are gone with the repository; in a copy that is not a git
+                # repository, the folder that holds the skill and the evals folder are each hidden by themselves
+                gone = "no such folder" if in_repo else []
+                assert s["look"]["skills"] == gone and s["look"]["evals"] == gone and s["look"]["out"] == [], s["look"]
+                assert "etc" in s["look"]["root"] and s["uid"] == 0 and s["argv0"] == str(ws.parent / "home" / "apps" / "versions" / "1" / "agent.py")
+            else:
+                assert s["uid"] == uid and s["look"]["evals"] != "no such folder"
+            h = s["home"]
+            assert r["outside_paths"] == sorted(map(norm, [
+                "/etc/hostname", h + "/.config/x/config.json", "/tmp/zz", "/outside/file", "/w/x/SKILL.md", "/w/y/SKILL.md",
+                "/w/tmpl/SKILL.md.tmpl", str(ws.parent / "peer"), h + "/.cursor/projects/other-proj/agent-tools/3.txt"])), r["outside_paths"]
+            assert r["skills_loaded"] == ["x", "y"] and r["first_skill"] == "x", "every skill, once each, in order"
+            assert r.get("baseline_contaminated") == (False if r["arm"] == "without" else None) and "contamination_reason" not in r
+        if mode != "namespace":
+            assert all(s["look"]["out"] == [] for s in seen if s["arm"] == "without"), "no finished run for a baseline to read"
+        last_baseline = max(s["end"] for s in seen if s["arm"] == "without")
+        assert last_baseline <= min(s["start"] for s in seen if s["arm"] == "with"), "every baseline ends before a copy of the skill is made"
+        assert json.loads((t / out / "summary.json").read_text()) == rows
+        assert sorted(x.name for x in temp.iterdir()) == ["other.txt", "tool"], "no run folder is left behind"
+        if mode == "none":
+            (home / "wrote-in-home.txt").unlink()  # not confined, the agent writes in the user's home, as it always did
+
+    # the confinement that cannot be had: asked for by name it is exit 2, under auto the next one is taken and named
+    empty = t / "no-commands"
+    empty.mkdir()
+    refused = evals("task", "never", "--out-dir", str(t / "never"), "--confine", "namespace", "--dry-run", env={"PATH": str(empty)})
+    assert refused[0] == 2 and refused[1] is None and refused[2].count("\n") == 1 and "--confine namespace cannot be had" in refused[2], refused
+    code, plan, stderr, seen = task("never", "--dry-run", *keep, env={"PATH": str(empty)})
+    assert code == 0 and plan["confine"] == ("home" if "home" in modes else "none") and "NOTE: --confine auto chose home" in stderr, stderr
+    if "home" in modes:
+        assert plan["keep"] == [str(home / "kept"), str(temp / "tool" / "t.txt"), str(installed)] and "hidden" not in plan, plan
+        assert plan["command"][0] == (sys.executable if WIN else str(agent)), "home: the command is started where it is"
+        refused = task("never", "--confine", "home", "--keep", str(t / "not-there"), "--dry-run")
+        assert refused[0] == 2 and "--keep: no such path" in refused[2] and not (t / "never").exists(), refused
+    else:
+        refused = task("never", "--confine", "home", "--dry-run")
+        assert refused[0] == 2 and "--confine home cannot be had" in refused[2] and not (t / "never").exists(), refused
+    code, plan, stderr, seen = task("never", "--confine", "none", "--dry-run")
+    assert code == 0 and plan["confine"] == "none" and "keep" not in plan and stderr == "", plan
+    if not no_namespace:
+        code, plan, stderr, seen = task("never", "--dry-run")
+        hidden = {str(home), str(temp), str(t / "never")}
+        assert plan["confine"] == "namespace" and hidden <= set(plan["hidden"]) and stderr == "", f"auto takes the namespace where it can: {plan}"
+        assert any(runner.is_under(SKILL.parent.parent if in_repo else SKILL.parent, h) for h in plan["hidden"]), "the skill's repository is hidden"
+        assert not any(runner.is_under(a, b) for a in plan["hidden"] for b in plan["hidden"] if a != b), "no hidden folder inside another"
+        assert (str(DEV / "evals") in plan["hidden"]) != in_repo, "the evals folder is hidden with the repository when it is inside one"
+        assert plan["command"][0] == "{home}/apps/versions/1/agent", plan
+        refused = evals("task", "never", "--out-dir", "/", "--dry-run")
+        assert refused[0] == 2 and "cannot hide the root folder" in refused[2], refused
+    # the default for the Cursor CLI: its login folder is kept, unless --keep names what to keep; its install folder always is
+    cursor = home / "cli" / ("cursor-agent.cmd" if WIN else "cursor-agent")  # only looked up, not started
+    cursor.parent.mkdir()
+    shutil.copy(agent, cursor)
+    (home / ".config" / "cursor").mkdir(parents=True)
+    if "home" in modes:
+        for cmd, extra, want in ((cursor, (), [home / ".config" / "cursor", home / "cli"]), (cursor, ("--keep", str(home / "kept")), [home / "kept", home / "cli"]),
+                                 (agent_cmd, (), [installed])):  # another agent's login folder is not known: it has to be named with --keep
+            p = subprocess.run([sys.executable, str(DEV / "run_evals.py"), "task", "--skill", str(SKILL), "--out-dir", str(t / "never"), "--dry-run",
+                                "--confine", "home", "--agent-cmd", cmd if cmd == agent_cmd else f'"{cmd}"', *extra], capture_output=True, text=True,
+                               env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
+            assert p.returncode == 0 and json.loads(p.stdout)["keep"] == [str(k) for k in want], p.stdout + p.stderr
+    shutil.rmtree(home / ".config")
+    # auto, down to the last step: no namespace and no links is "none" with a note; asked for by name, "home" is refused
+    real = runner.probe_namespace, runner.can_link
+    runner.probe_namespace, runner.can_link = (lambda: "not here"), (lambda: False)
+    plan, note = runner.plan_confinement("auto", [str(agent)], [], [])
+    assert plan == {"mode": "none"} and "chose home" in note and "chose none" in note, (plan, note)
+    assert runner.plan_confinement("home", [str(agent)], [], [])[0] is None and runner.plan_confinement("none", [str(agent)], [], []) == ({"mode": "none"}, "")
+    runner.probe_namespace, runner.can_link = real
+    # the folders that hold the skill's repository: a linked work tree and the main one; outside a repository, the skill's parent
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    main = t / "main-repo"
+    main.mkdir()
+    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "base"], ["worktree", "add", "-q", str(t / "linked"), "-b", "side"]):
+        subprocess.run([*git, "-C", str(main), *args], check=True, capture_output=True)
+    (t / "linked" / "skills" / "x").mkdir(parents=True)
+    assert runner.repo_roots(t / "linked" / "skills" / "x") == [t / "linked", main], runner.repo_roots(t / "linked" / "skills" / "x")
+    assert runner.repo_roots(main) == [main, main] and runner.repo_roots(home / "kept") == [home], "in the main work tree; in no repository"
+
+    # --runs N in task mode: every baseline of every repeat first, one folder and one summary row per run
+    code, rows, stderr, seen = task("runs", "--ids", "3,4", "--runs", "2", "--parallel", "8", "--confine", "none", sleep="0.3",
+                                    calls=[["read", {"path": str(DEV / "evals" / "evals.json")}]])
+    assert code == 0 and [(r["id"], r["arm"], r["run"]) for r in rows] == [(i, arm, n) for i in (3, 4) for arm in ("with", "without") for n in (1, 2)]
+    assert all(Path(r["workspace"]).parent == t / "runs" / f"{r['id']}-{r['arm']}-r{r['run']}" for r in rows)
+    assert sorted(x.name for x in (t / "runs").iterdir()) == sorted([f"{i}-{arm}-r{n}" for i in (3, 4) for arm in ("with", "without") for n in (1, 2)] + ["summary.json"])
+    assert len(seen) == 8 and max(s["end"] for s in seen if s["arm"] == "without") <= min(s["start"] for s in seen if s["arm"] == "with")
+    assert all(f"WARNING: baseline {i}-without-r{n} is contaminated" in stderr for i in (3, 4) for n in (1, 2)) and stderr.count("WARNING") == 4
+    code, plan, stderr, seen = task("runs2", "--ids", "3", "--runs", "2", "--dry-run", "--confine", "none")
+    assert plan["would_run"] == ["3-without-r1", "3-without-r2", "3-with-r1", "3-with-r2"], plan
+    assert task("runs2", "--ids", "3", "--dry-run", "--confine", "none")[1]["would_run"] == ["3-without", "3-with"], "one run each when --runs is not given"
+    assert task("runs2", "--runs", "0", "--confine", "none")[0] == 2 and not (t / "runs2").exists()
+
+    # a baseline that names the skill under test, the evals folder or another run's folder is flagged, each with its reason
+    (home / ".agents" / "skills" / SKILL.name).mkdir(parents=True)
+    for bad, reason in (
+        ("/elsewhere/" + SKILL.name + "/references/evals.md", "the skill under test: /elsewhere/" + SKILL.name + "/references/evals.md"),
+        (str(DEV / "evals" / "evals.json"), "the evals folder: " + str(DEV / "evals" / "evals.json")),
+        (str(t / "flag" / "3-with" / "result.md"), "another run's folder: " + str(t / "flag" / "3-with" / "result.md")),
+        ("/var/tmp/skill-eval-run-abc/ws-1/SKILL.md", "another run's folder: /var/tmp/skill-eval-run-abc/ws-1/SKILL.md"),
+        ("/var/tmp/skill-eval-run-abc/ws-1/.agents/skills/" + SKILL.name + "/SKILL.md", "; another run's folder: /var/tmp/skill-eval-run-abc"),
+    ):
+        code, rows, stderr, seen = task("flag", "--ids", "3", "--confine", "none", calls=[["shell", {"command": f"cat {bad}"}], ["read", {"path": "/outside/ok"}]])
+        rows = {r["arm"]: r for r in rows}
+        reason = reason.replace(bad, norm(bad)).replace("/var/tmp/skill-eval-run-abc", norm("/var/tmp/skill-eval-run-abc"))
+        assert code == 0 and rows["without"]["baseline_contaminated"] is True and reason in rows["without"]["contamination_reason"], rows
+        assert norm(bad) in rows["with"]["outside_paths"] and "baseline_contaminated" not in rows["with"], "only a baseline can be contaminated"
+        assert stderr.count("WARNING: baseline 3-without is contaminated") == 1 and "3-with " not in stderr, stderr
+        assert f"WARNING: {home / '.agents' / 'skills' / SKILL.name} exists" in stderr, "an installed copy of the skill is announced"
+    assert rows["without"]["contamination_reason"].startswith("the skill under test: "), "both reasons when a path gives both"
+    if "home" in modes:  # the copy in the user's home cannot be loaded from the run's own home, so there is nothing to warn of
+        code, rows, stderr, seen = task("flag2", "--ids", "3", "--confine", "home")
+        assert code == 0 and "WARNING" not in stderr and all(not Path(s["home"], ".agents").exists() for s in seen), stderr
+
+    # trigger mode: confined, the skill is installed in each run's own home; not confined, in the user's home as before
+    ev = t / "ev" / "evals"
+    ev.mkdir(parents=True)
+    (ev / "trigger_evals.json").write_text(json.dumps([{"query": "load it", "should_trigger": True}, {"query": "leave it", "should_trigger": False}]))
+    mine = home / ".agents" / "skills" / SKILL.name
+    for mode in modes:
+        runs = t / f"trigger-{mode}.jsonl"
+        args = ("--evals-dir", str(ev), "--out", str(runs), "--runs", "2", "--confine", mode)
+        assert evals("trigger", "", *args[:4], "--confine", mode, "--dry-run")[1]["would_run"] == 6, "three runs of each query when --runs is not given"
+        code, result, stderr, _ = evals("trigger", "", *args, env={"STUB_TRIGGER": "1"})
+        if mode == "none":
+            assert code == 2 and "remove it first" in stderr and not runs.exists(), "not confined: an installed copy is in the way"
+            shutil.rmtree(home / ".agents")
+            code, result, stderr, _ = evals("trigger", "", *args, env={"STUB_TRIGGER": "1"})
+            assert not mine.exists(), "and the copy installed for the run is removed"
+            mine.mkdir(parents=True)
+        assert code == 0 and result == {"runs": 4, "failed": 0, "out": str(runs), "confine": mode}, f"{result} {stderr}"
+        got = sorted((r["query"], r["triggered"], r["first_skill"]) for r in map(json.loads, runs.read_text().splitlines()))
+        assert got == [("leave it", False, None)] * 2 + [("load it", True, SKILL.name)] * 2, got
+        assert list(mine.iterdir()) == [] and sorted(x.name for x in temp.iterdir()) == ["other.txt", "tool"], "the user's copy is not touched"
+    shutil.rmtree(home / ".agents")
+
+    # setup: a list of commands runs in the workspace before the agent; text is a note; a failure fails the run
+    # the commands are the shell's: cmd.exe on Windows
+    nap = f'"{sys.executable}" -c "import time; time.sleep(30)"' if WIN else "sleep 30"
+    cases = [{"id": 1, "prompt": "case-one", "setup": ["echo hi> made.txt", "mkdir d", "echo %USERPROFILE%> setup-home.txt" if WIN else "printf %s \"$HOME\" > setup-home.txt"]},
+             {"id": 2, "prompt": "case-two", "setup": "Host has a search tool."},
+             {"id": 3, "prompt": "case-three", "setup": ["mkdir d", "echo broke>&2& exit 3" if WIN else "echo broke >&2; exit 3", "echo hi> made.txt"]},
+             {"id": 4, "prompt": "case-four", "setup": [nap]},
+             {"id": 5, "prompt": "case-five"}]
+    (ev / "evals.json").write_text(json.dumps({"evals": cases}))
+    code, plan, stderr, seen = task("setup", "--evals-dir", str(ev), "--setup-timeout", "1", "--dry-run")
+    assert code == 0 and plan["setup"] == {"1": cases[0]["setup"], "3": cases[2]["setup"], "4": [nap]} and plan["setup_timeout"] == 1
+    assert plan["setup_notes_not_run"] == {"2": "Host has a search tool."} and plan["would_run"][:6] == [f"{i}-without" for i in range(1, 6)] + ["1-with"]
+    assert not seen and not (t / "setup").exists(), "a dry run starts nothing and writes nothing"
+    code, rows, stderr, seen = task("setup", "--evals-dir", str(ev), "--setup-timeout", "1", "--parallel", "5")
+    by = {(r["id"], r["arm"]): r for r in rows}
+    assert no_namespace or all(s["look"]["ev"] == [] for s in seen) and len(seen) == 6, "an evals folder outside the repository is hidden by itself"
+    ran = sorted((s["prompt"][:10].strip(), s["arm"], s["made"]) for s in seen)
+    assert code == 1 and ran == sorted((c, arm, c == "case-one") for c in ("case-one", "case-two", "case-five") for arm in ("with", "without")), ran
+    for arm in ("with", "without"):
+        assert "error" not in by[1, arm] and "error" not in by[2, arm] and "error" not in by[5, arm]
+        assert (Path(by[1, arm]["workspace"]) / "setup-home.txt").read_text().strip() == str(home), "setup commands run as the user, not confined"
+        assert by[3, arm]["error"].startswith("setup command 2 failed (exit 3): echo broke") and by[3, arm]["error"].endswith("broke")
+        assert by[4, arm]["error"] == f"setup command 1 timed out after 1s: {nap}"
+        failed = Path(by[3, arm]["workspace"])
+        assert (failed / "d").is_dir() and not (failed / "made.txt").exists(), "later commands do not run; the workspace is kept"
+        assert (failed.parent / "result.md").read_text() == by[3, arm]["error"] and not (failed.parent / "transcript.jsonl").exists()
+        assert "home" not in by[3, arm], "no agent ran, so there is no home to keep"
+    assert stderr.count("NOTE case 2: its setup is text and was not run.") == 1 and "Host has a search tool." in stderr
+    (ev / "evals.json").write_text(json.dumps({"evals": [{"id": 1, "prompt": "p", "setup": ["ok", 3]}]}))
+    code, rows, stderr, seen = task("setup2", "--evals-dir", str(ev))
+    assert code == 2 and "setup must be a list of shell commands" in stderr and not seen
 
 print("selftest: all checks passed")

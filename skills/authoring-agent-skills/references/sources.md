@@ -6,7 +6,8 @@ This skill stores principles. It does not store host-specific facts: frontmatter
 1. Fetch the page for that host and topic from the table below. If the URL has moved, search the host's documentation site for the words in the "look up" column.
 2. Prefer the reference page over a blog post, and check the page's date or changelog when it has one.
 3. Confirm on the machine where you can: run the host CLI's `--help`, run its validate command on the skill or plugin, or install the skill and check that the host lists it.
-4. If you can neither fetch nor confirm, write the fact as unverified in your report and tell the user what to check. Do not state it from memory.
+4. A skill-authoring skill that the host itself ships is a source for that host's own facts, and for no other host's. Its authoring rules do not replace this skill's.
+5. If you can neither fetch nor confirm, write the fact as unverified in your report and tell the user what to check. Do not state it from memory.
 
 Write the looked-up fact into the skill you are authoring only when that skill needs it, and next to it the host it applies to.
 

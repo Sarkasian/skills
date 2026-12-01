@@ -53,7 +53,7 @@ The skill holds principles, not host-specific facts such as frontmatter keys, fo
 
 ## deep-research-run
 
-The skill has no scripts. It needs a page fetch tool, and a web search tool for anything beyond known URLs. A deep-research tool is optional; with the [local-deep-research](https://github.com/LearningCircuit/local-deep-research) MCP server, `references/local-deep-research.md` gives its tools and `references/local-model-setup.md` describes one example setup on a local model. `references/pass-limits.md` has the rules for a time limit on the whole item and for a pass that fails. The skill sends search queries and research prompts to whatever search service and model the host or engine is configured with, and it never changes that configuration.
+The skill has no scripts. It needs a page fetch tool, and a web search tool for anything beyond known URLs. A deep-research tool is optional; with the [local-deep-research](https://github.com/LearningCircuit/local-deep-research) MCP server, `references/local-deep-research.md` gives its tools and `references/local-model-setup.md` describes one example setup on a local model. `references/pass-limits.md` has the rules for a time limit on the whole item, the procedure and rules for a deep-research pass, and what to do when a pass fails. The skill sends search queries and research prompts to whatever search service and model the host or engine is configured with, and it never changes that configuration.
 
 ## Develop
 
@@ -74,7 +74,7 @@ python3 skills/authoring-agent-skills/scripts/score_trigger_evals.py runs.jsonl
 python3 dev/authoring-agent-skills/run_evals.py task --skill skills/authoring-agent-skills --out-dir <dir>
 ```
 
-`trigger` installs the skill at `~/.agents/skills/<name>/` for the length of the command and removes it afterwards. `task` saves each workspace and transcript for you to grade against `evals.json`; the agent can read and write outside its workspace, so run it where that is acceptable. Record the results in the skill's changelog.
+Both modes confine the agent (`--confine`, default `auto`). On Linux where user namespaces are allowed, it runs in a mount namespace in which your home folder, the temp folder, this repository, the evals and `<dir>` are empty, with a home folder of its own. Elsewhere only `~` is redirected to a fresh folder and absolute paths still work, so run it where that is acceptable. `--keep <path>` names what the agent still needs; for `cursor-agent` its login folder and install folder are kept by default. `trigger` installs the skill in each run's own home; with `--confine none` it installs it at `~/.agents/skills/<name>/` for the length of the command and removes it afterwards. `task` runs every case without the skill first and then with it, `--runs N` times each (default 1), each run in its own temporary folder, and moves each workspace and transcript to `<dir>/<id>-<arm>/` (`<id>-<arm>-r<n>/` when N is over 1) for you to grade against `evals.json`. The summary lists the paths each run named outside its workspace (`outside_paths`) and marks a baseline that named the skill, the eval files or another run (`baseline_contaminated`); read them before you trust a baseline. Record the results in the skill's changelog.
 
 Release: bump `metadata.version` in the skill's `SKILL.md`, add an entry to `dev/<skill>/CHANGELOG.md`, and tag `<skill>-v<version>`.
 

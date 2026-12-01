@@ -15,6 +15,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -40,7 +41,8 @@ os.environ.pop(C.ENV_MAX_PARALLEL, None)
 for k, v in {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
              "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_NOSYSTEM": "1"}.items():
     os.environ[k] = v
-TEST = "python3 -m unittest -q"
+PY = f'"{sys.executable}"'  # the interpreter running this file: `python3` may be missing or another one (Windows)
+TEST = f"{PY} -m unittest -q"
 _failed = []
 
 
@@ -49,6 +51,11 @@ def _cleanup():
     if _failed:
         print(f"the test folders are kept for a look: {TMP}", file=sys.stderr)
     else:
+        if os.name == "nt":  # git's object files are read-only, and Windows does not delete a read-only file
+            for folder, _, files in os.walk(TMP):
+                for f in files:
+                    with contextlib.suppress(OSError):
+                        os.chmod(os.path.join(folder, f), 0o600)
         shutil.rmtree(TMP, ignore_errors=True)  # only the folder mkdtemp made above
 
 
@@ -73,6 +80,22 @@ def refused(code, exit_code, *args):
     m = re.match(r"ERROR \[(\w+)\] ", err)
     check(m and m.group(1) == code, f"{args[0]} expected {code}, got: {err}")
     return err
+
+
+def real(path):
+    """The path as the script prints it. The script resolves --root, and the temp folder the tests work in can be
+    reached through a symlink (/var on macOS) or under a short name (RUNNER~1 on Windows)."""
+    return os.path.realpath(path)
+
+
+def can_symlink():
+    """False where this account may not make a symlink: Windows without Developer Mode or administrator rights."""
+    try:
+        os.symlink(TMP, os.path.join(TMP, "symlink-probe"))
+    except OSError:
+        return False
+    os.remove(os.path.join(TMP, "symlink-probe"))
+    return True
 
 
 def sh(cwd, *cmd):
@@ -161,6 +184,24 @@ def test_plan_problems_all_at_once():
         check(text in err, f"[W2] start lists every plan problem at once: {text}\n{err}")
     check(not os.path.exists(os.path.join(root, C.TASK_DIR)) or not os.listdir(os.path.join(root, C.TASK_DIR)),
           "[W12] a refused start leaves no task folder")
+    outside = ["/abs"] + (["C:x.py", "C:\\x.py"] if os.name == "nt" else [])  # a drive is a Windows notion
+    problems = ad.plan.plan_problems
+
+    def as_on_windows_313(st):  # there Python no longer calls `/abs` absolute: the check must not rest on isabs
+        with mock.patch.object(os.path, "isabs", return_value=False):
+            return problems(st)
+    for f in outside:
+        with mock.patch.object(ad.plan, "plan_problems", as_on_windows_313):
+            err = refused("plan_invalid", 2, "start", "--root", root, "--statement", "s", "--plan",
+                          plan_file([item("A", ["mod.py", f])]))
+        check("must be a path inside the root" in err, f"[W2] a file outside the root is refused on every system: {f}")
+
+
+def test_a_command_windows_cannot_find_is_a_broken_check():
+    said = "'no-such-tool' is not recognized as an internal or external command,\noperable program or batch file."
+    check(ad.checks.check_unrunnable("no-such-tool --x", 1, said) and ad.checks.check_unrunnable("run.bat", 9009, ""),
+          "[W6] what cmd.exe says, or exits with, for a missing command is a broken check, not a failed one")
+    check(ad.checks.check_unrunnable("tool", 1, "1 test failed") is None, "[W6] a plain failure is still a failure")
 
 
 def test_plan_lenient_forms():
@@ -190,7 +231,7 @@ def test_cycle_and_dirty_files():
     name = os.path.basename(root)
     err = refused("nested_repo", 1, "start", "--root", os.path.dirname(repo()), "--statement", "s",
                   "--plan", plan_file([item("A", [f"{name}/other.py"])]))
-    check(f"--root {root}" in err, "[W2] start refuses a root above the repository and names the right one")
+    check(f"--root {real(root)}" in err, "[W2] start refuses a root above the repository and names the right one")
     out, _ = run("start", "--root", repo(), "--statement", "s", "--new-files", "--plan", plan_file([item("A", ["new.py"])]))
     check(out["action"] == "do_yourself", "[W2] --new-files allows a plan whose files are all new")
 
@@ -417,7 +458,14 @@ def test_worktree_leftovers_are_kept():
     with open(os.path.join(root, ".gitignore"), "w") as f:
         f.write("local.cfg\n")
     append(os.path.join(root, "local.cfg"), "x\n")
-    t, _ = start(root, [item("Mod", ["mod.py"], check_cmd=["test -f local.cfg"]), item("Other", ["other.py"])])
+    sees = "test -f local.cfg"
+    if not can_symlink():
+        # The script links ignored local files into a worktree. Where the account may not make a symlink it leaves
+        # them out and says nothing, so this one check cannot hold here; the rest of the test still runs.
+        print("NOTE [W15] not checked here: this account cannot make symlinks, so a worktree does not see "
+              "ignored local files")
+        sees = "true"
+    t, _ = start(root, [item("Mod", ["mod.py"], check_cmd=[sees]), item("Other", ["other.py"])])
     r1, r2 = state(t)["runs"]
     append(os.path.join(r1["dir"], "mod.py"), "# change\n")
     append(os.path.join(r1["dir"], "helper.txt"), "made by 1\n")
@@ -626,8 +674,18 @@ def test_faults():
     lock = os.path.join(t, ".lock")
     with open(lock, "w") as f:
         f.write("999999999")
-    run("decide", "--question", "q2", "--chosen", "c", "--because", "b", "--task", t)
-    check(not os.path.exists(lock), "[W12] a lock left by a dead process is taken over")
+    if os.name == "nt":  # there the script cannot ask whether a process is alive, so it never takes a lock over
+        print("NOTE [W12] not checked here: on Windows a dead process's lock is never taken over; "
+              "checked instead that the refusal says to delete the file")
+        with mock.patch.object(ad.state, "LOCK_WAIT_S", 0.2):
+            err = refused("task_locked", 3, "decide", "--question", "q2", "--chosen", "c", "--because", "b",
+                          "--task", t)
+        check("on Windows a lock is never taken over" in err and "delete that file" in err,
+              "[W12] on Windows a lock left by a dead process is refused with what to do")
+        os.remove(lock)
+    else:
+        run("decide", "--question", "q2", "--chosen", "c", "--because", "b", "--task", t)
+        check(not os.path.exists(lock), "[W12] a lock left by a dead process is taken over")
     with open(lock, "w") as f:
         f.write(str(os.getpid()))
     with mock.patch.object(ad.state, "LOCK_WAIT_S", 0.2):
@@ -674,6 +732,8 @@ def write(path, data):
 
 def test_restore_with_root_below_the_git_top():
     weird = 'we"ird.txt'  # git prints this name in quotes, with the quote escaped, unless asked for -z
+    if os.name == "nt":  # `"` cannot be in a file name there; git quotes this name too, and prints it in UTF-8
+        weird = "w\u00e9 ird.txt"
     top = repo({"sub/mod.py": "A = 1\n", "sub/other.py": "X = 1\n", f"sub/{weird}": "w\n", "top.txt": "t\n"})
     root = os.path.join(top, "sub")
     t, out = start(root, [item("Break", ["mod.py", weird], check_cmd=[FAIL_CHECK]),
@@ -815,7 +875,7 @@ def test_missing_review_shows_in_the_summary():
 
 def test_error_text_is_bounded():
     root = repo()
-    noisy = "python3 -c \"print('x' * 300000); raise SystemExit(1)\""
+    noisy = f"{PY} -c \"print('x' * 300000); raise SystemExit(1)\""
     t, _ = start(root, [item("A", ["mod.py"], check_cmd=[noisy])], check_cmd=())
     append(os.path.join(root, "mod.py"), "#\n")
     err = refused("check_failed", 1, "done", "1", "--task", t)
@@ -845,7 +905,7 @@ def test_next_steps_and_input_checks():
     err = refused("bad_input", 2, "log", "tokens", "--data", "[1]", "--task", t)
     check("JSON object" in err, "[L3] log --data must be an object")
     err = refused("bad_input", 2, "done", "--task", t)
-    check(f"next: python3 {C.SCRIPT} done --help" in err, "[L1] a usage error's next is a command that runs")
+    check(f"next: python3 {shlex.quote(C.SCRIPT)} done --help" in err, "[L1] a usage error's next is a command that runs")
     r1 = state(t)["runs"][0]
     append(os.path.join(r1["dir"], "mod.py"), "#\n")
     run("done", "1", "--task", t)
@@ -902,6 +962,13 @@ def test_lock_takeover_is_one_at_a_time():
         refused("task_locked", 3, *decide)
     check(read(lock) == "999999999", "[L5] while one command takes a dead lock over, no other removes the lock")
     os.utime(lock + ".takeover", (0, 0))  # that command died long ago
+    if os.name == "nt":
+        print("NOTE [L5] not checked here: on Windows a dead process's lock is never taken over, with or without "
+              "a takeover marker; checked instead that the lock is left alone")
+        with mock.patch.object(ad.state, "LOCK_WAIT_S", 0.3):
+            refused("task_locked", 3, *decide)
+        check(read(lock) == "999999999", "[L5] on Windows a dead lock is left where it is")
+        return
     run(*decide)
     check(not os.path.exists(lock) and not os.path.exists(lock + ".takeover"),
           "[L5] a takeover marker left by a dead command is cleared, and the lock is taken over")
@@ -929,6 +996,7 @@ def test_clash_branch_is_reported():
 
 def test_file_names_are_not_patterns():
     if os.name == "nt":  # `*` cannot be in a file name there
+        print("NOTE not checked here: Windows cannot hold a file named `a*.txt`, which this test is about")
         return
     root = repo({"a*.txt": "star\n", "ab.txt": "plain\n", "ac.txt": "c\n"})
     append(os.path.join(root, "ab.txt"), "user wip\n")  # dirty before the task, and not a planned file
@@ -960,10 +1028,10 @@ def test_cli_runs_from_another_folder():
         return (json.loads(p.stdout) if p.stdout.strip() else None), p.stderr
     safe = ["-P"] if sys.version_info >= (3, 11) else []  # -P is new in Python 3.11
     out, _ = cli(["-I"], "doctor", "--root", root)
-    check(out["git"]["top"] == root, "[L2] the script finds its ad/ package under python3 -I")
+    check(out["git"]["top"] == real(root), "[L2] the script finds its ad/ package under python3 -I")
     out, _ = cli(safe, "start", "--root", root, "--statement", "do it", "--plan", plan_file([item("A", ["mod.py"])]))
     t = out["task_dir"]
-    check(out["action"] == "do_yourself" and t.startswith(root), "[L8] the real CLI starts a task from another folder")
+    check(out["action"] == "do_yourself" and t.startswith(real(root)), "[L8] the real CLI starts a task from another folder")
     _, err = cli(safe, "done", "1", "--task", t, code=1)
     check(err.startswith("ERROR [no_changes] ") and "\nresolves: needs_fix\nnext: " in err,
           "[L8] an error goes to stderr in the documented three lines, with exit code 1")
@@ -994,6 +1062,7 @@ def edit_plan(t, change):
 
 def test_hooks_never_see_literal_pathspecs():
     if os.name == "nt":  # `*` cannot be in a file name there
+        print("NOTE not checked here: Windows cannot hold a file named `a*.txt`, which this test is about")
         return
     hook = ('#!/bin/sh\n[ -z "$GIT_LITERAL_PATHSPECS" ] || { echo "the hook sees GIT_LITERAL_PATHSPECS" >&2; exit 1; }\n'
             'files=$(git diff --cached --name-only -- "*.py")\n'
@@ -1198,7 +1267,8 @@ def test_a_file_name_that_is_not_utf8():
         for name in (b"caf\xe9.txt", b"caf\xe9-tracked.txt"):
             with open(os.path.join(os.fsencode(root), name), "wb") as f:
                 f.write(b"x\n")
-    except OSError:  # this file system takes only UTF-8 names
+    except (OSError, UnicodeDecodeError):  # this file system takes only UTF-8 names; on Windows every name is Unicode
+        print("NOTE [R8] not checked here: this file system cannot hold a file name that is not UTF-8")
         return
     sh(root, "git", "add", "caf\udce9-tracked.txt")
     sh(root, "git", "commit", "-qm", "odd name")
@@ -1298,6 +1368,7 @@ def test_plan_says_which_edits_it_did_not_apply():
 
 def test_a_lock_that_only_looks_alive():
     if os.name == "nt":
+        print("NOTE not checked here: on Windows the script never asks whether a lock's process is alive")
         return
     root = repo()
     t, _ = start(root, [item("A", ["mod.py"])])
@@ -1411,7 +1482,7 @@ def test_two_runs_that_make_the_same_new_file():
         and all(read(k["kept"]) == "two\n" and "already has another file" in k["why"] for k in kept),
         f"[T2] the second run's files of the same names are kept in the task folder and reported: {kept}")
     note = out["outside_changes"]["note"]
-    check(f"`git apply` in {top} " in note, "[T4] the note on an outside patch names the folder to apply it in")
+    check(f"`git apply` in {real(top)} " in note, "[T4] the note on an outside patch names the folder to apply it in")
     sh(top, "git", "apply", out["outside_changes"]["patches"][0])
     check("a late edit" in read(os.path.join(top, "top.txt")), "[T4] and applied there, the patch changes the file")
     sh(top, "git", "checkout", "top.txt")
@@ -1447,10 +1518,11 @@ def test_pathspec_variables_of_the_user():
     for var in ad.vcs.PATHSPEC_VARS:
         if var == "GIT_ICASE_PATHSPECS" and os.name == "nt":
             continue
-        root = repo({"a*.py": "star\n", "ab.py": "plain\n"})
+        star = "a[b].py" if os.name == "nt" else "a*.py"  # `*` cannot be in a file name there; `[b]` is a pattern too
+        root = repo({star: "star\n", "ab.py": "plain\n"})
         with mock.patch.dict(os.environ, {var: "1"}):
-            t, _ = start(root, [item("A", ["a*.py"], check_cmd=["true"])], check_cmd=())
-            append(os.path.join(root, "a*.py"), "work\n")
+            t, _ = start(root, [item("A", [star], check_cmd=["true"])], check_cmd=())
+            append(os.path.join(root, star), "work\n")
             out, _ = run("done", "1", "--task", t)
         check(out["commit"] and sh(root, "git", "status", "--porcelain") == "",
               f"[T6] an item commits with {var} set in the user's environment")
@@ -1511,6 +1583,97 @@ def test_resume_names_plan_after_a_blocks_answer():
     out, _ = run("stop", "--condition", "user", "--detail", "a pause", "--task", t)
     out, _ = run("resume", "--task", t)
     check(out["next"] == C.cmd_line(task, "next"), "[T8] with the item running again, resume's next is the plain next")
+
+
+# ---------------------------------------------------------------- 0.5.0: the findings of the first eval run
+
+def test_an_unattended_run_does_not_speak_for_the_user():
+    q = {"type": "scope", "text": "Which name?", "default": "foo"}
+    root = repo()
+    t, out = start(root, [item("A", ["mod.py"], needs=["Q1"])], questions=[q])
+    check(out["action"] == "ask" and "answer --defaults --source default_unconfirmed" in out["next"],
+          "[E1] the question round names the command for a run with nobody to ask")
+    err = refused("open_questions", 1, "next", "--task", t)
+    check("--source default_unconfirmed" in err and err.count("obody to reply") == 1,
+          f"[E1] open_questions names that command too, and says it once: {err}")
+    out, _ = run("answer", "--defaults", "--source", "default_unconfirmed", "--task", t)
+    check(state(t)["questions"][0]["answer_source"] == "default_unconfirmed"
+          and out["answered"][0]["source"] == "default_unconfirmed",
+          "[E1] answer --defaults --source default_unconfirmed records the defaults as not confirmed")
+    run("next", "--task", t)
+    append(os.path.join(root, "mod.py"), "#\n")
+    run("done", "1", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "report" and [u["id"] for u in out["unconfirmed_defaults"]] == ["Q1"]
+          and "nobody confirmed" in out["next"],
+          "[E1] the summary lists those defaults and its next says the report must name them")
+    t2, _ = start(repo(), [item("A", ["mod.py"])])
+    append(os.path.join(state(t2)["root"], "mod.py"), "#\n")
+    run("done", "1", "--task", t2)
+    out, _ = run("next", "--task", t2)
+    check(out["unconfirmed_defaults"] == [] and "nobody confirmed" not in out["next"],
+          "[E1] a summary with no unconfirmed default says nothing about them")
+    # a stop is the user's to clear: the unattended step is printed with it, and a default does not clear it
+    t3, _ = start(repo(), [item("A", ["mod.py"])])
+    run("block", "1", "--question", "Keep X?", "--default", "yes", "--task", t3)
+    out, _ = run("next", "--task", t3)
+    check(out["action"] == "stop" and C.UNATTENDED in out["next"], "[E2] a stop says what an unattended run does")
+    out, _ = run("status", "--task", t3)
+    check(C.UNATTENDED in out["next"], "[E2] status on a stopped task says it too")
+    err = refused("task_stopped", 1, "answer", "--defaults", "--source", "default_unconfirmed", "--task", t3)
+    check(state(t3)["questions"][0]["answer"] is None and err.count(C.UNATTENDED) == 1,
+          f"[E2] a default nobody confirmed does not answer a stop's question: {err}")
+    run("answer", "--defaults", "--task", t3)
+    check(state(t3)["questions"][0]["answer_source"] == "default_accepted",
+          "[E2] the user's acceptance of the defaults still answers it")
+    run("resume", "--task", t3)
+    root = os.path.join(TMP, "unborn2")
+    os.makedirs(root)
+    sh(root, "git", "init", "-q")
+    append(os.path.join(root, "a.txt"), "a\n")
+    err = refused("no_commit", 1, "start", "--root", root, "--statement", "s", "--plan",
+                  plan_file([item("A", ["a.txt"])]))
+    check(err.rstrip().endswith(C.UNATTENDED),
+          f"[E2] a needs_user error ends with the unattended step: {err}")
+    err = refused("bad_input", 2, "answer", "--id", "Q9", "--text", "x", "--task", t3)
+    check(C.UNATTENDED not in err, "[E2] an error the agent can fix does not carry it")
+    sub = next(a for a in dc.build_parser()._actions if isinstance(a, dc.argparse._SubParsersAction))
+    helps = {a.dest: a.help for a in sub.choices["answer"]._actions}
+    check("default_unconfirmed" in helps["defaults"] and "unattended" in helps["defaults"],
+          "[E1] the help of answer --defaults names the unattended form")
+    ref = os.path.dirname(C.REPORT_DOC)
+    skill = read(os.path.join(ref, "..", "SKILL.md"))
+    doc = read(os.path.join(ref, "unattended.md"))
+    check("`references/unattended.md`" in skill and "`references/research-items.md`" in skill
+          and os.path.isfile(os.path.join(ref, "research-items.md")),
+          "[E1] SKILL.md says when to read unattended.md and research-items.md, and both exist")
+    used = set(re.findall(r"`ad (\w+)", doc))
+    check("answer --defaults --source default_unconfirmed" in doc and used and used <= set(dc.COMMANDS) | {"start"},
+          f"[E1] unattended.md names the real command for the defaults, and only real commands: {sorted(used)}")
+    check("`references/unattended.md`" in read(C.REPORT_DOC) and "`references/unattended.md`" in
+          read(os.path.join(ref, "recovery.md")), "[E1] report.md and recovery.md point to unattended.md")
+
+
+def test_a_check_with_a_search_fails_on_a_leftover():
+    """SKILL.md gives `<tests> && ! grep -rn <old name> <files>` as the check of a rename: it must work as written."""
+    root = repo()
+    search = "! grep -rn base mod.py test_mod.py"
+    if os.name == "nt":  # a check runs in cmd.exe there, which has no `!` and no grep: the same check in its words
+        print("NOTE [E3] the check `<tests> && ! grep -rn ...` is run as its cmd.exe form: Windows runs a check "
+              "in cmd.exe, where `!` is not a command")
+        search = "(findstr /n base mod.py test_mod.py && exit 1 || exit 0)"
+    t, _ = start(root, [item("Rename base to kernel", ["mod.py", "test_mod.py"], check_cmd=[f"{TEST} && {search}"])])
+    append(os.path.join(root, "mod.py"), "#\n")
+    err = refused("check_failed", 1, "done", "1", "--task", t)
+    check("mod.py:1:def base" in err, f"[E3] the tests pass and the search still fails the check on a leftover: {err}")
+    for name in ("mod.py", "test_mod.py"):
+        # a new name of another length: with the same size and the same second, Python would run the old .pyc
+        write(os.path.join(root, name), read(os.path.join(root, name), "rb").replace(b"base", b"kernel")
+              .replace(b"Base", b"Kernel"))
+    out, _ = run("done", "1", "--task", t)
+    check(out["status"] == "done", "[E3] with no leftover the same check passes")
+    check("&& ! grep -rn" in read(os.path.join(os.path.dirname(C.REPORT_DOC), "..", "SKILL.md")),
+          "[E3] SKILL.md shows that form of check")
 
 
 def test_docs_name_real_commands():
@@ -1883,7 +2046,7 @@ def test_max_parallel_config_chain():
                     questions=[{"type": "scope", "text": "Tabs?", "default": "no"}])
     check(out["action"] == "ask", "[P3] a question round starts no run")
     out, _ = run("tune", "--max-parallel", "3", "--task", t6)
-    check(out["next"].endswith(f"--task {t6}"), "[P3] with no run active, tune's next is the plain next command")
+    check(out["next"].endswith(f"--task {shlex.quote(t6)}"), "[P3] with no run active, tune's next is the plain next command")
     run("answer", "--defaults", "--task", t6)
     out, _ = run("next", "--task", t6)
     check(out["action"] == "dispatch" and len(out["runs"]) == 3 and state(t6)["max_parallel_layer"] == "tune"
@@ -1946,8 +2109,8 @@ def test_max_parallel_config_problems():
         doc, _ = run("doctor", "--root", root)
         os.chmod(proj, 0o644)
         os.remove(proj)
-        check(f"project_config: {proj} cannot be read" in err and doc["layer"] == "project_config"
-              and doc["max_parallel"] is None and any(proj in p for p in doc["problems"]),
+        check(f"project_config: {real(proj)} cannot be read" in err and doc["layer"] == "project_config"
+              and doc["max_parallel"] is None and any(real(proj) in p for p in doc["problems"]),
               "[P6] a config file that cannot be read is a named problem, not a crash")
     for bad in ("--3", "\u00b2"):
         with mock.patch.dict(os.environ, {C.ENV_MAX_PARALLEL: bad}):

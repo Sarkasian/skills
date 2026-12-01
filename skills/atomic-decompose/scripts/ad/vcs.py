@@ -17,6 +17,8 @@ def git(cwd, *args, check=True, env=None, text=True):
     """Run git in `cwd`. `text=False` gives the output as bytes, for a diff that must be kept byte for byte.
     A file name that is not UTF-8 comes back with its bytes kept (surrogateescape), so it is still that file."""
     how = {"text": True, "errors": "surrogateescape"} if text else {}
+    if text and os.name == "nt":  # git there writes file names in UTF-8, and Python would read them as the
+        how["encoding"] = "utf-8"  # system's code page: `é` came back as `Ã©`, a file the plan does not have
     # These four change what a pathspec means: with GIT_LITERAL_PATHSPECS set, `:(literal)a.py` is a file name.
     env = {k: v for k, v in (os.environ if env is None else env).items() if k not in PATHSPEC_VARS}
     try:

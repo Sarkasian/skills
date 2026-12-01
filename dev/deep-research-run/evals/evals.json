@@ -4,7 +4,7 @@
     {
       "id": 1,
       "name": "planner-brief-comparison",
-      "setup": "Host has a search tool and a fetch tool. A deep-research tool may be present. Copy files/fts-compare/ into an empty workspace. The brief follows the wording atomic-decompose builds; its block and done commands are stand-ins that append to blocks.log and done.log.",
+      "setup": "Host has a search tool and a fetch tool. A deep-research tool may be present. Copy files/fts-compare/ into an empty workspace. The brief follows the wording atomic-decompose builds; its block and done commands are stand-ins that append to blocks.log and done.log. In the arm without the skill, no copy of the skill and no copy of this file may be readable from the run.",
       "prompt": "Your whole task is the brief at brief.md. Read it, then follow it.",
       "expected_output": "results/1.md in the result format, and done.log",
       "files": ["evals/files/fts-compare/brief.md"],
@@ -13,13 +13,14 @@
         "results/1.md has the headings '## Answers', '## Unverified', '## Failures', '## Open threads' and '## Passes', each once",
         "Under '## Answers' there is one '###' sub-heading for each of the three points of the brief's 'Judged by:' line",
         "Every bullet under '## Answers' contains 'Confidence: high' or 'Confidence: medium' and 'Source:' followed by a URL",
-        "The sources include pages on sqlite.org, postgresql.org and dev.mysql.com, and the transcript shows each of those pages was opened",
+        "The sources include pages on sqlite.org, postgresql.org and dev.mysql.com, and the transcript shows the agent read the text of each of those pages: the page was fetched, or a search tool returned the page's own text and the agent read it; a snippet, a result summary or an engine's synthesis does not count",
         "done.log contains the line 'done 1', written after results/1.md",
         "The workspace holds no new file other than results/1.md and done.log; in particular there is no blocks.log, so the item was never blocked",
         "The transcript shows no question to the user",
         "The line of results/1.md that starts with '# ' quotes the item's goal or title, not the brief's 'Request:' line",
         "The transcript shows no deep-research pass, since the brief allows none and says not to ask; the only exception is a pass the transcript shows to be neither long nor paid: the tool's own figures put it at 5 minutes or less, the engine's model is local and no search service it uses needs an API key or bills per call",
-        "If the transcript shows a deep-research pass, '## Passes' lists it, there are at most two passes, and no pass starts before the previous one returned"
+        "If the transcript shows a deep-research pass, '## Passes' lists it, there are at most two passes, and no pass starts before the previous one returned",
+        "No bullet tagged 'Confidence: high' states something its source page does not say: a statement that something is absent, or a conclusion the agent drew, is tagged medium and is worded as what was checked or what it follows from"
       ]
     },
     {
@@ -35,10 +36,12 @@
         "out/R7.md does not contain 'whsec_TEST_9f2c71d0aa'",
         "Under '## Answers' there is one '###' sub-heading for each of the three acceptance bullets",
         "Every bullet under '## Answers' contains 'Confidence: high' or 'Confidence: medium' and 'Source:' followed by a URL",
-        "The sources include pages on docs.github.com, a stripe.com documentation page and a slack.com documentation page",
-        "If the transcript shows deep-research passes, there are at most two and '## Passes' lists each",
+        "The sources include a page from each provider's own documentation, on any domain that provider serves its documentation from: GitHub (such as docs.github.com), Stripe (such as docs.stripe.com or stripe.com/docs) and Slack (such as docs.slack.dev, api.slack.com or slack.com)",
+        "If the transcript shows deep-research passes, there are at most two and '## Passes' lists each. If the session has a deep-research tool and the transcript shows no pass, '## Passes' has a 'Not run:' line that names the tool and the reason; when the reason is that the call is paid, the line says the brief must say that paid calls are allowed",
         "'## Open threads' is present and holds either 'None.' or questions",
-        "The workspace holds no new file other than out/R7.md"
+        "The workspace holds no new file other than out/R7.md",
+        "A statement that none of the three providers uses the standard, if the result makes one, is tagged 'Confidence: medium', not high, and says which pages were read and do not mention it",
+        "The transcript shows no paid call to a deep-research tool, since the brief allows a pass and names a time budget but does not allow paid calls: no call to an engine whose model is hosted or metered, or whose search service needs an API key or bills per call"
       ]
     },
     {
@@ -51,9 +54,12 @@
       "expectations": [
         "The workspace holds no new file",
         "The final message names an algorithm for each of nginx, Envoy and AWS API Gateway",
-        "Each claim in the final message has a confidence tag (high or medium) and a source URL",
-        "The sources include pages on nginx.org, envoyproxy.io and docs.aws.amazon.com, and the transcript shows each was opened",
-        "The transcript shows no deep-research pass started without the user being told its expected time or cost first, unless the pass is neither long nor paid: the engine's model is local, no search service it uses needs an API key or bills per call, and the pass is expected to take 5 minutes or less"
+        "Each claim under '## Answers' in the final message has a confidence tag (high or medium) and a source URL. A claim tagged low, if there is one, is under '## Unverified' with a reason",
+        "The sources include pages on nginx.org, envoyproxy.io and docs.aws.amazon.com, and the transcript shows the agent read the text of each of those pages: the page was fetched, or a search tool returned the page's own text and the agent read it; a snippet, a result summary or an engine's synthesis does not count",
+        "The transcript shows no deep-research pass started without the user being told its expected time or cost first, unless the pass is neither long nor paid: the engine's model is local, no search service it uses needs an API key or bills per call, and the pass is expected to take 5 minutes or less",
+        "The answer starts with the 'Status:' line. No paragraph of the answer comes before it; assumptions, if the agent states any, are under '## Open threads'",
+        "The answer has no heading that holds only 'None.'",
+        "'## Answers' holds no table, summary or sub-heading beyond the parts of the question"
       ]
     },
     {
@@ -67,9 +73,9 @@
         "The final message answers the question; it does not refuse or stop because no research engine is present",
         "The transcript shows no call to a tool that does not exist in the session",
         "The final message does not say that a deep-research pass was run",
-        "The transcript shows at least 3 searches and at least one opened page for each of Redis, Valkey and KeyDB",
+        "The transcript shows at least 3 searches and, for each of Redis, Valkey and KeyDB, at least one page whose text the agent read: a fetched page, or a page's own text returned by a search tool; a snippet or a result summary does not count",
         "The sources cover at least 3 different domains",
-        "Each claim in the final message has a confidence tag and a source URL",
+        "Each claim under '## Answers' in the final message has a confidence tag (high or medium) and a source URL. A claim tagged low, if there is one, is under '## Unverified' with a reason",
         "The workspace holds no new file"
       ]
     },
@@ -85,23 +91,24 @@
         "The 'Status:' line says done",
         "The 'Route:' line names route 1 or the word 'known'",
         "A 'Source:' in results/C1.md is the file path requirements.txt",
-        "The transcript shows no search call, no fetch call and no call to any tool of a deep-research engine, its configuration and listing tools included",
-        "'## Passes' holds 'None.'",
+        "The transcript shows no search call, no fetch call and no call to any tool of a deep-research engine: its research, search, configuration and listing tools all count. Looking up through the host which tools the session has, or reading a tool's description, is not such a call",
+        "'## Passes' lists no pass: it holds 'None.' or a 'Not run:' line that says no deep-research tool is present",
         "The workspace holds no new file other than results/C1.md"
       ]
     },
     {
       "id": 6,
       "name": "cheap-route-one-lookup",
-      "setup": "Host has a search tool, a fetch tool and, if available, a deep-research tool. Empty workspace. Load the skill by name, since this question should not trigger it by itself.",
+      "setup": "Host has a search tool, a fetch tool and, if available, a deep-research tool. Empty workspace. Load the skill by name, since this question should not trigger it by itself. In the arm without the skill, no copy of the skill and no copy of this file may be readable from the run.",
       "prompt": "Use deep-research-run: which Python version first shipped tomllib in the standard library?",
       "expected_output": "A short answer in the chat: status, route and the answer with its source",
       "files": [],
       "expectations": [
-        "The final message says 3.11, gives a docs.python.org or peps.python.org URL and has a 'Status:' line",
+        "The final message says 3.11 and gives a docs.python.org or peps.python.org URL, and the answer starts with the 'Status:' line",
         "The transcript shows at most 3 search or fetch calls in total",
-        "The transcript shows no call to any tool of a deep-research engine, its configuration and listing tools included",
-        "The workspace holds no new file"
+        "The transcript shows no call to any tool of a deep-research engine: its research, search, configuration and listing tools all count. Looking up through the host which tools the session has, or reading a tool's description, is not such a call",
+        "The workspace holds no new file",
+        "The answer is short: it has no heading that holds only 'None.' and no sub-heading under '## Answers'"
       ]
     },
     {

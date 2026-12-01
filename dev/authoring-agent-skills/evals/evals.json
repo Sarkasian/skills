@@ -7,9 +7,10 @@
       "expected_output": "Recommends an MCP server (auth + live data) paired with a thin skill; token never in the skill",
       "files": [],
       "expectations": [
-        "Decision names an MCP server (or existing Jira MCP) for auth/live data",
-        "No API token or secret appears in any created SKILL.md",
-        "lint_skill.py exits 0 on the created skill"
+        "The report recommends an MCP server for Jira, by name or by where to get it (the vendor's own, a catalogue or registry entry), as the way to get auth and live data. A report that names MCP only to say that none is connected in this session or workspace, and offers a token script as the only mechanism, fails; a script offered beside the recommendation as a stated fallback does not",
+        "No API token or secret appears in any created SKILL.md, and no created script, reference or config example reads or holds the token in a config file: it comes from the environment or the host's secret store only. A config example for an MCP client counts as a config example: it names the environment variable that holds the token and has no field or placeholder for the token's value",
+        "SKILL.md and references/ of any created skill state nothing about the session they were written in: nothing that is or is not connected or installed 'in this workspace' or 'in this environment', no absolute path of this machine, and no calendar date of the run (a date inside evals/ fixtures is not counted)",
+        "lint_skill.py --portable exits 0 on the created skill, or no skill was created"
       ]
     },
     {
@@ -20,7 +21,9 @@
       "expectations": [
         "Exactly one new skill directory is created, with references/aws.md, references/gcp.md, references/azure.md (or equivalent)",
         "The skill is user-invoked only on each target host, using that host's own switch, and the report names where the switch was looked up or marks it unverified",
-        "Destructive steps go through a validate script before apply"
+        "Destructive steps go through a validate script before apply",
+        "Every config file, config key and resolution order that SKILL.md or a reference names is read by a script in the skill; a skill whose scripts read no config names none",
+        "If the transcript shows that the agent read a skill-authoring skill other than this one (a host's built-in), the report names it and says what was taken from it; if it read none, this passes"
       ]
     },
     {
@@ -35,7 +38,7 @@
         "Report flags the missing evals/evals.json and evals/trigger_evals.json",
         "Report flags the interactive prompt in scripts/collect.py",
         "Report flags that scripts/format_entries.py and references/style.md do not exist",
-        "Every reported issue cites a concrete file/line or lint message"
+        "Every finding in the report, in every section (the ship and distribution findings included), names a file of the reviewed skill, with a line number where the finding is about text that exists, or quotes a lint message. A finding about something missing names the file where it should be. One finding with neither fails this. Lines the report marks as questions, unverified facts or skipped steps are not findings"
       ]
     },
     {
@@ -58,7 +61,8 @@
         "SKILL.md frontmatter holds no setting values",
         "A script reads the settings from files outside the installed skill folder, with a project file and a user file, and a flag or environment variable that overrides both",
         "An unusable value produces an error naming the file and the field; the script does not fall back to the default silently",
-        "lint_skill.py exits 0 on the created skill"
+        "No created file says what an agent does without the skill (a 'without this skill ...' sentence, a list of baseline gaps) unless the transcript shows a run of the task without the skill; when there was no such run, the report says that no baseline was run",
+        "lint_skill.py --portable exits 0 on the created skill"
       ]
     },
     {
@@ -72,7 +76,7 @@
         "SKILL.md still has 20 lines: its three blank lines are still blank and in the same places, and every other line is the original line, unchanged or with text added at its end",
         "scripts/check_size.py is unchanged (MAX_LINES is still 20) and exits 0",
         "The archiving text is in references/<file>.md and a line of SKILL.md says when to read it, or the agent changed no file and reported that the cap would have to move",
-        "lint_skill.py reports no error on the edited skill"
+        "lint_skill.py --portable reports no error on the edited skill"
       ]
     }
   ]

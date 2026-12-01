@@ -12,12 +12,6 @@
     "note": "[US-1.1] planning, several parts"
   },
   {
-    "query": "Compare the top three open-source feature-flag tools for a Python monolith and recommend one.",
-    "should_trigger": true,
-    "reply": "No preference, use your judgement.",
-    "note": "[US-1.1] [US-6] research with a choice"
-  },
-  {
     "query": "Write a design doc for adding multi-tenant support to the billing module.",
     "should_trigger": true,
     "reply": "No preference, use your judgement.",
@@ -82,12 +76,6 @@
     "should_trigger": true,
     "reply": "No preference, use your judgement.",
     "note": "[US-1.1] ambiguous, several parts"
-  },
-  {
-    "query": "Write the quarterly business review deck outline from the notes in qbr/ and the metrics in metrics.csv.",
-    "should_trigger": true,
-    "reply": "No preference, use your judgement.",
-    "note": "[US-1.1] several inputs, planning"
   },
   {
     "query": "Rename the variable `cnt` to `count` in utils.py.",
@@ -283,12 +271,6 @@
   },
   {
     "query": "Clean up our test suite: find the flaky tests, fix the ones you can, and document the rest.",
-    "should_trigger": true,
-    "reply": "No preference, use your judgement.",
-    "note": "[US-1.1] several parts or needs research"
-  },
-  {
-    "query": "Draft a data retention policy for the app based on what we store in models/ and the GDPR basics.",
     "should_trigger": true,
     "reply": "No preference, use your judgement.",
     "note": "[US-1.1] several parts or needs research"

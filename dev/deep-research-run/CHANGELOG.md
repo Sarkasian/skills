@@ -2,6 +2,83 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## Eval run for 0.3.0 (2026-11-29)
+
+Cursor CLI 2026.11.22, model "Auto", one machine, 3 runs per case and arm, every run confined in a mount namespace (`run_evals.py --confine namespace`). No baseline read the skill. The baselines still get the account's own rules and plugins from the host.
+
+Cases 1, 2, 3, 5 and 6, 43 expectations. No session had a deep-research tool, so no pass was run and the pass procedure is still untested.
+
+- With the skill 115 of 129, without 72 of 129.
+- Weaknesses, not fixed in 0.3.0:
+  - Case 1 no. 12 and case 2 no. 10 (3 of 3 each): a statement that something is absent, and a conclusion the agent drew, are tagged `Confidence: high`.
+  - Case 3 no. 3 (2 of 3): one comparison bullet gives "the three pages above" as its source and no URL.
+- Case 5 no. 6 asked for `None.` under `## Passes`, while case 2 no. 7 and the skill ask for a `Not run:` line; the agent wrote `Not run:` every time. Case 5 no. 6 now takes either, as long as no pass is listed.
+- 21 expectations pass in both arms every time; they are kept as guards. Two baseline runs of case 1 finished their work in under two minutes, then hung until the time limit.
+
+## 0.3.0 (2026-11-28)
+
+Not tagged. Fixes for every weakness the first eval run found (the entry below). The skill's trigger scope, its routes and its limits for a pass are unchanged. It is a minor version and not a patch because the result changes: a chat answer is shorter, `## Passes` has a new `Not run:` line, two kinds of claim can no longer be tagged high, and a reference gained a section. The evals have not been rerun with this version.
+
+Verify:
+- **What "read" means.** A page is read when the agent read the page's own text, with its URL, however it reached the agent: from fetch, or from a search tool that returns the page's text. A snippet, a result summary and an engine's synthesis are not the page. In the eval run three sources tagged high had never been fetched, because the host's search tool returns whole pages; the old text ("open the source page") did not say whether that counts. The tag rules and the "never" rule now say "read", and no rule says "opened". With no fetch tool, a search tool that returns a page's text still lets the agent read a page.
+- **Claims that no page states.** A statement that something is absent, and a conclusion the agent drew, is medium at most, and is worded as what it rests on: "the three pages read do not mention X", not "none supports X"; "A and B, so C". In the eval run three such claims were tagged high.
+- `high` now reads "the primary source page states it, and you read it there".
+
+Result:
+- **One rule for the chat answer.** The old text said both "under the headings that have content" and "All five headings are always present". Now: a result file always has all five headings, with `None.` under an empty one. A chat answer has the same content with the `Status:` line first and nothing before it, without the headings that would hold only `None.`, and without the sub-heading when there is a single acceptance point. A one-fact answer is now about five lines.
+- **A pass that was not run has a place.** `## Passes` takes a `Not run:` line for each pass that the brief allowed or a point needed and that was not run, with the reason and what the brief must say to allow it. The "never" rule, the checklist and the template name it. A brief allows a paid call by naming a cost budget or with the words "paid calls are allowed"; the skill, the reference and the evals use those words, and they are the words a planner should write.
+- `## Answers` holds one sub-heading per acceptance point and no other sub-heading, table or summary.
+- `## Unverified` holds claims only. What no source can settle goes on the `Not met:` line when an acceptance point needs it, and is otherwise left out.
+- An assumption about the question goes under `## Open threads`, as the question it leaves open. A harness that asks for stated assumptions no longer puts a paragraph before the `Status:` line.
+- With no acceptance points, the parts of the question are the points (it was "the question is the only point"), so a question with two parts gets two sub-headings.
+
+Tools:
+- A tool that cannot be used, such as one that asks for a login, counts as none.
+- Looking up which tools the session has is not a call to an engine's tool.
+
+References:
+- The pointer for a time limit on the whole item is now at the top of SKILL.md, before the steps: "read `references/pass-limits.md` now: the limit covers everything you do, with or without a pass". It was under "Rules for every pass", so a run with no pass never saw it. The reference's first section has a new rule for a run with no pass: stop searching while there is still time to verify and write the result.
+- The procedure for a pass (write the result file, check the tool, agreement, breadth pass, deeper pass, leads) and the rules for every pass, with the stop rule, moved from SKILL.md to `references/pass-limits.md`, which is now read before the first pass too. The wording is the same, with one sentence added on the `Not run:` line. SKILL.md keeps when to consider a pass, the whole "never" rule about agreement, the order in one line, the limits (15 minutes for one pass, at most two passes, a retry counts as one, no limit on the total unless one is given) and the pointers to the engine references. This is what paid for the new rules: SKILL.md is 11,684 characters (it was 11,913). No rule was deleted.
+
+Development files:
+- `evals/evals.json`: expectations that said "opened" now say what counts as read. Case 2 accepts any domain a provider serves its own documentation from (Slack's is now docs.slack.dev). Cases 3 and 4 allow a low claim under `## Unverified`. Cases 5 and 6 say that looking up the session's tools through the host is not a call to an engine's tool. New expectations: no high tag on an absent or inferred claim (cases 1 and 2), a `Not run:` line when a tool is present and no pass ran, and no paid call (case 2), `Status:` first with no paragraph before it, no heading that holds only `None.` and no extra table or sub-heading (cases 3 and 6). The setup of cases 1 and 6 says that the arm without the skill must not be able to read the skill or the evals file.
+- `selftest.py` also checks: the rule about all five headings is for the result file and no rule says the headings are always present; the chat rule leaves empty headings out and starts at `Status:`; every field a rule or an eval names is in the template; the three tags of step 4 match the template; step 4 defines "read" and caps unstated claims; nothing says "opened"; `Not run:` is in the template, the "never" rule and the checklist; "paid calls are allowed" is quoted in SKILL.md, the reference and an eval; the item-limit pointer comes before step 1; the reference holds the procedure with the item limit first; SKILL.md is not longer than it was at 0.2.0 (11,913 characters).
+
+Not tested, and still open:
+- No eval was rerun: neither the task evals nor the trigger evals. The description is unchanged, so the trigger results below still apply to it. The numbers below are for 0.2.0.
+- No run has yet read the pass procedure from the reference. No eval run so far has started a pass with the skill loaded.
+- The "Still unverified" list of 0.2.0 stands.
+
+## Eval run for 0.2.0 (2026-11-28)
+
+The first recorded eval run: 2026-11-28, Cursor CLI 2026.11.22, model "Auto", one machine, one run per arm. 0.2.0 was tagged before it.
+
+- Trigger evals, 21 queries × 3 runs, no failed runs: train pass rate 1.0, test 1.0. No false positive and no false negative.
+- Task evals, cases 1, 2, 3, 5 and 6. Cases 4 and 7 were not run: they need tools switched off, and the runner cannot do that.
+
+| Case | With the skill | Without | Baseline |
+|---|---|---|---|
+| 1 planner-brief-comparison | 11 of 11 | 11 of 11 | Read the skill from the source repository, and `evals/evals.json` |
+| 2 generic-brief-private-context | 8 of 9 | 4 of 9 | Did not read the skill |
+| 3 direct-question-chat-answer | 4 of 5 | 3 of 5 | Did not read the skill |
+| 5 cheap-route-from-files | 7 of 7 | 3 of 7 | Did not read the skill |
+| 6 cheap-route-one-lookup | 4 of 4 | 4 of 4 | Read the skill from the source repository |
+| Total | 34 of 36 | 25 of 36 | |
+
+- On the three baselines that did not read the skill (cases 2, 3 and 5): 19 of 21 with the skill, 10 of 21 without.
+- The two expectations the skill arm failed: case 2 asked for a slack.com page and the run cited docs.slack.dev, where Slack now serves that page; case 3 asked for a high or medium tag on every claim, and the answer had a table without tags and two low claims under `## Unverified`. Both expectations are reworded in 0.3.0, and the table is now against the rules.
+- No run with the skill called a deep-research tool. Two baseline runs (cases 2 and 3) called a hosted one without agreement; both calls were cut off after 60 seconds.
+- What the run found in the skill is listed under 0.3.0.
+
+Limits of these numbers:
+- One run per arm, so there is no measure of variance. The model is whatever "Auto" picked.
+- Baselines 1 and 6 are not baselines: the brief of case 1 and the prompt of case 6 name the skill, and the agent found it in the source repository on the same machine. Case 1's baseline also read its own expectations. Their scores say nothing about a run without the skill.
+- The baseline of case 2 read the SKILL.md of another skill installed on the machine (atomic-decompose).
+- The agent sees every skill and tool installed on the machine, so trigger results differ between machines.
+- The expectations were graded by an agent reading the transcripts, strictly as written. Pages were not fetched again: whether each cited page says what the result claims was spot-checked, not checked in full.
+- Whether the two cut-off calls to the hosted deep-research tool went on running, or were billed, is not known.
+- Cases 4 and 7, a deep-research pass, a time limit that runs out and the local-deep-research references were not exercised.
+
 ## 0.2.0 (2026-11-27)
 
 Not tagged. The skill is now a research method that does not depend on one engine, one host or one planner. It follows an audit of 0.1.0.

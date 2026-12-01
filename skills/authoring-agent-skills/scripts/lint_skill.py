@@ -196,6 +196,8 @@ def read_python(raw: str) -> tuple[str, bool, bool, str, str]:
             for group in stack:
                 close(group)
             stack, first, fors = [["", [], 0]], "", 0
+        elif tp == STRING and "f" in re.match("[A-Za-z]*", s).group(0).lower():
+            pass  # an f-string is no literal: one STRING token before Python 3.12, no STRING token at all from 3.12 on
         elif tp == STRING:
             j = i
             while sig[j][0] == STRING:
