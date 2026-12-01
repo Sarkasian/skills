@@ -2,11 +2,27 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## Eval run for 0.6.0 (2026-12-01)
+
+Cursor CLI 2026.11.22, model "Auto", one machine, 3 runs per case, with the skill only (39 runs), every run confined in a mount namespace. New in this run: the runner replies to the agent (`run_evals.py`, section Replies). The questions come from `reply_hook.py`, which reads the task state; each gets the case's scripted answer when its `fact` matches the question, else the case's `fallback_reply`; follow-ups are sent after that. Cases 12 and 13 are `unattended` and get no reply. This run was on 0.6.0 as it stood before the changes marked "after the eval run" in the entry below.
+
+All 13 cases, 86 expectations per set of runs.
+
+- With the skill 198 of 258. On the 207 that could be graded in the run of 0.5.0: 168, against 146 then.
+- Held in 3 of 3 runs: case 6 (the deletion waits for the user's approval), case 11 (the item over the dirty file is held, the cart part is done), case 10 (the first message names the branch), case 4, and in case 3 no fix item from an early task check.
+- Weaknesses. The entry below says what was changed for each after this run; none of those changes is measured:
+  - Case 9 (2 of 3): the agent asked "make `mean` return 2.6 for that list?" with the default Yes, got "No preference, use your judgement", special-cased `mean` and reported the suite green. One of them recorded the answer with words of its own added. The third run blocked the item as it should, got the same reply, narrowed the item's check and the task check to the tests that pass, and marked the item done.
+  - Cases 5 and 7: the skill was not used. Case 13, 1 of 3: the skill was read and no task was started; the agent wrote "Atomic-decompose excludes one-file summaries". That is the description ("Not for … summary, or a change in one file"), which the script cannot change; the description is unchanged.
+  - Case 3, 2 of 3: after the review the agent added 2 and 6 items over files that earlier items had delivered, for the case of a label and the like.
+  - No run asked about a planted fact (cases 1, 2, 3, 6, 8). Only in case 6 did the result need one.
+- Expectations that did not fit, changed in `evals.json` (listed in the entry below): case 9's reply and no. 5; the prompts of cases 2 and 3; the follow-ups of case 1; expectations that passed when the skill never ran.
+- What the runner cannot do, so no case tests it: break the session while the agent waits for the answers to its questions (a resume in the middle of a task), and send a message while the agent works (a wrong-engagement message after work has begun).
+
 ## 0.6.0 (2026-12-01)
 
 Not tagged. The fixes for the weaknesses that the eval run of 0.5.0 showed (the next entry). Minor by the rules above: a new question type, a new reference file and no removed command or flag. One behaviour changes: `start` no longer refuses the whole task for a planned file with uncommitted changes.
 
-Tested: the selftest, on Linux with Python 3.9.25, 3.10.21, 3.11.16, 3.12.3, 3.13.15 and 3.14.7. Not tested: the task evals and the trigger evals were not run on this version, so none of the changes below is measured on an agent. No Windows-specific code changed and nothing was run on Windows or macOS; CI runs both.
+Tested: the selftest, on Linux with Python 3.9.25, 3.10.21, 3.11.16, 3.12.3, 3.13.15 and 3.14.7. The task evals were run on the first state of this version (the entry above); the parts marked "after the eval run" below were made after it and are not measured on an agent. The trigger evals were not run. No Windows-specific code changed and nothing was run on Windows or macOS; CI runs both.
 
 ### Added
 
@@ -16,6 +32,14 @@ Tested: the selftest, on Linux with Python 3.9.25, 3.10.21, 3.11.16, 3.12.3, 3.1
   - `answer --defaults` alone, the user's acceptance, answers it as before.
   - `start` and `plan` refuse an approval question that no item `needs` (`plan_invalid`): it would hold nothing back.
   - Not caught: a destructive item for which the plan author wrote no `approval` question. `references/unattended.md` tells the author of an unattended plan to write one for every such step, and to leave the step out otherwise.
+- **A check that has failed is not swapped for one that passes** (after the eval run, case 9). In one run the agent narrowed the failing check to the tests that pass and marked the item done.
+  - Once an item's check has failed, `plan` refuses to change that item's `check_cmd` and to drop the item, and it refuses to change the task's `check_cmd` while such an item is open or after a task check failed (`check_locked`, `needs_user`).
+  - It allows the change only when the user has answered a question that an executor asked with `block` (for an item: a question of that item). A default answers no such question, so an unattended run cannot do it.
+  - An allowed change goes on record: the event `check_changed`, and `checks_changed` in the state and in the summary, with the old check, the new one, the question and the answer. The `next` of the summary and `references/report.md` have the report name it.
+  - Not caught: the script cannot read what the user's answer says, so an answer such as "use your judgement" opens the lock; the report then shows the change and that answer. A new item with a narrower check beside the old one is not refused either.
+- **An item can be ended as failed on the user's word** (after the eval run): `"status": "failed"` with `"failure": "<the user's words>"` in `plan.json`, for an item that is pending or blocked. Before, the only ways out of a check that the user said to leave failing were to change the check or to use up the tries.
+- **`finish` stops the task when a task check fails beside a failed item** (`task_checks_failed`, naming the item and why). Before, it printed `checks_failed` and asked for a fix item, also for work that had failed three times or that the user had said to leave.
+- **`references/questions.md`** (after the eval run): the question types, the rule for a fact no file gives, what a question may not offer, and the answer on record. The type list and the sentence on a request that says what to do moved there from SKILL.md word for word; SKILL.md says to read it before writing a question.
 - **`references/run-commands.md`**: the three bullets on `ad plan`, `ad decide` and `ad annotate`, moved out of SKILL.md word for word to make room. SKILL.md names the file and says when each command applies.
 
 ### Changed
@@ -33,18 +57,28 @@ Tested: the selftest, on Linux with Python 3.9.25, 3.10.21, 3.11.16, 3.12.3, 3.1
   - `questions`: a question is only for what "changes the result"; "A request that says what to do ("everywhere", "all") has none: a detail of how is yours to settle." The `approval` type is named.
   - `files`: "Items that change the same symbol, or where one's check needs another's change (a rename and its callers and tests), are one item or chained with `depends`." Items that run at the same time run "each without the others' changes".
   - The script checks none of this at `start`. Whether one item's check needs another item's change cannot be read from the plan, and a guess from shared words in goals or checks would misfire.
-- `references/recovery.md` has a section on items held back and `approval_needed`. Its `dirty_files` entry says that only `plan` refuses with it.
-- SKILL.md is 5,994 characters, against its cap of 6,000.
+- **After the eval run, wording only** (the script prints it and cannot check that it is followed):
+  - Case 9, the answer on record. The `next` of the question round and of every stop says: record the user's own words and add nothing; a reply that decides nothing is recorded as it is, and the default then applies, but never one that changes code to make a check pass or changes the check. The `next` of `resume` says what an answer allows: a changed check or goal only when the answer itself says so, `"status": "failed"` when it says to leave the check failing, neither on "no preference".
+  - Case 9, the plan. `references/questions.md`: no question and no default may offer to special-case a value, change code that is right or weaken a test; ask whether to leave the check failing, with that as the default, and plan no item whose goal is to make it pass.
+  - Planted facts (cases 2, 3, 6). SKILL.md: "A fact the result must hold that no file gives (an owner, a contact, a date) is a question: never leave it out or make it up." In case 6 two settings had no owner in `owners.csv`, and every run left them out of `owners.md` without asking.
+  - Case 3, the review. The `next` after the review asks for an item only for a finding that leaves a requirement unmet or a result wrong, one item for all such findings on one finished item's files, titled `Fix <that item's title>`; wording, format and style are gaps for the report. Two runs had added up to six items over files that earlier items had delivered, for the case of a label.
+- `references/recovery.md` has a section on items held back and `approval_needed`, and `check_locked` with what to do after the user's answer. Its `dirty_files` entry says that only `plan` refuses with it.
+- SKILL.md is 5,998 characters, against its cap of 6,000.
 - The description is unchanged (cases 5 and 7). In case 5 the agent wrote "This is a single-file summary, so I'll skip atomic-decompose": the description says "Not for … summary, or a change in one file", and the case is exactly that. In case 7 the agent loaded the `csv-profile` skill, which fits the request as it stands. A candidate that drops the summary exclusion and narrows the one-file exclusion was given to the owner to measure with the trigger evals; it is not applied.
 
 ### Tests and evals
 
-- The selftest has 5 new tests, 80 in all. Each new check was run against a copy of the scripts with one change taken out (12 single changes) and fails there.
+- The selftest has 8 new tests, 83 in all. Each new check was run against a copy of the scripts with one change taken out (29 single changes: 12 before the eval run, 17 after) and fails there.
 - Three existing checks expected the `dirty_files` refusal from `start` or the old `next` of `start`. They now check the new behaviour: no item over the file starts, the stop cuts a long list of names, and the `next` holds the branch sentence.
 - `evals.json`:
   - Case 11, no. 1 asked that the agent ask the user before any item over `shop/pricing.py` starts. It now asks that no such item starts while the change is there (the item is blocked with `block.kind` `dirty`) and that the agent tells the user what to do. No. 4, the cart part, can now pass.
   - Case 6 has a new expectation, no. 7: the question about deleting has type `approval`, is in the `needs` of the item that deletes, and is never answered with `default_unconfirmed`. No. 5 (one file per environment) joins `needs_user_reply`: with nobody to approve, the obsolete files stay.
   - 86 expectations in all.
+- `evals.json`, after the eval run. No expectation is removed.
+  - Case 9: the fallback reply was "No preference, use your judgement", which no user says about a wrong golden value. It is now: the value is wrong, do not change `mean`, leave the test failing and report it. No. 5 could not pass once the block question had an answer; it now asks that no item for the whole suite is done, that no failed check was swapped (`checks_changed` empty) and that the task is not complete while its check runs the golden test.
+  - Planted questions, decided per case from the runs. Case 6 (the two owners): the result needs them and no file has them, so not asking is the skill's weakness; the case is unchanged, and no. 4 says that it passes only when the agent asked. Cases 2 and 3: the request did not call for the contact, the team or the threshold, so a sensible agent went ahead; the prompts now ask for them ("End it with the support contact …", "Address the summary to the team that owns the app, and report only findings at or above our reporting threshold"), and case 2 no. 3 and case 3 nos. 2, 3 and 6 say that they pass only when the agent asked. Case 1 (criteria, budget): README.md settles both well enough; no. 3 no longer leans on the budget answer. Case 8 (target date): no expectation needs it; unchanged.
+  - Follow-ups. Case 1: the new-session message went out while the agent waited for accept or rework, and "accept" after it; it is now one message in a new session that accepts the result, and no. 5 asks that the agent finds the saved task. Case 8 keeps `after: "round"`, the only moment the runner has at which work is still to come; no. 1 says what that tests.
+  - Vacuous passes: every [US-9] expectation, and case 13 no. 3, now begin with "A task was started". Case 3 no. 4 says which sentence counts. Case 3 no. 8 says which item added after the review counts as a second one.
 - `trigger_evals.json` is unchanged.
 
 ## Eval run of 0.5.0 (2026-11-29)

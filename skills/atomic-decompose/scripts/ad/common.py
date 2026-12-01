@@ -29,6 +29,13 @@ UNATTENDED = ("with nobody to reply (an unattended run), do not do it or decide 
               "and report what is needed")
 
 
+# said where an answer is recorded: the record must hold what the user said, not what the agent made of it
+USER_WORDS = ("Record the user's own words and add nothing of yours. A reply that decides nothing (\"no "
+              "preference\", \"use your judgement\") is recorded as it is; you then act on the question's default, "
+              "but never on one that changes code to make a check pass or changes the check: that check stays "
+              "failing and the report says so.")
+
+
 # said where a check fails: a check is evidence about the work, and a wrong one is the user's to settle
 WRONG_CHECK = ("Do not make a check pass that is itself wrong: one that contradicts the item's goal or the request, "
                "expects a wrong value, or can pass only if you special-case a value, break code that is right, "

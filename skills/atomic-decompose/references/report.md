@@ -15,6 +15,7 @@ When the action is `report`, the output is the summary: `ad finish --task <T>` p
    - `kept_files`: new files a run made that belong to no item and could not be put in the main folder, each with `why` (another file of that name is there, or the copy failed). The run's file is saved at `kept`; when `kept` is null it is lost;
    - `branches_left`: branches that hold an attempt that clashed and was redone. The user may delete them;
    - the cost;
+   - each `checks_changed` entry: a check that was changed, or whose item was dropped, after it had failed. Say what the check was, what it is now and the user's answer that allowed it, word for word;
    - each `unconfirmed_defaults` entry: say that the work acted on this default and that the user has not confirmed it;
    - every other assumption the result rests on that the request did not state and the user did not confirm, whether or not it was one of the plan's questions: the period, the currency or unit, which source or file you took, how you read an unclear word. One line each, named as an assumption.
 

@@ -10,7 +10,7 @@ import shutil
 
 from ad.common import (AUTO_FIXES, CHECK_TIMEOUT_S, cmd_line, _csv, ENV_MAX_PARALLEL, Fail, MAX_PARALLEL,
                        MAX_PARALLEL_LIMIT, names, _now, PROJECT_CONFIG, REPORT_DOC, SCHEMA, SCRIPT, TASK_DIR, TRIES, _ts,
-                       UNATTENDED, VERSION, WRONG_CHECK)
+                       UNATTENDED, USER_WORDS, VERSION, WRONG_CHECK)
 from ad.state import locked, _quiet, resolve_max_parallel, Task, usable_max_parallel, user_config_path
 from ad.plan import (add_question_to_plan_file, apply_plan, _list, _norm_path, plan_items, read_plan_file,
                      write_plan_file)
@@ -184,7 +184,8 @@ def advance(task, st):
                                for it in st["items"] if it["status"] != "dropped"],
                 "next": "ask all of these in one question, each labelled with its type and default, with "
                         f"`plan_items` in the prompt; record each reply with {cmd_line(task, 'answer', '--id', '<Q>', '--text', shlex.quote('<reply>'))} "
-                        f"(or `answer --defaults` when the user accepts them), then {nxt}. {unasked_defaults(task)}"}
+                        f"(or `answer --defaults` when the user accepts them), then {nxt}. {USER_WORDS} "
+                        f"{unasked_defaults(task)}"}
     # an `approval` question may stay open: its items wait, the rest goes ahead, and the task stops for it
     unanswered = [q["id"] for q in st["questions"] if q["answer"] is None and q["origin"] == "plan"
                   and q["type"] != "approval"]
@@ -231,6 +232,7 @@ def advance(task, st):
         failed = task_checks(task, st, f"task-{len(st['runs'])}")
         if failed:
             command, code, log = failed
+            st["check_failed"] = True
             if st["auto_fixes"] >= AUTO_FIXES:
                 return do_stop(task, st, "task_checks_failed", f"`{command}` still fails after {AUTO_FIXES} fix "
                                                                f"items; log {log}")
@@ -283,9 +285,11 @@ def advance(task, st):
     task.save(st)
     if "review" in out:
         return {**out, "action": "finish",
-                "next": f"read the review; for each finding to fix, add an item to {task.plan_path}, run "
-                        f"{cmd_line(task, 'plan')}, then {nxt}; keep the rest as named gaps; with nothing to fix, "
-                        f"{cmd_line(task, 'finish')}"}
+                "next": "read the review. A finding to fix is one that leaves a requirement unmet or a result "
+                        "wrong; wording, format and style are named gaps for the report, not items. Put the "
+                        "findings to fix on one finished item's files into one new item, titled `Fix <that "
+                        f"item's title>`, in {task.plan_path}, run {cmd_line(task, 'plan')}, then {nxt}; with "
+                        f"nothing to fix, {cmd_line(task, 'finish')}"}
     return {**out, **finish_now(task, st)}
 
 
@@ -326,7 +330,7 @@ def stop_action(task, st):
     return {"action": "stop", "condition": stop["condition"], "detail": stop["detail"],
             "questions": [qview(q) for q in st["questions"] if q["answer"] is None], "approvals": approvals,
             "next": "tell the user what the stop needs, all in one message, and wait for the reply; never approve "
-                    "a step yourself. After the reply: " + ", ".join(how) + ". Or, " + UNATTENDED}
+                    "a step yourself. After the reply: " + ", ".join(how) + f". {USER_WORDS} Or, " + UNATTENDED}
 
 
 def cmd_next(task, a):
@@ -540,6 +544,7 @@ def fail_try(task, item_id, command, code, log, run, mine):
     def go(st):
         it = items_by_id(st)[item_id]
         it["tries"] += 1
+        it["check_failed"] = True  # from now on `plan` changes this check only on the user's answer
         what = "timed out" if code is None else f"exited {code}"
         if it["tries"] < TRIES:
             task.event("item_retried", item_id, {"reason": f"`{command}` {what}", "log": log})
@@ -709,8 +714,12 @@ def cmd_resume(task, a):
         asked = {q["id"] for q in st["questions"] if q.get("origin") == "block" and q["answer"] is not None}
         waits = [it["id"] for it in st["items"] if it["status"] == "pending" and asked & set(it["needs"])]
         return {"status": "active", "was": was, "next": (
-            f"if the answer changes item {', '.join(waits)} (a wrong `check_cmd`, another goal), first edit "
-            f"{task.plan_path} and run {cmd_line(task, 'plan')}; then " if waits else "") + cmd_line(task, "next")}
+            f"if the user's answer itself says to change item {', '.join(waits)} (a wrong `check_cmd`, another "
+            f"goal), first edit {task.plan_path} and run {cmd_line(task, 'plan')}; if it says to leave a check "
+            "failing, do not change the check: give the item `\"status\": \"failed\"` and `\"failure\": \"<the "
+            "user's words>\"` there and run the same command. An answer that decides nothing (\"no preference\", "
+            "\"use your judgement\") allows neither a changed check nor code changed to make a check pass. "
+            "Then " if waits else "") + cmd_line(task, "next")}
     return locked(task, go)
 
 
@@ -777,6 +786,12 @@ def finish_now(task, st):
                                                     for it in st["items"]) else None
     if failed:
         command, code, log = failed
+        st["check_failed"] = True
+        gave_up = [f"item {it['id']} failed: {it['failure']}" for it in st["items"] if it["status"] == "failed"]
+        if gave_up:  # a fix item would redo what already failed, or what the user said to leave
+            return do_stop(task, st, "task_checks_failed", f"task check `{command}` exits {code}; "
+                           + "; ".join(gave_up) + f"; log {log}")
+        task.save(st)
         raise Fail("checks_failed", f"task check `{command}` exits {code}; log {log}:\n{tail(log, 15)}", 1,
                    "needs_fix", f"add a fix item to {task.plan_path}, run plan, then next")
     if st["git_top"]:
@@ -805,6 +820,7 @@ def summary(task, st):
                        for it in items if it["status"] == "failed"],
             "decisions": st["decisions"],
             "unconfirmed_defaults": unconfirmed,
+            "checks_changed": st.get("checks_changed", []),  # after the check failed, on the user's answer
             "changed_answers": [{"id": q["id"], "affected": q["affected"]} for q in st["questions"] if q["changed_at"]],
             "review": os.path.join(task.dir, "review.md") if st["review_state"] == "done" else None,
             "review_state": st["review_state"],  # `missing`: a review was due and its executor wrote none
@@ -824,7 +840,9 @@ def summary(task, st):
             "next": f"read {REPORT_DOC} and write the report it describes (answer first); "
                     f"after the user replies, {cmd_line(task, 'mark', '--mark', '<accepted|reworked|unmarked>')}"
                     + ("; the report must say that nobody confirmed the `unconfirmed_defaults`"
-                       if unconfirmed else "")}
+                       if unconfirmed else "")
+                    + ("; the report must name each check in `checks_changed`: what it was, what it is now and "
+                       "the user's answer that allowed it" if st.get("checks_changed") else "")}
 
 
 def cmd_mark(task, a):

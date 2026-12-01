@@ -403,6 +403,9 @@ def test_parallel_runs_land_in_order():
     append(os.path.join(t, "review.md"), "low mod.py:2 comment -> none\n")
     out, _ = run("next", "--task", t)
     check(out["action"] == "finish" and out["review"].endswith("review.md"), "[W6] the review result is handed back")
+    check("requirement unmet or a result wrong" in out["next"] and "not items" in out["next"]
+          and "one new item, titled `Fix <that item's title>`" in out["next"],
+          f"[F3] the review's next asks for an item only for a finding that makes the result wrong, one per finished item: {out['next']}")
     out, _ = run("finish", "--task", t)
     check(out["status"] == "complete" and out["review"], "[W9] finish completes and names the review")
 
@@ -2252,6 +2255,106 @@ def test_a_failed_check_says_what_to_do_when_the_check_is_wrong():
     check(C.WRONG_CHECK in it(t, "2")["goal"], "[E9] the goal of a fix item for the task checks says the same")
     check("special-cas" in read(os.path.join(os.path.dirname(C.REPORT_DOC), "recovery.md")).split("## check_failed")[1]
           .split("\n## ")[0], "[E9] recovery.md says it under check_failed")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# 0.6.0, after its eval run: a check that failed is not swapped, and the answer on record is the user's
+# ---------------------------------------------------------------------------------------------------------------
+
+def _failed_and_parked(check_cmd=()):
+    """A task whose item 2 has failed its check once and waits, stopped, on the question its executor asked."""
+    root = repo()
+    t, _ = start(root, [item("A", ["mod.py"], check_cmd=["true"]), item("B", ["mod.py"], check_cmd=["false"])],
+                 "--review", "never", check_cmd=check_cmd)
+    append(os.path.join(root, "mod.py"), "#\n")
+    run("done", "1", "--task", t)
+    append(os.path.join(root, "mod.py"), "#\n")
+    refused("check_failed", 1, "done", "2", "--task", t)
+    run("block", "2", "--question", "the check `false` is wrong: it can never pass", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "stop" and out["condition"] == "needs_user", f"[F1] the question stops the task: {out}")
+    check(C.USER_WORDS in out["next"], f"[F1] the stop's next says to record the user's own words: {out['next']}")
+    return t
+
+
+def _set(t, i, **fields):
+    edit_plan(t, lambda plan: [x.update(fields) for x in plan["items"] if str(x.get("id")) == i])
+
+
+def test_a_check_that_failed_is_changed_only_on_the_users_answer():
+    t = _failed_and_parked()
+    run("answer", "--id", "Q1", "--text", "Yes", "--source", "default_accepted", "--task", t)
+    run("resume", "--task", t)
+    _set(t, "2", check_cmd=["true"])
+    err = refused("check_locked", 1, "plan", "--task", t)
+    check("resolves: needs_user" in err and C.WRONG_CHECK in err, f"[F1] check_locked is the user's to clear: {err}")
+    check(it(t, "2")["check_cmd"] == ["false"], "[F1] a failed check is not changed on a default")
+    _set(t, "2", check_cmd=["false"], status="dropped")
+    refused("check_locked", 1, "plan", "--task", t)
+    check(it(t, "2")["status"] == "pending", "[F1] and its item is not dropped on a default")
+    edit_plan(t, lambda plan: (plan.update(check_cmd=["true"]), plan["items"][1].pop("status")))
+    refused("check_locked", 1, "plan", "--task", t)
+    check(state(t)["check_cmd"] == [], "[F1] nor is the task check changed while that item is open")
+    edit_plan(t, lambda plan: plan.update(check_cmd=[]))
+    # an item whose check never failed is edited as before
+    t2, _ = start(repo(), [item("A", ["mod.py"], needs=["Q1"])], check_cmd=(),
+                  questions=[{"type": "approval", "text": "Delete?", "default": "Yes"}])
+    _set(t2, "1", check_cmd=["true"])
+    run("plan", "--task", t2)
+    check(it(t2, "1")["check_cmd"] == ["true"] and not state(t2).get("checks_changed"),
+          "[F1] a check that has not failed is changed freely, and off the record")
+    # the user's answer allows it, on the record
+    run("answer", "--id", "Q1", "--text", "Run true instead", "--task", t)
+    _set(t, "2", check_cmd=["true"])
+    run("plan", "--task", t)
+    want = {"item": "2", "from": ["false"], "to": ["true"], "question": "Q1", "answer": "Run true instead"}
+    check(it(t, "2")["check_cmd"] == ["true"] and state(t)["checks_changed"] == [want],
+          f"[F1] after the user's answer the check is changed and the change is kept: {state(t).get('checks_changed')}")
+    check([e["data"] for e in events(t) if e["event"] == "check_changed"] == [want], "[F1] and is in the run record")
+    run("next", "--task", t)
+    append(os.path.join(state(t)["root"], "mod.py"), "#\n")
+    run("done", "2", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "report" and out["checks_changed"] == [want] and "`checks_changed`" in out["next"],
+          f"[F1] the summary lists the changed check and its next has the report name it: {out}")
+    doc = read(os.path.join(os.path.dirname(C.REPORT_DOC), "report.md"))
+    check("`checks_changed`" in doc, "[F1] report.md says what to write for checks_changed")
+
+
+def test_the_user_can_leave_a_check_failing():
+    t = _failed_and_parked(check_cmd=("false",))
+    run("answer", "--id", "Q1", "--text", "Leave it failing", "--task", t)
+    out, _ = run("resume", "--task", t)
+    check('"status": "failed"' in out["next"] and "use your judgement" in out["next"]
+          and "allows neither a changed check nor code changed to make a check pass" in out["next"],
+          f"[F2] resume's next says what the answer allows: {out['next']}")
+    _set(t, "2", status="failed")
+    err = refused("plan_invalid", 2, "plan", "--task", t)
+    check("`failure`" in err, f"[F2] an item is given up only with the reason: {err}")
+    _set(t, "2", failure="the user: leave it failing")
+    out, _ = run("plan", "--task", t)
+    check(out.get("failed") == ["2"] and it(t, "2")["status"] == "failed"
+          and it(t, "2")["failure"] == "the user: leave it failing" and it(t, "2")["check_cmd"] == ["false"],
+          f"[F2] the item ends failed with the reason, its check as it was: {out}")
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "stop" and out["condition"] == "task_checks_failed"
+          and "item 2 failed: the user: leave it failing" in out["detail"],
+          f"[F2] a task check that fails beside a failed item stops the task and names the item: {out}")
+    check(state(t)["status"] == "stopped", "[F2] the task is not complete")
+
+
+def test_the_question_round_asks_for_the_users_own_words():
+    t, out = start(repo(), [item("A", ["mod.py"], needs=["Q1"])],
+                   questions=[{"type": "scope", "text": "Which?", "default": "This"}])
+    check(out["action"] == "ask" and C.USER_WORDS in out["next"] and "add nothing of yours" in C.USER_WORDS
+          and "never on one that changes code to make a check pass" in C.USER_WORDS,
+          f"[F1] the question round's next says to record the user's own words: {out['next']}")
+    doc = read(os.path.join(os.path.dirname(C.REPORT_DOC), "questions.md"))
+    check("special-case" in doc and "never leave it out" in doc and "nothing of yours" in doc,
+          "[F1] questions.md holds what a question may not offer, the needed fact and the answer on record")
+    skill = read(os.path.join(os.path.dirname(os.path.dirname(C.REPORT_DOC)), "SKILL.md"))
+    check("references/questions.md" in skill and "never leave it out or make it up" in skill,
+          "[F4] SKILL.md names questions.md and the rule for a fact no file gives")
 
 
 def main():
