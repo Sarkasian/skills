@@ -2,6 +2,17 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## Holdout evals for 0.4.0 (2026-12-01)
+
+Six cases the skill was never tuned on, written by an agent that had not seen the fixes or earlier results. Cursor CLI, model "Auto", one run per case and arm, with a plain agent (no skill) as the baseline. Each expectation was labelled as outcome (right facts, sources that support them, gaps stated) or format (the skill's own lines, headings and fields).
+
+- First three cases (drone rules US and EU, PM2.5 limits, EU common charger): outcome expectations 11 of 13 with the skill and 11 of 13 without. Format expectations 7 of 8 with and 0 of 8 without, which a plain agent cannot pass. The two outcome misses in each arm are a clause that wants a fetch call for every cited page, where the search tool had already returned the page text.
+- Three harder cases (Japan's island count, the "UN says Chernobyl killed 4,000" claim, an Apollo 11 brief with one part that has no published answer), outcome-only expectations: 18 of 18 in both arms. One baseline pass is borderline: it says UNSCEAR avoids a single projected total and does not give uncertainty as the reason.
+- The plain agent made none of the mistakes the cases were built around: it used primary sources, kept forecast and measurement apart, and said what is not known.
+- Time on the harder cases: 115 to 122 s with the skill, 54 to 95 s without.
+
+So on questions of this size the skill showed no gain in outcome. The with and without figures of the earlier eval runs counted the skill's format and must not be read as its gain. Not tested: research long enough to need passes, a deep-research tool, weaker models.
+
 ## Eval run for 0.4.0 (2026-12-01)
 
 Cursor CLI, model "Auto", one machine, every run confined in a mount namespace (`run_evals.py --confine namespace`). With the skill only: 3 runs each of cases 1 to 3, 1 run each of cases 4 to 7, 13 runs. The version run was the first form of 0.4.0; the entry below says what was amended afterwards.

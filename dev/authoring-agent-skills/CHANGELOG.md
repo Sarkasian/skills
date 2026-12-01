@@ -1,5 +1,20 @@
 # Changelog
 
+## Holdout evals for 1.5.0 (2026-12-01)
+
+Three cases the skill was never tuned on, written by an agent that had not seen the fixes or earlier results. Cursor CLI, model "Auto", one run per case and arm. The baseline had no copy of this skill but did have the host's own `create-skill` skill and web access. Each expectation was labelled as outcome or as this skill's convention (its file names, lint warnings, counts).
+
+- Outcome expectations: 14 of 14 with the skill, 8 of 14 without. Convention expectations: 6 of 6 with, 3 of 6 without.
+- The gain is one case: asked to make a skill out of three always-true repository conventions, the agent with the skill put them in `AGENTS.md` and said why; the plain agent built the skill. Four of the six baseline misses are that one decision.
+- In the other two cases (a skill that is not picked up, evals from past failures) both arms did sound work. The baseline lacked trigger evals and did not say what it had not run.
+- What the skill arm did badly, which no expectation covers:
+  - Work nobody asked for: task evals, a changelog and a jump from 0.3.0 to 1.0.0 in the pickup case; two hooks in a second run of the conventions case.
+  - Eval prompts that give the answer away ("Do not guess day vs month").
+  - A trigger rate of 1.0 from judging agents that were shown the expected label beside each query.
+  - `pnpm install` run in the user's repository, with `pnpm-lock.yaml` and `.pnpm-store/` left behind.
+
+The with and without figures of the earlier eval runs counted this skill's conventions and must not be read as its gain. With one run per cell, a difference of one expectation is within noise.
+
 ## Eval run for 1.5.0 (2026-12-01)
 
 Cursor CLI, model "Auto", one machine, 3 runs per case, every run confined in a mount namespace (`run_evals.py --confine namespace`). Only the arm with the skill was run (`--arm with`), and only cases 1 and 2, the two with a weakness in the 1.4.1 run; the baselines of 2026-11-29 were not repeated. The skill was 1.5.0 as first written; what this run showed is changed in the 1.5.0 entry below and has not been run again.
