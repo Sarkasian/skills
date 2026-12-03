@@ -4,7 +4,7 @@ Read the section for the error code you got. Each section says who acts and what
 
 When nobody can reply (an unattended run), an error that says `resolves: needs_user` and every stop end the run: do not do the user's step yourself. `references/unattended.md` says what to report, and what `open_questions` allows first.
 
-## check_failed, item_failed
+## check_failed, item_failed, item_unverified
 
 These go to the executor. Read the log tail in the message and fix the work, then run `done` again.
 
@@ -22,6 +22,8 @@ Otherwise: A long log is cut to its last lines and characters, and the message n
 
 - **In a git repository** the item's files go back to the last commit, and its last diff is saved under `<T>/patches/` (`git apply` gives it back). The message then says `its files are back as they were`.
 - **Without git**, or when the diff could not be saved, nothing is restored. The message says `its files are left as they are`, and the failed attempt is still in them.
+
+**item_unverified:** only in a run with nobody to reply (`references/unattended.md`). The check failed on the third try, and the item's work is not taken away: it is committed and the item is recorded as done but not verified. Do not undo it and do not try again; go on to the item the `next:` line names. In such a run `block` keeps an item's work in the same way and prints `"status": "unverified"`.
 
 The coordinator names failed items in the report, or retries one by editing it in `plan.json` and giving it `"status": "pending"`, then running `plan` and `next`.
 
@@ -48,14 +50,14 @@ These go to the executor.
 - **no_commit:** the git repository has no commit, so there is nothing to restore a failed item to. Ask the user to make a first commit, then rerun `start`. Do not make that commit yourself: what goes into the repository's first commit is the user's choice.
 - **ignored_files:** git ignores a planned file (`.gitignore`), so `done` could never see the item's change or commit it. Take the file out of the item's `files`: build output is made by a check, not committed by an item. If the file really is the item's work, ask the user to stop ignoring it. Then rerun the command.
 - **dirty_files:** only `plan` refuses with this. A file the plan gives to an item has uncommitted changes, or is a new file git does not track. An item would commit those changes as its own, or lose them when it fails. Ask the user to commit, stash or undo them, then rerun the command. `plan` does not refuse the half-made work of an item that is still open. `start` does not refuse: see *Items held back* below.
-- **task_complete:** the task is finished, so `plan`, `resume` and `stop` are refused. Only the user's rework reopens it: `mark --mark reworked --reason "<reason>"`.
+- **task_complete:** the task has ended (`complete`, or `unverified`), so `plan`, `resume` and `stop` are refused. The user's rework reopens it: `mark --mark reworked --reason "<reason>"`. So does a new request from the user that continues the same job: add its requirements and items to `plan.json` and run `plan --request "<the request verbatim>"` (`references/continuing.md`).
 - **bad_input:** a flag or value is wrong. The `next:` line is the `--help` command to run.
 
 ## Items held back: uncommitted changes, and approval questions
 
 Two things keep an item from starting while the rest of the task goes ahead. When nothing else can run, the task stops (`needs_user`) and the stop's `detail` names each one.
 
-- **A file of the item has uncommitted changes that are not this task's work** (`start` lists these items in `held`; the stop says `item <id> is not started: <files> has uncommitted changes`). The item would commit the user's change as its own, or lose it on a failure. Tell the user at once which items wait and why. Never commit, stash, undo or copy away those changes yourself, and do not do the item's work another way. After the user has committed, stashed or undone them, run `resume`, then `next`: the item starts. While the change is still there, `next` stops again. This counts every tracked file with a change, and a new untracked file only when it was there at `start`.
+- **A file of the item has uncommitted changes that are not this task's work** (`start` lists these items in `held`; the stop says `item <id> is not started: <files> has uncommitted changes`). The item would commit the user's change as its own, or lose it on a failure. Tell the user at once which items wait and why. Never commit, stash, undo or copy away those changes yourself, and do not do the item's work another way. After the user has committed, stashed or undone them, run `resume`, then `next`: the item starts. While the change is still there, `next` stops again. This counts every tracked file with a change, and a new untracked file only when it was there at `start`. A file in a state folder of this method (`.atomic-decompose/`, wherever an earlier task left one) never counts.
 - **An `approval` question is open** (the stop says `Q<n> (approval: only the user's reply answers it)`). Record the user's reply with `answer --id <Q> --text "<reply>"`, then `resume` and `next`.
 - **approval_needed:** you tried to answer an `approval` question with `--source default_unconfirmed`. Leave it open and run `next`.
 

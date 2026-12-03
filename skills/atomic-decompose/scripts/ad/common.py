@@ -7,7 +7,7 @@ import os
 import shlex
 
 SCHEMA = 2
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 TRIES = 3
 MAX_PARALLEL = 4
 MAX_PARALLEL_LIMIT = 64
@@ -41,6 +41,16 @@ WRONG_CHECK = ("Do not make a check pass that is itself wrong: one that contradi
                "expects a wrong value, or can pass only if you special-case a value, break code that is right, "
                "weaken another test or change a file the request says to leave alone. That is a question for the "
                "user, not work to do.")
+
+
+# a task that has ended: `complete`, or `unverified` when an item's work is kept without a check that passed
+ENDED = ("complete", "unverified")
+
+
+def unverified_items(st):
+    """The items whose work is kept (committed, in a git repository) though no check verified it: in a run
+    with nobody to reply, an item that asked the user, or whose check still failed on the last try."""
+    return [it for it in st["items"] if it["status"] == "done" and it.get("unverified")]
 
 
 def unattended(st):

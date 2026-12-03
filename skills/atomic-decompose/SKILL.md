@@ -3,7 +3,7 @@ name: atomic-decompose
 description: "Runs work too large for one pass as small checked items from saved state, asking its open questions once. Use when the work has many items that each need judgement, will span sessions, or the user asks to plan, check or track it item by item; or to resume .atomic-decompose/. Not for a job that fits one pass, even over many files, or one edit, fix, fact, command, explanation or summary."
 license: MIT
 metadata:
-  version: 0.7.0
+  version: 0.7.1
 ---
 # Atomic Decompose
 
@@ -13,11 +13,11 @@ You plan and ask; the script runs the work. `ad` is `python3 <dir>/scripts/decom
 
 ## Continuing a task
 
-After compaction, or in a new session with a folder under `<workspace>/.atomic-decompose/`, run `ad status --task <T>` and do its `next`. With several folders, take the newest `updated_at` in `state.json`. Never ask the user again what `status` shows as answered. If the user says this method should not have engaged, run `ad log wrong_engagement --task <T>`.
+After compaction, or in a new session with a folder under `<workspace>/.atomic-decompose/`, run `ad status --task <T>` and do its `next`. Never ask the user again what `status` shows as answered. For several folders, or a request the saved task does not cover (new work, never answered by "complete"), read `references/continuing.md`. If the user says this method should not have engaged, run `ad log wrong_engagement --task <T>`.
 
-## 1. Plan
+## 1. Plan file
 
-Read only what the plan needs. Then write a plan file, in a temp folder outside the workspace:
+The plan is a JSON file for `ad start`, not the host's plan mode: never call `switchMode` or `createPlan`, and confirm nothing with the user before `start`. Read only what it needs, then write it in a temp folder outside the workspace:
 
 ```json
 {"question": "Are slugify and truncate added to textutils.py, tested and listed in README.md?",
@@ -36,8 +36,8 @@ Read only what the plan needs. Then write a plan file, in a temp folder outside 
 - **One item, one deliverable.** Its `goal` is all the executor gets, so look the facts up and write them in: names, places in the file, the exact behaviour, the edge cases.
 - **`files`**: every file the item may change (`dir/` covers a folder). Items that share a file run in order in one executor; items that share none run at the same time, each without the others' changes. So give separable parts separate files, but do not force a split: the script decides what runs at once, even when the user asks for parallel work. Items that change the same symbol, or where one's check needs another's change (a rename and its callers and tests), are one item or chained with `depends`. `depends: ["<id>"]` makes an item wait for another's result (its `id`, or its position from 1).
 - **`check_cmd`**, on every item with `files`: the repository's own test command as one string, narrowed to the item where possible. It must fail while the work is missing or wrong; where no test would (a rename, a removal, docs), add a search: `python3 -m unittest -q && ! grep -rn old_name src README.md`. The top-level `check_cmd` checks the whole task.
-- **A read-only item** (research, a comparison) has no `files`. Give it `check`: the points you will judge its result by. For a research item, read `references/research-items.md`.
-- **`questions`**: only what neither the request nor the workspace answers and whose answer changes the result, each with the `default` you would act on. A fact the result must hold that no file gives (an owner, a contact, a date) is a question: never leave it out or make it up. Before you write one, read `references/questions.md`: the types (`scope`, `user_only`, `confirm`), when a request has none, and what no question may offer. `approval` is a step that deletes something or cannot be undone, and only the user's reply answers it. Put each question's id in the `needs` of the items it changes.
+- **A read-only item** (research, a comparison): read `references/research-items.md` first.
+- **`questions`**: only what neither the request nor the workspace answers and whose answer changes the result, each with the `default` you would act on. A fact the result must hold that no file gives (an owner, a contact, a date) is a question: never leave it out or make it up. Before you write one, read `references/questions.md`: the types (`scope`, `user_only`, `confirm`), when a request has none, and what no question may offer. `approval` is a step that deletes something or cannot be undone, and only the user's reply answers it.
 - **`skill`**: the name of an installed skill that fits the item, if one does.
 
 Then run `ad start --root <the repository or folder the request names; file paths start there> --statement "<the request verbatim>" --plan <file>`. Add `--mode delegate` only when the user asks you to delegate the work, `--mode main_session` when you have no tool that starts another agent on a prompt and returns its reply, and `--max-parallel <N>` when the user says how many may work at once.
@@ -57,5 +57,4 @@ When the action is `report`, read `references/report.md` and write the report it
 - Edit, commit or revert workspace files yourself, except as an executor following a brief (`do_yourself`).
 - Clear a stop without the user's reply, or approve a step for them.
 - End your turn while an executor is still working.
-- Quote check output in the report except from a fresh run.
 - Edit `state.json` or `record.jsonl` by hand.

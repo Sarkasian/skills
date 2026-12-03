@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import filecmp
+import json
 import os
 import shlex
 import shutil
@@ -148,6 +149,9 @@ def write_brief(task, st, run):
              f"A step outside the goal (other files, deleting, contacting anyone): {cmd_line(task, 'block', '<id>', '--approval', shlex.quote('<step>'))}, then go on.",
              f"When every item is finished, run {cmd_line(task, 'next')} and do what it prints."
              if run["self"] else "Do not ask the user anything. Reply with one line per item saying what you did."]
+    before = finished_before(task, st, run)
+    if before:
+        lines.append("Already finished in this workspace; build on it and never do it again: " + " | ".join(before))
     if needs:
         lines.append("Settled: " + "; ".join(f"{q}: {qs[q]['text']} = {qs[q]['answer']}" for q in needs))
     live = [d for d in st["decisions"] if not d.get("superseded_by")]
@@ -174,6 +178,32 @@ def write_brief(task, st, run):
     with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
         f.write("\n".join(lines) + "\n")
     return path
+
+
+def finished_before(task, st, run):
+    """What earlier work in this workspace already finished, for a brief: the done items of the other tasks in
+    the same state folder, and of this task once the user's new request extended it (`plan --request`). A new
+    request is then not done by doing the old work twice."""
+    out, folder = [], os.path.dirname(task.dir)
+    for name in sorted(os.listdir(folder)):
+        other = st if os.path.join(folder, name) == task.dir else None
+        if other is None:
+            try:
+                with open(os.path.join(folder, name, "state.json"), encoding="utf-8", errors="surrogateescape") as f:
+                    other = json.load(f)
+            except (OSError, ValueError):
+                continue  # not a task folder, or a state that cannot be read: nothing to say about it
+        elif not st.get("requests"):
+            continue
+        if not isinstance(other, dict) or other.get("status") == "handed_back":
+            continue
+        done = [f"{it['title']} ({', '.join(it['files']) or 'read-only'}"
+                + (", not verified)" if it.get("unverified") else ")")
+                for it in other.get("items") or [] if isinstance(it, dict) and it.get("status") == "done"
+                and it.get("id") not in (run["items"] if other is st else ())]
+        if done:  # ponytail: the first 30 titles of a task; `status` on that task lists them all
+            out.append(f"task {name}: " + "; ".join(done[:30]) + (f" and {len(done) - 30} more" if len(done) > 30 else ""))
+    return out
 
 
 def outside_root(run, top_of_run):
