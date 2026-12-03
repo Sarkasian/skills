@@ -3,6 +3,7 @@
 Read this during a run when the work changes, when you make a real choice between options, or when an item that is not finished needs new direction. Read its last section, *Who does the work*, before `start` when the user asks you to delegate or asks for parallel work, and whenever you are not sure who is to edit the files. `<T>` is the task folder, as in SKILL.md.
 
 - **The work changes** (a discovery, or the user rescopes): edit `<T>/plan.json`, then run `ad plan --task <T>`. It adds new items and edits items that have not started. To drop one, give it `"status": "dropped"`. To end one that the user said to leave undone, give it `"status": "failed"` and `"failure": "<the user's words>"`. A check that has failed is changed, and its item dropped, only after the user answered a question about it (`check_locked` in `references/recovery.md`). When the user asks for something new that the task's requirements do not cover, read `references/continuing.md`.
+- **The action `extend_plan`** (an item with `"extend_plan": true` is done): no item starts until you have read its result, edited `<T>/plan.json` and run `ad plan --task <T>`. The `next:` line says how. `ad plan --task <T> --stands` says the plan stands as it is. The warnings of `start` are printed again.
 - **The review** (the action `finish` with `review`): add an item only for a finding that leaves a requirement unmet or a result wrong, one item for all such findings on one finished item's files, titled `Fix <that item's title>`. Wording, format and style are gaps you name in the report.
 - **A real choice between options**: `ad decide --question "<choice>" --chosen "<option>" --reject "<option>::<why it lost>" --criteria <Q-ids> --task <T>`, with `--because "<evidence>"` when no question holds the criteria.
 - **New direction for an item not yet finished**: `ad annotate --item <id> --note "<direction>" --task <T>`. Its next brief carries the note. A running item reads it only on a retry.
@@ -17,6 +18,7 @@ Set this at `ad start`. One side edits the files of a brief, never both.
   - Never start an executor in the background and then also do the items yourself. Two writers of one brief end as two versions of the same files.
   - If you find you cannot start an executor after all, do each brief yourself, one after the other, in the folder the brief names, and run `next` after the last `done`.
   - If it happened anyway, nothing is lost: the stop `land_blocked` says where each side's work is and how to keep both (`references/recovery.md`).
+  - `in_place` in the output: the root holds uncommitted files that no item owns, and a copy would not hold them. The items that write then run one after the other in the main folder; nothing for you to do.
 - **`--mode delegate`** only when the user asks you to delegate the work.
 - **The user asks for parallel work:** do not force a split for it. The script decides what runs at once, even when the user asks for parallel work: items that share no file run at the same time, items that share one run in order.
 - **`--max-parallel <N>`** when the user says how many may work at once.

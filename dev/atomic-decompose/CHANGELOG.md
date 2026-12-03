@@ -2,6 +2,46 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.7.4 (2026-12-03)
+
+Not tagged. Three things that a review of 0.7.3 expected to go wrong in the first ten minutes of a one-hour research job: the second planning stage is skipped, the plan is written by reading the material, and the mechanics of notes items (new files, quotes in a JSON check, uncommitted sources). The planned decomposition is unchanged and is still the default path. One new optional plan field (`extend_plan`), one new flag (`plan --stands`) and one new token in `check_cmd` (`{checks}`).
+
+Tested: the selftest (111 tests, 6 new, each fails on 0.7.3) and the linter, on Linux with Python 3.9 and 3.13. The research plan of `research-plan.md` was driven through the script by hand, with no model, on a corpus of 30 files in four folders, in `main_session` mode, three times: sources committed, sources uncommitted, no git. All three reached the report. Nothing here was run on an agent: no task eval and no trigger eval. Nothing was run on Windows or macOS.
+
+### Changed
+
+- **The script leads the second planning stage.** An item may carry `"extend_plan": true` (a survey or discovery item). When it is done, `next` prints the action `extend_plan` and starts nothing: it names the result to read, says to give each waiting item a goal that names its sources by path, to split by deliverable and source group, to run `ad plan --task <T>` and then `next`.
+  - Items that depend on it do not start until `plan` has run after it with a change in the plan. A `plan` that changes nothing prints `"extended": false` and releases nothing; `plan --stands` says the plan stands as it is.
+  - That `plan` prints the warnings of `start` again.
+  - The action comes before any other run starts, so an item that does not depend on the survey waits for that `plan` too.
+- **Planning by commands, not by reading.** SKILL.md: material too large to read is listed and sized with `ls`, `wc` and `head` of a few files, and item 1 is a survey with `extend_plan`. `planning.md`, *Planning in stages*: the survey's result is one table (group, files, size, serves, open) of at most 40 rows, made from names and first lines; a corpus of more than about 200 files or a dozen top folders gets one survey item per top folder.
+- **A plan of new files needs no flag** when the root holds something else the plan names: a `protect` path, or a path in a goal or a check. `--new-files` still works. Otherwise `files_not_found` prints, in `next:`, the command that was run with `--new-files` added. The check exists to catch a wrong `--root`, so it is not dropped.
+- **A check can be a script.** `{checks}/<name>` in a `check_cmd` is a file in the folder `checks/` beside the plan file. `start` and `plan` copy that folder to `<T>/checks/` and the check runs from there; the brief shows the real path. A script that is not there is a plan problem. No quote needs escaping inside JSON, and the checks are in the task folder, not in `/tmp`.
+- **Uncommitted sources.** When the root is a git repository with uncommitted or untracked files that no item owns, and more than one run would write, the writers run one after the other in the main folder and no worktree is made; read-only items still run at the same time. `start` and each such round print `in_place` with the files and the reason. A worktree holds committed files only, so an executor there would not find the sources. Nothing for the agent to do, and the user's files are never committed.
+- **No git:** `start` prints `no_git`: no commits, nothing restored when an item fails, no check for changes outside an item's files, writers take turns. The behaviour is as before; it was not said.
+- **The review brief** carries each item's `check` points ("Judged by: ...") and the path of a read-only item's result, which is not in the diff.
+- **Less to read.**
+  - `unattended.md` is 1.9k characters (was 7.9k): what is needed before `start`. The rest is in `unattended-questions.md`, `unattended-stop.md` and `unattended-unverified.md`, each named by the output that leads there (`unasked_defaults`, a stop, `item_unverified`); the report of such a run is a section of `report.md`.
+  - `plan-examples.md` is two files, `build-plan.md` and `research-plan.md`. The research example uses `extend_plan` and five check scripts.
+  - `next:` lines: `check_failed` says what follows the third failure and to go on; a stop for uncommitted files says first never to commit, stash, undo or copy them; `plan_invalid` says that places count from 0. `outside_files` and `land_blocked` already held the whole procedure and are unchanged.
+- `research-items.md`, *Notes: a file or a result*: notes items with `files` work with committed sources, uncommitted sources and no git; read-only notes are only for parts that must run at the same time in the last two cases.
+- `extend_plan` that is not `true` or `false` is a plan problem.
+- SKILL.md is 6,000 characters (cap 6,000). Moved to make room for the two new lines: "Items that share a file run in order in one executor; items that share none run at the same time" (in `planning.md`, where it already was), and the three conditions for `run-commands.md` joined into one sentence.
+
+### Tests changed
+
+- `test_worktree_leftovers_are_kept`: its setup now commits the `.gitignore` it writes. Left untracked, it makes the writers work in place under the new rule, and the test is about worktrees. Its assertions are unchanged.
+- [U1] and [D1] follow text that moved: the section on unverified items is read from `unattended-unverified.md`, and the plans from `build-plan.md` and `research-plan.md`.
+
+### Known, not changed
+
+- While one uncommitted file that no item owns is under the root, the writers lose their parallel run, also when no item needs that file. The script cannot know which files an item reads.
+- A check script in `<T>/checks/` is not covered by `check_locked`: `plan` copies the folder again, so a script can be replaced after it failed.
+- "The root holds something the plan names" is a heuristic over the words of goals and checks.
+- One run is done by the coordinator itself unless `--mode delegate`. So the survey is done in the coordinator's context.
+- The script does not check "one dimension per level".
+- `recovery.md` (16k) is not split; an error names its section.
+
 ## 0.7.3 (2026-12-03)
 
 Not tagged. The skill told the agent how to fill the plan's fields and never how to decompose; this release puts the method of PRINCIPLES.md into what the agent reads, for jobs of the size "research a subject for an hour and write a report" or a release with 15 changes. Mostly text; two small engine changes that planning in stages needs. No new plan field, flag or command.

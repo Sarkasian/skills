@@ -27,4 +27,10 @@ When the task stopped instead (the action is `stop`), there is no report yet. Sa
 
 A task that ended `unverified` is marked like a complete one: accepted when the user takes the unverified items as they are. Nothing later turns such an item into a verified one; for rework, plan an item that redoes or checks its work.
 
-When the user accepts, run `ad mark --mark accepted --task <T>`. For rework, run `ad mark --mark reworked --reason "<reason>" --task <T>` and do its `next`. If the user says neither, run `ad mark --mark unmarked --task <T>`. When nobody can reply (an unattended run), do not ask for a mark and do not run `mark`: `references/unattended.md`.
+When the user accepts, run `ad mark --mark accepted --task <T>`. For rework, run `ad mark --mark reworked --reason "<reason>" --task <T>` and do its `next`. If the user says neither, run `ad mark --mark unmarked --task <T>`.
+
+## With nobody to reply (an unattended run)
+
+The rules of such a run are in `references/unattended.md`.
+
+Write the report as above. Name each `unconfirmed_defaults` entry and say that nobody confirmed it. Name every other assumption the result rests on in the same list, whether or not it was one of the plan's questions: a period, a currency or unit, a source you chose, a reading of an unclear word. Do not ask the user to accept or rework, and do not run `ad mark`: say that the task is not marked.

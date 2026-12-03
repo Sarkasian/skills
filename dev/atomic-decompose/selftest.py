@@ -464,6 +464,8 @@ def test_worktree_leftovers_are_kept():
     root = repo()
     with open(os.path.join(root, ".gitignore"), "w") as f:
         f.write("local.cfg\n")
+    sh(root, "git", "add", ".gitignore")  # 0.7.4: with an untracked file under the root no worktree is used
+    sh(root, "git", "commit", "-qm", "ignore")
     append(os.path.join(root, "local.cfg"), "x\n")
     sees = "test -f local.cfg"
     if not can_symlink():
@@ -2503,12 +2505,15 @@ def test_an_unattended_block_keeps_the_work_as_unverified():
           f"[U1] status shows it too: {out['items']}")
     refused("task_complete", 1, "resume", "--task", t)
     run("mark", "--mark", "accepted", "--task", t)
-    report, doc = read(C.REPORT_DOC), read(os.path.join(REFS, "unattended.md"))
+    # 0.7.4: the section moved to a file of its own, which unattended.md and the error point to
+    report, doc = read(C.REPORT_DOC), read(C.UNVERIFIED_DOC)
+    check("`references/unattended-unverified.md`" in read(os.path.join(REFS, "unattended.md")),
+          "[U1] unattended.md says when to read unattended-unverified.md")
     check("`unverified`" in report and report.find("`unverified`") < report.find("The supporting points")
           and "in the workspace" in report and "not complete" in report,
           "[U1] report.md puts the unverified items straight after the first sentence")
     check("## An item that cannot be verified keeps its work" in doc and "item_unverified" in doc,
-          "[U1] unattended.md says what happens to such an item")
+          "[U1] unattended-unverified.md says what happens to such an item")
     # with a user to ask, nothing changes: the diff is shelved and the files go back
     root = repo()
     t, _ = start(root, [item("A", ["mod.py"], check_cmd=["false"])])
@@ -3047,11 +3052,14 @@ def test_skill_md_leads_through_the_decomposition():
     check(len(items) > 2 and any(it.get("depends") for it in items)
           and len({tuple(it["files"]) for it in items}) == len(items) and set(items[-1]["depends"]) == {"1", "2", "3"},
           "[D1] the example plan has more than two items, each with files of its own, and a last item that depends on the others")
-    for name in ("planning.md", "plan-examples.md", "research-items.md"):
+    # 0.7.4: plan-examples.md is two files, so that a job reads one
+    for name in ("planning.md", "build-plan.md", "research-plan.md", "research-items.md"):
         check(f"`references/{name}`" in section and os.path.isfile(os.path.join(REFS, name)),
               f"[D1] section 1 says when to read references/{name}")
-    for block in re.findall(r"```json\n(\{.*?)```", read(os.path.join(REFS, "plan-examples.md")), re.S):
-        check(len(json.loads(block)["items"]) >= 2, "[D1] each whole plan in plan-examples.md is valid JSON")
+    blocks = [b for name in ("build-plan.md", "research-plan.md")
+              for b in re.findall(r"```json\n(\{.*?)```", read(os.path.join(REFS, name)), re.S)]
+    check(len(blocks) == 2 and all(len(json.loads(b)["items"]) >= 2 for b in blocks),
+          "[D1] each whole plan in build-plan.md and research-plan.md is valid JSON")
 
 
 def test_items_that_wait_for_one_item_get_its_result_and_can_still_be_planned():
@@ -3086,6 +3094,203 @@ def test_items_that_wait_for_one_item_get_its_result_and_can_still_be_planned():
     t, out = start(repo(), [item("A", ["mod.py"], check_cmd=["true"]), item("B", ["other.py"], check_cmd=["true"], depends=["1"]),
                             item("C", ["README.md"], check_cmd=["true"], depends=["2"])], check_cmd=("true",))
     check(out["items"] == ["1", "2", "3"], f"[D2] a chain with one dependant each stays one run: {out['items']}")
+
+
+# ---------------------------------------------------------------- 0.7.4
+
+def test_an_extend_plan_item_has_the_script_lead_the_second_plan():
+    root = repo({f"f{n}.py": "x = 1\n" for n in range(6)} | {"mod.py": "m\n", "other.py": "o\n"})
+    survey = item("Survey", ["notes/survey.md"], check_cmd=["true"], extend_plan=True)
+    t, out = start(root, [survey, item("Part A", [f"f{n}.py" for n in range(6)], check_cmd=["true"], depends=["1"]),
+                          item("Part B", ["other.py"], check_cmd=["true"], depends=["1"]),
+                          item("Alone", ["mod.py"], check_cmd=["true"])], "--max-parallel", "1", check_cmd=("true",))
+    bundle = [w for w in out.get("warnings", []) if "lists 6 files" in w]
+    check(bundle and json.loads(read(os.path.join(t, "plan.json")))["items"][0].get("extend_plan") is True
+          and all("extend_plan" not in x for x in json.loads(read(os.path.join(t, "plan.json")))["items"][1:]),
+          f"[X1] the field is kept in the task's plan file, on its item only: {out.get('warnings')}")
+    os.makedirs(os.path.join(root, "notes"))
+    write(os.path.join(root, "notes", "survey.md"), "| group |\n")
+    run("done", "1", "--task", t)
+    if it(t, "4")["status"] == "running":
+        append(os.path.join(root, "mod.py"), "# alone\n")
+        run("done", "4", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "extend_plan" and out["items"] == ["1"] and [w["id"] for w in out["waiting"]] == ["2", "3"]
+          and out["read"] == [os.path.join(real(root), "notes", "survey.md")]
+          and f"plan --task {shlex.quote(t)}" in out["next"] and "--stands" in out["next"]
+          and "do not read the sources" in out["next"] and "names the sources" in out["next"],
+          f"[X1] after the survey the script prints extend_plan, not a dispatch: {out}")
+    check(all(it(t, i)["status"] == "pending" for i in ("2", "3")), "[X1] no item that depends on it has started")
+    out, _ = run("plan", "--task", t)
+    check(out.get("extended") is False and "nothing in the plan changed" in out["next"],
+          f"[X1] `plan` on an unchanged plan does not release them: {out}")
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "extend_plan", "[X1] and next says extend_plan again")
+    edit_plan(t, lambda p: (p["items"][2].update(goal="Part B, from other.py as the survey says"),
+                            p["items"].append(item("Part C", ["README.md"], check_cmd=["true"], depends=["1"], id="n1"))))
+    out, _ = run("plan", "--task", t)
+    check(out["edited"] == ["3"] and len(out["added"]) == 1 and any("lists 6 files" in w for w in out.get("warnings", [])),
+          f"[X1] the edited plan is taken, and the warnings of start are said again: {out}")
+    out, _ = run("next", "--task", t)
+    check(out["action"] != "extend_plan" and it(t, "2")["status"] == "running",
+          f"[X1] then the waiting items start: {out}")
+    # the plan stands as it is: one flag says so
+    root = repo()
+    t, _ = start(root, [item("Survey", ["mod.py"], check_cmd=["true"], extend_plan=True),
+                        item("Part", ["other.py"], check_cmd=["true"], depends=["1"])], check_cmd=("true",))
+    append(os.path.join(root, "mod.py"), "# survey\n")
+    run("done", "1", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "extend_plan", "[X1] a chain waits too")
+    out, _ = run("plan", "--stands", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "do_yourself" and out["items"] == ["2"], f"[X1] plan --stands lets the plan go on as it is: {out}")
+    err = refused("plan_invalid", 2, "start", "--separate", "--root", root, "--statement", "s", "--plan",
+                  plan_file([item("A", ["mod.py"], extend_plan="yes")]))
+    check("extend_plan" in err, f"[X1] a value that is not true is a plan problem: {err}")
+
+
+def test_a_check_can_be_a_script_in_the_task_folder():
+    root = repo()
+    folder = os.path.join(TMP, "checks-plan")
+    os.makedirs(os.path.join(folder, "checks"))
+    write(os.path.join(folder, "checks", "has.py"),
+          'import sys\nsys.exit(0 if sys.argv[2] in open(sys.argv[1]).read() else "it\'s not in \\"the\\" file")\n')
+    cmd = PY + " {checks}/has.py mod.py part"
+    path = plan_file([item("A", ["mod.py"], check_cmd=[cmd])], check_cmd=(), name=os.path.join("checks-plan", "plan.json"))
+    out, _ = run("start", "--root", root, "--statement", "s", "--plan", path)
+    t = out["task_dir"]
+    kept = os.path.join(t, "checks", "has.py")
+    check(os.path.isfile(kept) and kept in read(out["brief"]).replace(shlex.quote(os.path.join(t, "checks")), os.path.join(t, "checks")),
+          "[X2] start copies the folder `checks` beside the plan into the task folder, and the brief names the script there")
+    append(os.path.join(root, "mod.py"), "# other\n")
+    err = refused("check_failed", 1, "done", "1", "--task", t)
+    check('not in "the" file' in err, f"[X2] the script runs and its message is shown: {err}")
+    append(os.path.join(root, "mod.py"), "# part\n")
+    out, _ = run("done", "1", "--task", t)
+    check(out["status"] == "done", "[X2] and the item is done when the script passes")
+    err = refused("plan_invalid", 2, "start", "--separate", "--root", root, "--statement", "s", "--plan",
+                  plan_file([item("A", ["mod.py"], check_cmd=[PY + " {checks}/none.py"])], check_cmd=(),
+                            name=os.path.join("checks-plan", "plan2.json")))
+    check("none.py" in err and "checks" in err, f"[X2] a script that is not there is a plan problem: {err}")
+
+
+def test_uncommitted_sources_make_the_writers_work_in_place():
+    two = lambda: [item("A", ["mod.py"], check_cmd=["true"]), item("B", ["other.py"], check_cmd=["true"])]  # noqa: E731
+    root = repo()
+    os.makedirs(os.path.join(root, "corpus"))
+    write(os.path.join(root, "corpus", "a.txt"), "source\n")
+    t, out = start(root, two(), check_cmd=("true",))
+    runs = state(t)["runs"]
+    check("corpus/a.txt" in out["in_place"]["files"] and "one after the other" in out["in_place"]["note"]
+          and "never commit" in out["in_place"]["note"] and len(runs) == 1 and not runs[0]["worktree"]
+          and runs[0]["items"] == ["1"],
+          f"[X3] with an uncommitted file no item owns, one writer starts, in the main folder, and start says why: {out}")
+    append(os.path.join(root, "mod.py"), "# a\n")
+    run("done", "1", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["items"] == ["2"] and not state(t)["runs"][-1]["worktree"],
+          f"[X3] the next writer follows, in place too: {out}")
+    append(os.path.join(root, "other.py"), "# b\n")
+    run("done", "2", "--task", t)
+    check("?? corpus/" in sh(root, "git", "status", "--porcelain"), "[X3] the user's files are never committed")
+    t, out = start(repo(), two(), check_cmd=("true",))
+    check("in_place" not in out and out["action"] == "dispatch" and all(r["worktree"] for r in state(t)["runs"]),
+          f"[X3] a root with nothing uncommitted still gets one worktree per run: {out}")
+    # without git, start says what that means
+    plain = os.path.join(TMP, "plain74")
+    os.makedirs(plain)
+    write(os.path.join(plain, "a.txt"), "a\n")
+    t, out = start(plain, [item("A", ["a.txt"], check_cmd=["true"])], check_cmd=())
+    check("no_git" in out and "commit" in out["no_git"] and "no_git" not in start(repo(), two())[1],
+          f"[X3] start says when the root is not a git repository: {out.get('no_git')}")
+
+
+def test_a_plan_of_new_files_needs_no_flag_when_the_root_holds_what_it_names():
+    root = repo()
+    args = ("start", "--root", root, "--statement", "s", "--plan")
+    err = refused("files_not_found", 1, *args, plan_file([item("A", ["notes/a.md"], check_cmd=["true"])], check_cmd=()))
+    line = next(l for l in err.splitlines() if l.startswith("next:"))
+    check(f"start --root {shlex.quote(root)} --statement s --plan" in line and line.rstrip().endswith("--new-files"),
+          f"[X4] files_not_found prints the exact command to rerun: {line}")
+    path = plan_file([item("A", ["notes/a.md"], check_cmd=["true"], goal="write notes/a.md from other.py")], check_cmd=())
+    refused("files_not_found", 1, "start", "--root", TMP, "--statement", "s", "--plan", path)
+    out, _ = run(*args, path)
+    check(out["action"] == "do_yourself", "[X4] a plan of new files starts without the flag when a path its goal names is there")
+    _n[0] += 1
+    path = os.path.join(TMP, f"plan{_n[0]}.json")
+    write(path, json.dumps({"question": "q?", "requirements": ["r1"], "protect": ["other.py"],
+                            "items": [item("A", ["notes/b.md"], check_cmd=["true"])]}))
+    out, _ = run(*args, path, "--separate")
+    check(out["action"] == "do_yourself", "[X4] or when a `protect` path is there")
+
+
+def test_the_review_brief_names_what_a_read_only_item_is_judged_by():
+    root = repo()
+    look = {"title": "Compare", "goal": "compare the two", "covers": ["R1"], "check": ["both are named", "one is chosen"]}
+    t, out = start(root, [look, item("A", ["mod.py"], check_cmd=["true"], check=["no base() left"])],
+                   "--review", "always", "--mode", "main_session", check_cmd=("true",))
+    for _ in range(4):
+        for x in state(t)["items"]:
+            if x["status"] == "running" and x["files"]:
+                append(os.path.join(root, "mod.py"), "# a\n")
+                run("done", x["id"], "--task", t)
+            elif x["status"] == "running":
+                write(os.path.join(t, "results", "1.md"), "both; the first\n")
+                run("done", x["id"], "--task", t)
+        out, _ = run("next", "--task", t)
+        if out["action"] == "review":
+            break
+    brief = read(state(t)["runs"][-1]["brief"])
+    check(out["action"] == "review" and "Judged by: both are named; one is chosen" in brief
+          and "Judged by: no base() left" in brief and os.path.join(t, "results", "1.md") in brief
+          and "each `Judged by` point" in brief,
+          f"[X5] the review brief carries each item's check points and a read-only item's result: {brief}")
+
+
+def test_reading_load_before_start_and_at_an_error():
+    skill = read(os.path.join(REFS, "..", "SKILL.md"))
+    check("`wc`" in skill and '"extend_plan": true' in skill and "never read it to plan" in skill,
+          "[X6] SKILL.md says to size material too large to read with a command, and to plan a survey with extend_plan")
+    doc = read(os.path.join(REFS, "unattended.md"))
+    later = ("unattended-questions.md", "unattended-stop.md", "unattended-unverified.md")
+    check(len(doc) < 2000 and all(f"`references/{n}`" in doc and os.path.isfile(os.path.join(REFS, n)) for n in later)
+          and not os.path.exists(os.path.join(REFS, "plan-examples.md")),
+          f"[X6] unattended.md holds what is needed before start, under 2,000 characters ({len(doc)}), and points to the rest")
+    text = read(ad.commands.__file__) + read(ad.common.__file__)
+    check(all(n in text for n in later), "[X6] the script's output leads to each of the later files")
+    planning, research = read(os.path.join(REFS, "planning.md")), read(os.path.join(REFS, "research-plan.md"))
+    check('"extend_plan": true' in planning and "--stands" in planning and "{checks}" in planning
+          and '"extend_plan": true' in research and "{checks}/cites.py" in research and "--stands" in research,
+          "[X6] planning.md and the research example use extend_plan and check scripts")
+    # the research example, as written: its plan and its scripts start, and a citation to no file is refused
+    root = repo({"corpus/data/c.csv": "id\n1\n", "corpus/minutes/m.md": "m\n", "brief.md": "Q1 Q2 Q3\n"})
+    folder = os.path.join(TMP, "research-plan")
+    os.makedirs(os.path.join(folder, "checks"))
+    scripts = re.findall(r"```python\n(# (\w+\.py) .*?)```", research, re.S)
+    for body, name in scripts:
+        write(os.path.join(folder, "checks", name), body)
+    write(os.path.join(folder, "plan.json"), re.search(r"```json\n(\{.*?)```", research, re.S).group(1))
+    write(os.path.join(folder, "request.txt"), re.search(r'Request: "(.*)"', research).group(1))
+    out, _ = run("start", "--root", root, "--statement-file", os.path.join(folder, "request.txt"), "--plan",
+                 os.path.join(folder, "plan.json"), "--mode", "main_session")
+    t = out["task_dir"]
+    check(len(scripts) == 5 and out["items"] == ["1"] and len(os.listdir(os.path.join(t, "checks"))) == 5,
+          f"[X6] the research example starts with no flag, survey first, its five scripts in the task folder: {out}")
+    os.makedirs(os.path.join(root, "notes"))
+    write(os.path.join(root, "notes", "survey.md"), "| group | files | size | serves | open |\n|---|---|---|---|---|\n"
+          "| corpus/data | corpus/data/*.csv (1) | 1 KB | figure | - |\n")
+    err = refused("check_failed", 1, "done", "1", "--task", t)
+    check("corpus/minutes" in err and "go on to your next item" in err.split("next:")[1],
+          f"[X6] the survey's script names the folder the table lacks, and next says what follows a third failure: {err}")
+    append(os.path.join(root, "notes", "survey.md"), "| corpus/minutes | corpus/minutes/*.md (1) | 1 KB | Q3 | - |\n")
+    run("done", "1", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "extend_plan" and [w["id"] for w in out["waiting"]] == ["2", "3", "4", "5"],
+          f"[X6] and after the survey the script has the plan extended: {out}")
+    err = refused("plan_invalid", 2, "start", "--separate", "--root", root, "--statement", "s", "--plan",
+                  plan_file([{"title": "A"}, {"title": "B", "goal": "g", "covers": ["R9"], "files": ["brief.md"]}]))
+    check("places count from 0" in err, f"[X6] plan_invalid says how its places count: {err}")
 
 
 def main():

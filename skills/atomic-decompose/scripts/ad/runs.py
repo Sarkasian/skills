@@ -7,10 +7,10 @@ import os
 import shlex
 import shutil
 
-from ad.common import cmd_line, Fail, _now, TASK_DIR, TRIES
+from ad.common import cmd_line, Fail, names, _now, TASK_DIR, TRIES
 from ad.state import _quiet
 from ad.vcs import covered, dirty_files, git, git_top, head, restore_paths, save_patch, untracked
-from ad.checks import check_unrunnable, run_checks, tail
+from ad.checks import check_unrunnable, resolved, run_checks, tail
 
 
 def items_by_id(st):
@@ -25,7 +25,9 @@ def open_needs(st, it):
 def plan_runs(st):
     """Group the items that can start now into runs (lists of item ids, each in dependency order)."""
     by = items_by_id(st)
-    pend = [it for it in st["items"] if it["status"] == "pending" and not open_needs(st, it)]
+    # what waits on an `extend_plan` item starts only once `plan` has run after that item was finished
+    pend = [it for it in st["items"] if it["status"] == "pending" and not open_needs(st, it)
+            and not any(by[d].get("extend_plan") and not by[d].get("extended") for d in it["depends"])]
     ready = {it["id"] for it in pend if all(by[d]["status"] == "done" for d in it["depends"])}
     parent = {i: i for i in ready}
 
@@ -101,6 +103,14 @@ def start_runs(task, st, groups):
     top = st["git_top"]
     writes_runs = [g for g in groups if any(by[i]["files"] for i in g)]
     if len(writes_runs) > 1 and not top:  # no git: no worktrees, so the writers take turns
+        groups = [writes_runs[0]] + [g for g in groups if g not in writes_runs]
+    # A worktree holds committed files only: with uncommitted or untracked files under the root (sources the
+    # user has not committed), an item there would not find them. The writers then take turns in the main
+    # folder too. A file of an item of this task does not count: it is that item's work, or holds it back.
+    owned = [f for it in st["items"] for f in it["files"]]
+    loose = sorted(p for p in dirty_files(top, st["root"]) if not covered(p, owned)) if top and len(writes_runs) > 1 else []
+    st["in_place"] = names(loose, 5)
+    if loose:
         groups = [writes_runs[0]] + [g for g in groups if g not in writes_runs]
     use_worktrees = top is not None and len([g for g in groups if any(by[i]["files"] for i in g)]) > 1
     # ponytail: ignored top-level entries (.venv, .env, node_modules) are linked, not copied, so checks run as
@@ -184,7 +194,7 @@ def write_brief(task, st, run):
             lines.append(f"Builds on item {d}, {dep['title']}: read {where} before you start"
                          + (" (not verified)" if dep.get("unverified") else ""))
         if it["check_cmd"]:
-            lines.append("Checks (`done` runs them): " + " && ".join(it["check_cmd"]))
+            lines.append("Checks (`done` runs them): " + " && ".join(resolved(task, c) for c in it["check_cmd"]))
         if it["check"]:
             lines.append("Judged by: " + "; ".join(it["check"]))
         for note in it["notes"]:
@@ -456,9 +466,12 @@ def start_review(task, st):
              f"The changes: in {st['root']} run `git diff {st['base_head']} HEAD`" if st["git_top"]
              else f"The changes are in {st['root']}.",
              "Items:"]
-    lines += [f"- {it['id']} {it['title']}: {it['goal']}" for it in items]
+    lines += [f"- {it['id']} {it['title']}: {it['goal']}"
+              + ("" if it["files"] else f" Its result, which is not in the diff: {result_path(task, it)}.")
+              + (" Judged by: " + "; ".join(it["check"]) if it["check"] else "") for it in items]
     lines += [f"Planned files left unchanged: {unchanged_note(items)}"] if unchanged_note(items) else []
-    lines += ["Check the diff against the requirements and goals: bugs, missing cases, broken or lost tests, "
+    lines += ["Check the diff, and each result named above, against the requirements, the goals and each "
+              "`Judged by` point: bugs, missing cases, broken or lost tests, "
               "conflicts between items, and anything a goal asked for that is not there.",
               f"Write one line per finding to {path}: `<high|medium|low> <file>:<line> <problem> -> <fix>`, "
               f"or `no findings`. Then: if another agent gave you this brief, reply to it with the number of findings; "

@@ -81,12 +81,17 @@ def check_syntax(command):
     return None
 
 
+def resolved(task, command):
+    """The command as it runs: `{checks}` is the task's own folder of check scripts, `<task>/checks`."""
+    return command.replace("{checks}", shlex.quote(os.path.join(task.dir, "checks")))
+
+
 def run_checks(task, commands, cwd, stem, timeout):
     """[(command, exit code or None, log path)] for each command; stops at the first failure."""
     out = []
     for n, command in enumerate(commands, 1):
         log = os.path.join(task.dir, "logs", f"{stem}-{n}.log")
-        code = run_check(command, cwd, log, timeout)
+        code = run_check(resolved(task, command), cwd, log, timeout)
         out.append((command, code, log))
         if code != 0:
             break
