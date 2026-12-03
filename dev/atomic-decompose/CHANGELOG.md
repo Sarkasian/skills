@@ -2,6 +2,30 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.7.3 (2026-12-03)
+
+Not tagged. The skill told the agent how to fill the plan's fields and never how to decompose; this release puts the method of PRINCIPLES.md into what the agent reads, for jobs of the size "research a subject for an hour and write a report" or a release with 15 changes. Mostly text; two small engine changes that planning in stages needs. No new plan field, flag or command.
+
+Tested: the selftest (105 tests, 2 new, both fail on 0.7.2) and the linter, on Linux with Python 3.9 and 3.13. The research plan in `plan-examples.md` was run through the script by hand on a small corpus, with its two check scripts: each check failed on wrong work and passed on right work. Nothing here was run on an agent: no task eval and no trigger eval. Nothing was run on Windows or macOS.
+
+### Changed
+
+- **SKILL.md, section 1, is the method.** Six numbered steps before the plan file: the question; the requirements; the parts, split along one dimension, with each item's title starting with its part; items split until atomic; the test of the split (no overlap, every requirement covered, what depends on what); a last item that assembles one document or one release. The example is a release with four items in four parts, each with files of its own, a leave-alone and a tell-me requirement, `protect`, and a last item that `depends` on the other three.
+- **New `references/plan-examples.md`:** a research report as a whole plan (survey, notes per sub-question, a computed figure, sections, summary), a release of eight items as a table, and the two-item example that was in SKILL.md, named as the shape of a small job only.
+- **New `references/planning.md`:** files and order; checks for code and for a report, notes or data, what is not a check, and two check scripts (citations exist; summary figures are in a section); planning in stages for material too large to read first.
+- **`references/research-items.md`** is the research method: requirements, parts by sub-question, survey, notes per part with citations, computed figures, contradictions resolved and named, synthesis last, summary from the sections; when notes are files and when they are read-only results. The text on a research engine and paid passes is kept at its end.
+- **Engine: a dependent item is told where the earlier result is.** Its brief has "Builds on item N, <title>: read <path> before you start" for each item it depends on. Before, `depends` only ordered the items and the brief said nothing.
+- **Engine: items that wait for an item with several dependants no longer join its run.** They stay pending until it is finished, can be edited by `plan` from its result, and then run at the same time where their files allow. A chain in which each item has one dependant is one run as before. No existing test depended on the old grouping.
+- `references/questions.md` shows the form of a question in the plan file.
+- Moved out of SKILL.md (5,999 characters, cap 6,000), each to a file SKILL.md says when to read: the two-item example and "the goal is all the executor gets, look the facts up" (`plan-examples.md`; the rule itself is in step 4); the rules for shared files and symbols, `dir/`, `depends` by id or position, the search check for a rename, `skill` (`planning.md`); the form of a question and `needs` (`questions.md`); "never ask again what `status` shows as answered" (`continuing.md`); "`ad --help` lists every command" (`recovery.md`); when `--mode main_session` applies (`run-commands.md`, which had it). Two sentences that say what a reference holds moved to the top of that reference (`questions.md`, `report.md`).
+
+### Known, not changed
+
+- One run is done by the coordinator itself unless `--mode delegate`. So the survey, and the last item, are done in the coordinator's context.
+- `check` points reach the executor ("Judged by") and nobody else: the review brief lists titles and goals.
+- In a git repository a parallel item works in a worktree that holds committed files only; uncommitted sources are not there. `research-items.md` says to use read-only notes items then.
+- The script does not check "one dimension per level": the part is the start of a title.
+
 ## 0.7.2 (2026-12-03)
 
 Not tagged. Seven faults from the eval of 0.7.1 on GPT-5.4 Mini (239 of 360 expectations, against 303 for a plain agent), and three in the eval's reply hook. The planned decomposition is unchanged and is still the default path: nothing here replaces, demotes or flags it. New flags and a new plan field make this Minor by the rules above; it is numbered as a patch for the same reason as 0.7.1.

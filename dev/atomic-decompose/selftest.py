@@ -3032,6 +3032,62 @@ def test_the_reply_hook_reports_what_waits_for_the_user():
           "[H1] a task that ended unverified waits for the user's mark, not for an answer")
 
 
+# ---------------------------------------------------------------- 0.7.3
+
+def test_skill_md_leads_through_the_decomposition():
+    """PRINCIPLES.md: the decomposition is the default path and is in SKILL.md, not only in a reference."""
+    skill = read(os.path.join(REFS, "..", "SKILL.md"))
+    section = skill.split("\n## 1. ")[1].split("\n## 2. ")[0]
+    steps = re.findall(r"^(\d)\. \*\*([^*]+)\*\*", section.split("```json")[0], re.M)
+    check([name.rstrip(".") for _, name in steps] == ["Question", "Requirements", "Parts", "Items", "Test the split", "Last item"]
+          and [n for n, _ in steps] == list("123456") and "ONE dimension" in section and "atomic" in section,
+          f"[D1] section 1 has the six steps of the decomposition, in order, before the plan file: {steps}")
+    plan = json.loads(section.split("```json")[1].split("```")[0])
+    items = plan["items"]
+    check(len(items) > 2 and any(it.get("depends") for it in items)
+          and len({tuple(it["files"]) for it in items}) == len(items) and set(items[-1]["depends"]) == {"1", "2", "3"},
+          "[D1] the example plan has more than two items, each with files of its own, and a last item that depends on the others")
+    for name in ("planning.md", "plan-examples.md", "research-items.md"):
+        check(f"`references/{name}`" in section and os.path.isfile(os.path.join(REFS, name)),
+              f"[D1] section 1 says when to read references/{name}")
+    for block in re.findall(r"```json\n(\{.*?)```", read(os.path.join(REFS, "plan-examples.md")), re.S):
+        check(len(json.loads(block)["items"]) >= 2, "[D1] each whole plan in plan-examples.md is valid JSON")
+
+
+def test_items_that_wait_for_one_item_get_its_result_and_can_still_be_planned():
+    root = repo()
+    survey = {"title": "Survey", "goal": "list the sources", "covers": ["R1"], "check": ["every source is listed"]}
+    t, out = start(root, [survey, item("Part A", ["mod.py"], check_cmd=["true"], depends=["1"]),
+                          item("Part B", ["other.py"], check_cmd=["true"], depends=["1"]),
+                          item("Report", ["README.md"], check_cmd=["true"], depends=["2", "3"])], "--review", "never",
+                   check_cmd=("true",))
+    check(out["items"] == ["1"] and [i["status"] for i in state(t)["items"]] == ["running", "pending", "pending", "pending"],
+          f"[D2] an item that several items wait for runs without them: {out.get('items')}")
+    result = os.path.join(t, "results", "1.md")
+    write(result, "A: mod.py\nB: other.py\n" + "x" * 50000)
+    run("done", "1", "--task", t)
+    edit_plan(t, lambda p: p["items"][1].update(goal="Part A, from mod.py as the survey says"))
+    out, _ = run("plan", "--task", t)
+    check(out["edited"] == ["2"] and "ignored_edits" not in out, f"[D2] the waiting items can be edited from its result: {out}")
+    out, _ = run("next", "--task", t)
+    briefs = [read(r["brief"]) for r in state(t)["runs"][1:]]
+    check(out["action"] == "dispatch" and [r["items"] for r in out["runs"]] == [["2"], ["3"]]
+          and all(f"Builds on item 1, Survey: read {result} before you start" in b for b in briefs)
+          and "from mod.py as the survey says" in briefs[0] and "x" * 100 not in briefs[0],
+          f"[D2] they then run at the same time, each told where the result is, not what it says: {out.get('runs')}")
+    for r, (i, name) in zip(state(t)["runs"][1:], (("2", "mod.py"), ("3", "other.py"))):
+        append(os.path.join(r["dir"], name), "# part\n")
+        run("done", i, "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["items"] == ["4"] and "Builds on item 2, Part A: read mod.py before you start" in read(out["brief"])
+          and "Builds on item 3, Part B: read other.py" in read(out["brief"]),
+          "[D2] an item that depends on items with files is told to read those files")
+    # a plain chain is still one run for one executor
+    t, out = start(repo(), [item("A", ["mod.py"], check_cmd=["true"]), item("B", ["other.py"], check_cmd=["true"], depends=["1"]),
+                            item("C", ["README.md"], check_cmd=["true"], depends=["2"])], check_cmd=("true",))
+    check(out["items"] == ["1", "2", "3"], f"[D2] a chain with one dependant each stays one run: {out['items']}")
+
+
 def main():
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
