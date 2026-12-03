@@ -2458,6 +2458,255 @@ def test_an_unattended_run_ends_when_the_fix_item_asks_about_the_task_check():
         check(state(t)["checks_changed"], "[H103] a later session with the user's answer can change the check")
 
 
+# ---------------------------------------------------------------- 0.7.1: the three faults of the 60-run review
+
+REFS = os.path.dirname(C.REPORT_DOC)
+
+
+def test_an_unattended_block_keeps_the_work_as_unverified():
+    root = repo()
+    t, _ = start(root, [item("A", ["mod.py"], check_cmd=["false"]),
+                        item("B", ["other.py"], check_cmd=["true"], depends=["1"])], "--unattended", check_cmd=("true",))
+    append(os.path.join(root, "mod.py"), "# the work\n")
+    out, _ = run("block", "1", "--question", "the check `false` is wrong: it can never pass", "--task", t)
+    one = it(t, "1")
+    check(out["status"] == "unverified" and "do not undo" in out["next"] and "next item: 2" in out["next"]
+          and one["status"] == "done" and one["unverified"]["kind"] == "question"
+          and "it can never pass" in one["unverified"]["why"],
+          f"[U1] with nobody to reply, a block records the item as done but not verified, with the reason: {out}")
+    check("# the work" in read(os.path.join(root, "mod.py")) and not sh(root, "git", "status", "--porcelain", "mod.py")
+          and "NOT VERIFIED: " in sh(root, "git", "log", "-1", "--format=%B", one["commit"])
+          and not os.path.exists(os.path.join(t, "patches", "1-blocked.patch")),
+          "[U1] the work stays in the workspace, committed with the reason, and is not shelved to a patch")
+    append(os.path.join(root, "other.py"), "# b\n")
+    run("done", "2", "--task", t)
+    check(it(t, "2")["status"] == "done" and "unverified" not in it(t, "2"),
+          "[U1] an item that depends on it runs, and is not unverified for depending on it")
+    out, _ = run("next", "--task", t)
+    st = state(t)
+    check(out["action"] == "report" and out["status"] == "unverified" and st["status"] == "unverified"
+          and [(u["id"], u["kind"], u["commit"]) for u in out["unverified"]] == [("1", "question", one["commit"])]
+          and [i["status"] for i in out["items"]] == ["unverified", "done"]
+          and out["cost"]["done"] == 1 and out["cost"]["unverified"] == 1,
+          f"[U1] the run reaches the report, and the task ends unverified, not complete: {out}")
+    check(out["next"].startswith("the task is NOT complete") and "`unverified`" in out["next"]
+          and "in the workspace" in out["next"] and st["questions"][0]["answer"] is None
+          and events(t)[-1]["data"] == {"condition": "unverified"},
+          f"[U1] the report's next says so plainly, and the question stays open on record: {out['next']}")
+    out, _ = run("status", "--task", t)
+    check(out["status"] == "unverified" and out["items"][0]["status"] == "unverified"
+          and out["items"][0]["unverified"]["kind"] == "question" and out["items"][1]["status"] == "done",
+          f"[U1] status shows it too: {out['items']}")
+    refused("task_complete", 1, "resume", "--task", t)
+    run("mark", "--mark", "accepted", "--task", t)
+    report, doc = read(C.REPORT_DOC), read(os.path.join(REFS, "unattended.md"))
+    check("`unverified`" in report and report.find("`unverified`") < report.find("The supporting points")
+          and "in the workspace" in report and "not complete" in report,
+          "[U1] report.md puts the unverified items straight after the first sentence")
+    check("## An item that cannot be verified keeps its work" in doc and "item_unverified" in doc,
+          "[U1] unattended.md says what happens to such an item")
+    # with a user to ask, nothing changes: the diff is shelved and the files go back
+    root = repo()
+    t, _ = start(root, [item("A", ["mod.py"], check_cmd=["false"])])
+    append(os.path.join(root, "mod.py"), "# the work\n")
+    out, _ = run("block", "1", "--question", "the check is wrong", "--task", t)
+    check(out["status"] == "blocked" and "# the work" not in read(os.path.join(root, "mod.py"))
+          and os.path.isfile(os.path.join(t, "patches", "1-blocked.patch")),
+          "[U1] an attended run still shelves the work and waits for the user")
+    # nothing to keep: the item waits as before, and the run ends at the stop
+    t, _ = start(repo(), [item("A", ["mod.py"], check_cmd=["false"])], "--unattended")
+    run("block", "1", "--question", "Which name?", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(it(t, "1")["status"] == "blocked" and out["action"] == "stop" and out["condition"] == "needs_user",
+          "[U1] an item with no change in its files is not called done: it stays blocked")
+
+
+def test_an_unattended_approval_block_keeps_the_items_own_files():
+    root = repo()
+    t, _ = start(root, [item("A", ["mod.py"], check_cmd=["true"]), item("B", ["mod.py"], check_cmd=["true"])],
+                 "--unattended", check_cmd=("true",))
+    append(os.path.join(root, "mod.py"), "# a\n")
+    append(os.path.join(root, "other.py"), "# a step nobody approved\n")
+    err = refused("outside_files", 1, "done", "1", "--task", t)
+    check("block 1 --approval" in err, "[U2] outside_files names block --approval")
+    out, _ = run("block", "1", "--approval", "change other.py: the goal needs it", "--task", t)
+    one = it(t, "1")
+    check(out["status"] == "unverified" and one["unverified"]["kind"] == "approval"
+          and "change other.py" in one["unverified"]["why"] and one["unverified"]["uncommitted"] == ["other.py"],
+          f"[U2] an approval nobody can give leaves the item done but not verified, and names the step: {one}")
+    check("# a\n" in sh(root, "git", "show", "HEAD:mod.py") and "nobody approved" not in sh(root, "git", "show", "HEAD:other.py")
+          and "nobody approved" in read(os.path.join(root, "other.py")),
+          "[U2] the item's own files are committed; the step outside them stays in the workspace, uncommitted")
+    append(os.path.join(root, "mod.py"), "# b\n")
+    out, _ = run("done", "2", "--task", t)
+    check(out["status"] == "done", "[U2] the next item of the run is not refused for the first one's step")
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "report" and out["status"] == "unverified"
+          and out["unverified"][0]["uncommitted"] == ["other.py"] and "`uncommitted`" in out["next"],
+          f"[U2] the run reaches the report, which names the uncommitted file: {out}")
+    # in a worktree: the item's commit lands with the run
+    root = repo()
+    t, out = start(root, [item("A", ["mod.py"], check_cmd=["true"]), item("B", ["other.py"], check_cmd=["true"])],
+                   "--unattended", "--review", "never", check_cmd=("true",))
+    r1, r2 = (r["dir"] for r in state(t)["runs"])
+    check(out["action"] == "dispatch" and r1 != r2, "[U2] two runs work in worktrees")
+    append(os.path.join(r1, "mod.py"), "# kept\n")
+    run("block", "1", "--approval", "delete the old cache", "--task", t)
+    append(os.path.join(r2, "other.py"), "# b\n")
+    run("done", "2", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "report" and "# kept" in read(os.path.join(root, "mod.py"))
+          and it(t, "1")["commit"] == sh(root, "git", "log", "--format=%H", "--grep", "NOT VERIFIED").strip(),
+          f"[U2] work kept in a worktree lands in the main folder with its commit: {out}")
+
+
+def test_an_unattended_item_whose_check_keeps_failing_keeps_its_work():
+    root = repo()
+    t, _ = start(root, [item("Break", ["mod.py"]), item("Next", ["other.py"], depends=["1"], check_cmd=["true"])],
+                 "--unattended")
+    append(os.path.join(root, "mod.py"), "def base():\n    return 2\n")
+    for _ in (1, 2):
+        refused("check_failed", 1, "done", "1", "--task", t)
+    err = refused("item_unverified", 1, "done", "1", "--task", t)
+    one = it(t, "1")
+    check("return 2" in sh(root, "git", "show", "HEAD:mod.py") and not os.path.exists(os.path.join(t, "patches"))
+          and one["status"] == "done" and one["unverified"]["kind"] == "check" and "on all 3 tries" in one["unverified"]["why"]
+          and "next item: 2" in err and "not verified" in err,
+          f"[U3] after three failed tries the work stays, recorded as not verified with the reason: {err}")
+    check(it(t, "2")["status"] == "running", "[U3] work that depends on it does not fail with it")
+    append(os.path.join(root, "other.py"), "# n\n")
+    run("done", "2", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "report" and out["status"] == "unverified" and len(state(t)["items"]) == 2
+          and out["task_check"]["result"] == "FAILED" and out["task_check"]["kind"] == "fails"
+          and "task check FAILED" in out["next"] and out["failed"] == [] and out["cost"]["tries"] == 4,
+          f"[U3] the task check that fails with it makes no fix item: the report carries it as FAILED: {out}")
+    out, _ = run("finish", "--task", t)
+    check(out["status"] == "unverified" and "task_check" in out, "[U3] finish prints the same summary again")
+    # a fix item for the task check is not kept this way: the run ends on the failed check, as in 0.7.0
+    root = repo()
+    t, _ = start(root, [item("A", ["mod.py"], check_cmd=["true"])], "--unattended", check_cmd=(FAIL_CHECK,))
+    append(os.path.join(root, "mod.py"), "#\n")
+    run("done", "1", "--task", t)
+    run("next", "--task", t)
+    append(os.path.join(root, "mod.py"), "# a try\n")
+    run("block", "2", "--question", "the check is wrong", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["condition"] == "task_checks_failed" and it(t, "2")["status"] == "blocked" and "unverified" not in out,
+          "[U3] a fix item that asks about the task check still ends the run as a failed task check")
+    check("item_unverified" in read(os.path.join(REFS, "recovery.md")).split("## check_failed")[1].split("\n## ")[0],
+          "[U3] recovery.md has item_unverified with the failed checks")
+
+
+def test_a_new_request_on_a_finished_task_is_planned():
+    root = repo()
+    t, out = start(root, [item("A", ["mod.py"])])
+    check("Already finished" not in read(out["brief"]), "[N1] a first task's brief names no earlier work")
+    append(os.path.join(root, "mod.py"), "#\n")
+    run("done", "1", "--task", t)
+    run("next", "--task", t)
+    run("mark", "--mark", "accepted", "--task", t)
+    st = state(t)
+    st["version"] = "0.7.0"  # a task that 0.7.0 finished: its state has none of the fields 0.7.1 adds
+    check(not {"requests", "unverified"} & set(st) and not any("unverified" in i for i in st["items"]),
+          "[N1] the state of a plain finished task has only the fields 0.7.0 wrote")
+    write(os.path.join(t, "state.json"), json.dumps(st))
+    out, _ = run("status", "--task", t)
+    check(out["status"] == "complete" and "new_request" in out["next"] and "plan --request" in out["new_request"]
+          and 'never answer it with "complete"' in out["new_request"] and " start" in out["new_request"],
+          f"[N1] status on a complete task says that a new request needs a new plan: {out.get('new_request')}")
+    err = refused("task_complete", 1, "plan", "--task", t)
+    check("plan --request" in err and "mark --mark reworked" in err,
+          f"[N1] plan on a finished task names the way for a new request, and the one for rework: {err}")
+    edit_plan(t, lambda p: (p["requirements"].append("r2"),
+                            p["items"].append(item("B", ["other.py"], covers="R2", check_cmd=["true"]))))
+    out, _ = run("plan", "--request", "also change other.py", "--task", t)
+    st = state(t)
+    check(out["added"] == ["2"] and out["kept"] == ["1"] and st["status"] == "active" and st["mark"] is None
+          and st["requests"][0]["text"] == "also change other.py" and st["requirements"] == ["r1", "r2"],
+          f"[N1] plan --request reopens the finished task and adds the new requirement and item: {out}")
+    out, _ = run("next", "--task", t)
+    brief = read(out["brief"])
+    check(out["action"] == "do_yourself" and out["items"] == ["2"]
+          and f"Already finished in this workspace; build on it and never do it again: task {os.path.basename(t)}: "
+              "A (mod.py)\n" in brief, f"[N1] the brief for the new item says what is already finished: {brief}")
+    append(os.path.join(root, "other.py"), "#\n")
+    run("done", "2", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "report" and out["status"] == "complete" and it(t, "1")["commit"] != it(t, "2")["commit"],
+          "[N1] the extended task finishes, with the old item left as it was")
+    # another job in the same workspace is a new task; its brief names what the earlier task finished
+    t2, out = start(root, [item("C", ["README.md"], check_cmd=["true"])])
+    check(t2 != t and f"task {os.path.basename(t)}: A (mod.py); B (other.py)\n" in read(out["brief"]),
+          "[N1] a new task's brief names the items an earlier task in the workspace finished")
+    skill, doc = read(os.path.join(REFS, "..", "SKILL.md")), read(os.path.join(REFS, "continuing.md"))
+    check("`references/continuing.md`" in skill and 'never answered by "complete"' in skill
+          and "ad plan --request" in doc and "`ad start`" in doc
+          and set(re.findall(r"`ad (\w+)", doc)) <= set(dc.COMMANDS) | {"start"},
+          "[N1] SKILL.md says when to read continuing.md, which gives both ways with real commands")
+
+
+def test_start_does_not_hold_an_item_for_the_methods_own_leftovers():
+    root = repo({"sub/a.txt": "a\n"})
+    # what an earlier task left where its start was cut off before the folder's .gitignore was written
+    left = os.path.join(root, "sub", C.TASK_DIR, "20260101-old", "patches")
+    os.makedirs(left)
+    write(os.path.join(left, "1-blocked.patch"), "diff\n")
+    check(C.TASK_DIR in sh(root, "git", "status", "--porcelain", "--untracked-files=all"), "[N2] git sees the leftover")
+    t, out = start(root, [item("S", ["sub/"], check_cmd=["true"])])
+    check("held" not in out and out["action"] == "do_yourself" and it(t, "1")["status"] == "running"
+          and state(t)["start_dirty"] == {}, f"[N2] a state folder's files hold no item back: {out}")
+    append(os.path.join(root, "sub", "a.txt"), "b\n")
+    out, _ = run("done", "1", "--task", t)
+    check(out["status"] == "done" and os.path.isfile(os.path.join(left, "1-blocked.patch"))
+          and C.TASK_DIR not in sh(root, "git", "show", "--stat", "HEAD"),
+          "[N2] and the item neither commits nor removes them")
+    write(os.path.join(root, "sub", "user.txt"), "the user's\n")
+    t, out = start(root, [item("S2", ["sub/"], check_cmd=["true"])])
+    check(out["action"] == "stop" and it(t, "1")["block"]["files"] == ["sub/user.txt"],
+          "[N2] a new file of the user's there still holds the item back")
+
+
+def test_the_plan_is_a_file_for_start_not_the_hosts_plan_mode():
+    skill = read(os.path.join(REFS, "..", "SKILL.md"))
+    section = skill.split("\n## 1. ")[1].split("\n## 2. ")[0]
+    first = section.split("```json")[0]
+    check(not re.search(r"^## 1\. Plan$", skill, re.M) and "JSON file for `ad start`" in first,
+          "[P1] the plan section says at once that the plan is a JSON file for `ad start`")
+    check("not the host's plan mode" in first and "`switchMode`" in first and "`createPlan`" in first
+          and "confirm nothing with the user before `start`" in first,
+          "[P1] it rules out the host's plan mode and a confirmation before start")
+    check("ad start --root" in section and '{"question":' in section and '"requirements":' in section,
+          "[P1] the plan format and the start command are still in that section")
+
+
+def test_a_check_cmd_given_as_one_string_stays_one_command():
+    """Suspected in one run: after `plan`, the task's check_cmd in state.json was single characters. Not
+    reproduced on 0.7.0: every way a plan gives the command keeps it whole. Kept as a regression test."""
+    cmd = f"{PY} -m unittest -q && true"
+    root = repo()
+    path = plan_file([dict(item("A", ["mod.py"]), check_cmd=cmd)], check_cmd=())
+    plan = json.loads(read(path))
+    plan["check_cmd"] = cmd
+    write(path, json.dumps(plan))
+    out, _ = run("start", "--root", root, "--statement", "s", "--plan", path)
+    t = out["task_dir"]
+    whole = lambda: state(t)["check_cmd"] == [cmd] and it(t, "1")["check_cmd"] == [cmd]  # noqa: E731
+    check(whole(), f"[C1] start keeps a string check_cmd as one command: {state(t)['check_cmd']}")
+    run("plan", "--task", t)
+    check(whole() and json.loads(read(os.path.join(t, "plan.json")))["check_cmd"] == [cmd],
+          "[C1] plan on the task's own plan.json keeps it")
+    edit_plan(t, lambda p: p.update(check_cmd=cmd))
+    run("plan", "--task", t)
+    check(whole(), f"[C1] plan with the command written as a string again keeps it: {state(t)['check_cmd']}")
+    root = repo()
+    t2, _ = start(root, [item("B", ["other.py"], check_cmd=["true"])], check_cmd=("false",))
+    append(os.path.join(root, "other.py"), "#\n")
+    run("done", "1", "--task", t2)
+    run("next", "--task", t2)
+    check(it(t2, "2")["check_cmd"] == ["false"], "[C1] a fix item copies the task check as it is")
+
+
 def main():
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

@@ -350,7 +350,7 @@ def cmd_weekly(a):
     ended = []
     for _, st, lines in tasks:
         stops = [l for l in lines if l["event"] == "stopped"]
-        if (st["status"] in ("stopped", "complete") and stops and in_week(stops[-1])
+        if (st["status"] in ("stopped", "complete", "unverified") and stops and in_week(stops[-1])
                 and not any(l["event"] == "wrong_engagement" for l in lines)
                 and stops[-1]["data"].get("condition") != "user_stop"):
             ended.append(stops[-1]["data"].get("condition"))

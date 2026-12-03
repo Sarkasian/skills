@@ -8,9 +8,9 @@ import re
 import shlex
 import shutil
 
-from ad.common import (AUTO_FIXES, CHECK_TIMEOUT_S, cmd_line, _csv, ENV_MAX_PARALLEL, Fail, MAX_PARALLEL,
+from ad.common import (AUTO_FIXES, CHECK_TIMEOUT_S, cmd_line, _csv, ENDED, ENV_MAX_PARALLEL, Fail, MAX_PARALLEL,
                        MAX_PARALLEL_LIMIT, names, _now, PROJECT_CONFIG, REPORT_DOC, SCHEMA, SCRIPT, TASK_DIR, TRIES, _ts,
-                       UNATTENDED, unattended, USER_WORDS, VERSION, WRONG_CHECK)
+                       UNATTENDED, unattended, unverified_items, USER_WORDS, VERSION, WRONG_CHECK)
 from ad.state import locked, _quiet, resolve_max_parallel, Task, usable_max_parallel, user_config_path
 from ad.plan import (add_question_to_plan_file, apply_plan, _list, _norm_path, plan_items, read_plan_file,
                      write_plan_file)
@@ -166,7 +166,7 @@ def advance(task, st):
     """The next action for the coordinator; settles returned runs and starts new ones. Caller holds the lock."""
     t = shlex.quote(task.dir)
     nxt = cmd_line(task, "next")
-    if st["status"] == "complete":
+    if st["status"] in ENDED:
         return summary(task, st)
     if st["status"] == "handed_back":
         left = left_behind(st)
@@ -229,8 +229,11 @@ def advance(task, st):
     # The task checks judge the whole task, so they run when no item is left to do: a round with items going
     # back for another try, or with a later item still to come (the one that writes what a check looks for),
     # is not checked yet. Otherwise a fix item is made for work that an item of the plan does anyway.
+    # With nobody to reply and an item kept unverified, a failing task check gets no fix item: nobody can
+    # settle what the item disputes, so `finish` runs the check once and the summary carries its result.
     if round_items and not any(it["status"] in ("pending", "running", "blocked") for it in st["items"]) \
-            and any(it["status"] == "done" and it["files"] for it in st["items"]):
+            and any(it["status"] == "done" and it["files"] for it in st["items"]) \
+            and not (unattended(st) and unverified_items(st)):
         failed = task_checks(task, st, f"task-{len(st['runs'])}")
         if failed:
             command, code, log = failed
@@ -337,7 +340,9 @@ def stop_action(task, st):
     else:
         how.append(f"then {cmd_line(task, 'resume')}")
     check = st.get("task_check") if stop["condition"] == "task_checks_failed" else None
-    ended = ({"done": [{k: it[k] for k in ("id", "title", "commit")} for it in st["items"] if it["status"] == "done"],
+    unverified = unverified_view(st)
+    ended = ({"done": [{k: it[k] for k in ("id", "title", "commit")} for it in st["items"]
+                       if it["status"] == "done" and not it.get("unverified")],
               "next": "nobody can reply, so the run ends here: ask nothing and do not wait. Your last message is "
                       "the result: say first that the task check FAILED and which of the two it is (`task_check."
                       "kind`: `broken`, the check did not run, so it says nothing about the work; `fails`, it ran "
@@ -349,8 +354,27 @@ def stop_action(task, st):
     return {"action": "stop", "condition": stop["condition"], "detail": stop["detail"],
             "questions": [qview(q) for q in st["questions"] if q["answer"] is None], "approvals": approvals,
             **({"task_check": {**check, "output": tail(check["log"], 15)}} if check else {}),
-            "next": "tell the user what the stop needs, all in one message, and wait for the reply; never approve "
-                    "a step yourself. After the reply: " + ", ".join(how) + f". {USER_WORDS} Or, " + UNATTENDED, **ended}
+            **({"unverified": unverified} if unverified else {}), **ended,
+            "next": (ended.get("next") or
+                     "tell the user what the stop needs, all in one message, and wait for the reply; never approve "
+                     "a step yourself. After the reply: " + ", ".join(how) + f". {USER_WORDS} Or, " + UNATTENDED)
+                    .rstrip(".") + (f". In that message: {UNVERIFIED_SAY}" if unverified else "")}
+
+
+# said wherever a run ends with unverified items
+UNVERIFIED_SAY = ("Say plainly, near the top, that the task is NOT complete: name each item in `unverified`, why it "
+                  "is not verified (`why`), and that its changes are in the workspace (in its `commit`; a file in "
+                  "`uncommitted` is changed and not committed). Never say that such an item passed its check.")
+
+
+def shown(it):
+    """An item's status as the output gives it: `unverified` for work that is kept without a check that passed."""
+    return "unverified" if it["status"] == "done" and it.get("unverified") else it["status"]
+
+
+def unverified_view(st):
+    return [{"id": it["id"], "title": it["title"], "commit": it["commit"],
+             **{k: it["unverified"].get(k) for k in ("kind", "why", "uncommitted")}} for it in unverified_items(st)]
 
 
 def cmd_next(task, a):
@@ -361,8 +385,16 @@ def cmd_plan(task, a):
     plan = read_plan_file(a.file or task.plan_path)
 
     def go(st):
-        if st["status"] == "complete":
-            raise Fail("task_complete", "the task is complete; `mark --mark reworked` reopens it", 1)
+        reopened = st["status"] in ENDED
+        if reopened and not a.request:
+            raise Fail("task_complete", "the task is complete; `mark --mark reworked` reopens it", 1, "needs_fix",
+                       "for a new request from the user that continues this job, add its requirements and items "
+                       f"to {task.plan_path} and run "
+                       f"{cmd_line(task, 'plan', '--request', shlex.quote('<the new request, verbatim>'))}; for the "
+                       "user's rework of this result, mark --mark reworked --reason \"<reason>\"; another job is "
+                       "a new task (start)")
+        if reopened:  # the user's new request continues this job: the task is open again, with no mark
+            st.update(status="active", review_state="none", mark=None)
         cap = plan.get("max_parallel")  # read once, at start: a stale plan file must not undo a tune
         if cap is not None and cap != st["max_parallel"]:
             raise Fail("plan_invalid", f"the plan file sets max_parallel {cap!r}; the task has "
@@ -387,6 +419,9 @@ def cmd_plan(task, a):
                            "then rerun plan")
             refuse_ignored(st["root"], sorted(set(wanted)), "plan")
         out = apply_plan(st, plan, task)
+        if a.request:  # from here on, a brief names the items finished before as done, not to be done again
+            st.setdefault("requests", []).append({"text": a.request, "at": _now()})
+            task.event("extended", None, {"request": a.request, "reopened": reopened})
         task.event("plan_changed", None, out)
         task.save(st)
         if out.get("ignored_edits"):
@@ -570,6 +605,9 @@ def fail_try(task, item_id, command, code, log, run, mine):
             task.event("item_retried", item_id, {"reason": f"`{command}` {what}", "log": log})
             task.save(st)
             return None
+        if keep_unverified(task, st, it, "check", f"its check `{command}` {what} on all {TRIES} tries; log {log}"):
+            task.save(st)
+            return it, "kept"
         kept = shelve(task, run, mine, f"{item_id}.patch")
         fail_item(task, st, it, f"`{command}` {what} on all {TRIES} tries; log {log}"
                   + (f"; its last diff {kept}" if kept else ""))
@@ -583,6 +621,11 @@ def fail_try(task, item_id, command, code, log, run, mine):
                    f"(try {it['tries']} of {TRIES}). Log {log}, last lines:\n{tail(log)}", 1, "needs_fix",
                    f"fix the work, then {cmd_line(task, 'done', item_id)}. {WRONG_CHECK} Then: "
                    + cmd_line(task, "block", item_id, "--question", shlex.quote("the check `<cmd>` is wrong: <why>")))
+    if failed[1] == "kept":
+        raise Fail("item_unverified", f"item {item_id}'s check still fails after {TRIES} tries. Nobody can reply "
+                   "in this run, so its work is kept" + (f" (commit {failed[0]['commit']})" if failed[0]["commit"]
+                                                         else "") + " and recorded as done but not verified; "
+                   "do not undo it and do not try again", 1, "needs_fix", next_in_run(task, st, failed[0]))
     raise Fail("item_failed", f"item {item_id} failed {TRIES} tries; its files are "
                + ("back as they were" if failed[1] else "left as they are, with its changes still in them"), 1,
                "needs_fix", next_in_run(task, st, failed[0]))
@@ -593,14 +636,46 @@ def landed_commit(run_dir, st, it):
     return item_commits(run_dir, st).get(it["id"])
 
 
-def commit_item(run_dir, st, it, paths):
+def keep_unverified(task, st, it, kind, why):
+    """With nobody to reply, an item that asks the user, or whose check still fails on the last try, would lose
+    its work to a patch that no one applies. Its work stays instead: the item's files are committed with the
+    reason in the message, and the item is done with `unverified` set, so that items depending on it run and the
+    summary says it is not verified. Returns False, and changes nothing, when that does not apply: someone can
+    reply, the item is read-only or a fix item for the task check, or its files hold no change to keep."""
+    if not unattended(st) or not it["files"] or it.get("origin") == "task_checks":
+        return False
+    run = next(r for r in st["runs"] if r["id"] == it["run"])
+    top = git_top(run["dir"]) if st["git_top"] else None
+    changed = changed_since(run["dir"], top, run["snapshot"]) if top else {}
+    mine = [p for p in changed if covered(p, it["files"])]
+    if top and not mine:
+        return False
+    sha = commit_item(run["dir"], st, it, mine, f"NOT VERIFIED: {why}") if mine else None
+    # Tracked changes that are no item's (the step an approval was asked for) are not committed: nobody agreed
+    # to them. They stay where they are, and later items of the run and `finish` do not take them for their own.
+    # ponytail: a worktree is removed when its run lands, so there they go to the run's outside patch
+    # (`outside_patches`), not to the main folder. Upgrade path: apply that patch on landing.
+    owned = [f for o in st["items"] for f in o["files"]]
+    loose = {p: h for p, h in changed.items() if not covered(p, owned) and not untracked(h)}
+    run["snapshot"].update(loose)
+    beyond = {p: h for p, h in (outside_root(run, top) if top else {}).items() if not untracked(h)}
+    run.get("snapshot_out", {}).update(beyond)
+    it.update(status="done", commit=sha, block=None,
+              unverified={"kind": kind, "why": why, "at": _now(),
+                          "uncommitted": [] if run["worktree"] else sorted(loose) + sorted(beyond)})
+    task.event("item_unverified", it["id"], {"kind": kind, "why": why, "commit": sha})
+    return True
+
+
+def commit_item(run_dir, st, it, paths, note=None):
     add_paths(run_dir, paths)
-    msg = ["-m", it["title"], "-m", f"{it['goal'][:600]}", "-m", f"AD-Item: {st['task_id']}/{it['id']}"]
+    msg = ["-m", it["title"], "-m", f"{it['goal'][:600]}", *(["-m", note] if note else []),
+           "-m", f"AD-Item: {st['task_id']}/{it['id']}"]
     p = git(run_dir, "commit", "-q", *msg, "--", *lit(paths), check=False)
     if p.returncode != 0:
         raise Fail("commit_failed", f"git commit failed (a hook or the git identity): "
                    f"{(p.stderr or p.stdout).strip()[-800:]}", 1, "needs_fix",
-                   "fix what the message names (a failing hook is part of the work), then run done again")
+                   "fix what the message names (a failing hook is part of the work), then run the same command again")
     return head(run_dir)
 
 
@@ -608,6 +683,7 @@ def finish_item(task, item_id, sha, result, untouched=()):
     def go(st):
         it = items_by_id(st)[item_id]
         it.update(status="done", commit=sha, block=None, untouched=list(untouched))
+        it.pop("unverified", None)  # an earlier attempt that was kept unverified: this one passed its check
         if result:
             it["result"] = result
         task.event("item_done", item_id, {"commit": sha, "tries": it["tries"] + 1})
@@ -638,6 +714,9 @@ def cmd_block(task, a):
         if it is None or it["status"] != "running":
             raise Fail("not_running", f"item {a.id} is not running", 1)
         block = {"kind": "question" if a.question else "approval", "text": a.question or a.approval}
+        # before anything is written: the commit can fail (a hook), and the item is then still running
+        kept = keep_unverified(task, st, it, block["kind"], f"it asked the user and nobody could reply: {a.question}"
+                               if a.question else f"its step has no approval: {a.approval}")
         if a.question:
             q = {"id": f"Q{len(st['questions']) + 1}", "type": "user_only", "text": a.question,
                  "default": a.default or "", "because": f"asked by item {a.id}", "asked": False, "answer": None,
@@ -647,6 +726,11 @@ def cmd_block(task, a):
             block["question"] = q["id"]
             # so that the plan file has the need too, and a later `plan` sees no edit in it
             add_question_to_plan_file(task, st, q, it["id"])
+        if kept:
+            task.save(st)
+            return {"id": a.id, "status": "unverified", "commit": it["commit"], "why": it["unverified"]["why"],
+                    "next": "nobody can reply in this run, so the item's work is kept and recorded as done but not "
+                            "verified; do not undo it. " + next_in_run(task, st, it)}
         run = next(r for r in st["runs"] if r["id"] == it["run"])
         top = git_top(run["dir"]) if st["git_top"] and it["files"] else None
         mine = [p for p in changed_since(run["dir"], top, run["snapshot"]) if covered(p, it["files"])] if top else []
@@ -690,8 +774,9 @@ def cmd_status(task, a):
     if st["status"] == "stopped":
         nxt = ("tell the user what the stop needs; after the reply: answer, then " + cmd_line(task, "resume")
                + ". Or, " + UNATTENDED)
-    elif st["status"] == "complete":
-        nxt = cmd_line(task, "finish") + " prints the summary to report from; mark after the user replies"
+    elif st["status"] in ENDED:
+        nxt = (cmd_line(task, "finish") + " prints the summary to report from; mark after the user replies. A new "
+               "request from the user is not answered by this: do `new_request`")
     elif st["status"] == "handed_back":
         nxt = "none: the task was handed back"
     else:
@@ -700,13 +785,26 @@ def cmd_status(task, a):
                                         if active else "")
     return {"question": st["question"], "status": st["status"], "stop": st["stop"],
             "requirements": [f"R{i + 1}: {r}" for i, r in enumerate(st["requirements"])],
-            "items": [{k: it.get(k) for k in ("id", "title", "status", "files", "tries", "commit", "result", "block",
-                                              "failure", "skill")} for it in st["items"]],
+            "items": [{**{k: it.get(k) for k in ("id", "title", "status", "files", "tries", "commit", "result",
+                                                 "block", "failure", "skill")}, "status": shown(it),
+                       **({"unverified": it["unverified"]} if shown(it) == "unverified" else {})}
+                      for it in st["items"]],
             "answers": [{**qview(q), "answer": q["answer"], "source": q["answer_source"], "affected": q["affected"]}
                         for q in st["questions"]],
             "decisions": st["decisions"], "active_runs": [{"run": r["id"], "items": r["items"], "brief": r["brief"]}
                                                           for r in active],
-            "plan": task.plan_path, "next": nxt}
+            "plan": task.plan_path,
+            **({"new_request": NEW_REQUEST.format(plan=task.plan_path, cmd=cmd_line(
+                task, "plan", "--request", shlex.quote("<the new request, verbatim>")))} if st["status"] in ENDED else {}),
+            "next": nxt}
+
+
+# what `status` says on a task that has ended: its saved result answers the old request, not a new one
+NEW_REQUEST = ("This task has ended, and what it finished is listed above. A message from the user that asks for "
+               "something its requirements do not cover is new work: never answer it with \"complete\" and never "
+               "redo the finished items. Plan it. When it continues this job, add its requirements and items "
+               "to {plan} (keep what is there) and run {cmd}, then next; when it is another job, write a new plan "
+               "file and run start. Either way the briefs name what is already finished.")
 
 
 def cmd_resume(task, a):
@@ -761,7 +859,7 @@ def cmd_doctor(a):
 
 
 def refuse_complete(task, st):
-    if st["status"] == "complete":
+    if st["status"] in ENDED:
         raise Fail("task_complete", "the task is complete; `mark --mark reworked` reopens it", 1, "needs_fix",
                    f"{cmd_line(task, 'finish')} prints the summary again; only the user's rework reopens the task")
 
@@ -782,7 +880,7 @@ def finish_now(task, st):
     if st["status"] == "stopped":
         raise Fail("task_stopped", f"the task is stopped ({st['stop']['condition']})", 1, "needs_user",
                    stop_action(task, st)["next"])
-    if st["status"] == "complete":
+    if st["status"] in ENDED:
         return summary(task, st)
     busy = [it["id"] for it in st["items"] if it["status"] in ("pending", "running", "blocked")]
     if busy or any(r["status"] == "active" for r in st["runs"]):
@@ -792,7 +890,8 @@ def finish_now(task, st):
         raise Fail("review_needed", "the work needs its review first", 1, "needs_fix", cmd_line(task, "next"))
     if st["git_top"]:
         now, before = dirty_files(st["git_top"], st["root"]), st.get("start_dirty", {})
-        left = sorted(p for p, h in now.items() if before.get(p) != h and not untracked(h))
+        loose = {p for it in unverified_items(st) for p in it["unverified"].get("uncommitted", [])}
+        left = sorted(p for p, h in now.items() if before.get(p) != h and not untracked(h) and p not in loose)
         if "start_dirty_out" in st:  # the rest of the repository, when the root is below its top (`../` names)
             now.update(dirty_files(st["git_top"], st["root"], outside=True))
             before = {**before, **st["start_dirty_out"]}
@@ -804,7 +903,10 @@ def finish_now(task, st):
                        + cmd_line(task, "finish"))
     failed = task_checks(task, st, "finish") if any(it["status"] == "done" and it["files"]
                                                     for it in st["items"]) else None
-    if failed:
+    kept = unverified_items(st)
+    if failed and unattended(st) and kept:  # nobody can settle it: the task ends unverified, with `task_check`
+        st["check_failed"] = True
+    elif failed:
         command, code, log = failed
         st["check_failed"] = True
         gave_up = [f"item {it['id']} failed: {it['failure']}" for it in st["items"] if it["status"] == "failed"]
@@ -821,9 +923,9 @@ def finish_now(task, st):
                 git(st["git_top"], "worktree", "remove", "--force", r["worktree"], check=False)
                 # lint: no-dry-run: that worktree's own branch, which this task made
                 git(st["git_top"], "branch", "-D", r["branch"], check=False)
-    st["status"] = "complete"
+    st["status"] = "unverified" if kept else "complete"
     st["finished_at"] = _now()
-    task.event("stopped", None, {"condition": "complete"})
+    task.event("stopped", None, {"condition": st["status"]})
     task.save(st)
     return summary(task, st)
 
@@ -834,8 +936,12 @@ def summary(task, st):
     tokens = [l["data"] for l in rec if l["event"] == "tokens"]
     end = st.get("finished_at") or _now()
     unconfirmed = [qview(q) for q in st["questions"] if q["answer_source"] == "default_unconfirmed"]
+    unverified, check = unverified_view(st), st.get("task_check")
     return {"question": st["question"], "status": st["status"],
-            "items": [{k: it[k] for k in ("id", "title", "status", "commit", "result", "skill")} for it in items],
+            **({"unverified": unverified} if unverified else {}),
+            **({"task_check": {**check, "output": tail(check["log"], 15)}} if unverified and check else {}),
+            "items": [{**{k: it[k] for k in ("id", "title", "status", "commit", "result", "skill")},
+                       "status": shown(it)} for it in items],
             "failed": [{"id": it["id"], "title": it["title"], "why": it["failure"]}
                        for it in items if it["status"] == "failed"],
             "decisions": st["decisions"],
@@ -852,13 +958,21 @@ def summary(task, st):
             "cost": {"wall_s": round((_ts(end) - _ts(st["started_at"])).total_seconds()),
                      "runs": len([r for r in st["runs"] if r["kind"] == "work"]),
                      "parallel_runs": len([r for r in st["runs"] if r.get("worktree")]),
-                     "tries": sum(it["tries"] + (it["status"] == "done") for it in items),
-                     "done": sum(it["status"] == "done" for it in items),
+                     "tries": sum(it["tries"] + (it["status"] == "done"
+                                                 and (it.get("unverified") or {}).get("kind") != "check")
+                                  for it in items),
+                     "done": sum(shown(it) == "done" for it in items),
+                     "unverified": len(unverified),
                      "failed": sum(it["status"] == "failed" for it in items),
                      "tokens": tokens[-1] if tokens else None},
             "action": "report",
-            "next": f"read {REPORT_DOC} and write the report it describes (answer first); "
-                    f"after the user replies, {cmd_line(task, 'mark', '--mark', '<accepted|reworked|unmarked>')}"
+            "next": (f"the task is NOT complete: {len(unverified)} item(s) are done but not verified. "
+                     if unverified else "")
+                    + f"read {REPORT_DOC} and write the report it describes (answer first); "
+                    + (UNVERIFIED_SAY + (" Say with it that the task check FAILED (`task_check`: its command, "
+                                         "`kind` and `output`)." if check else "") + " Then, "
+                       if unverified else "")
+                    + f"after the user replies, {cmd_line(task, 'mark', '--mark', '<accepted|reworked|unmarked>')}"
                     + ("; the report must say that nobody confirmed the `unconfirmed_defaults`"
                        if unconfirmed else "")
                     + ("; the report must name each check in `checks_changed`: what it was, what it is now and "
@@ -867,7 +981,7 @@ def summary(task, st):
 
 def cmd_mark(task, a):
     def go(st):
-        if st["status"] != "complete":
+        if st["status"] not in ENDED:
             raise Fail("not_complete", "mark a task after finish", 1, "needs_fix", cmd_line(task, "finish"))
         if a.mark == "reworked" and not a.reason:
             raise Fail("bad_input", "a reworked mark needs --reason", 2)

@@ -2,6 +2,41 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.7.1 (2026-12-03)
+
+Not tagged. Three faults from a review of 60 runs on GPT-5.4 Mini. The planned decomposition is unchanged and is still the default path. By the rules above a new flag makes this Minor; it is numbered as a patch because every change repairs a path that lost work. Users see: an unattended run keeps work it cannot verify and ends `unverified`; `plan --request` (new flag); a new error code, `item_unverified`; a new task status, `unverified`; one more line in some briefs.
+
+Tested: the selftest (93 tests, 7 of them new; 6 fail on 0.7.0, the seventh is the regression test for a bug that was not reproduced) and the linter, on Linux with Python 3.9 and 3.13. Nothing here was run on an agent: no task eval and no trigger eval. Nothing was run on Windows or macOS.
+
+### Changed
+
+- **Fault 1 (59 lost expectations, 17 runs): an unattended run keeps work it cannot verify.** `block --question`, `block --approval` and a third failed try shelved the item's diff to `patches/` and restored its files; with nobody to answer, the run ended at `needs_user` and the work was gone from the workspace. Now, when nobody can reply (`start --unattended`, or an answer recorded as `default_unconfirmed`):
+  - the item's own files are committed, with `NOT VERIFIED: <why>` in the commit message, and the item is done with `unverified` set (`kind`: `question`, `approval` or `check`; `why`; `uncommitted`). `block` prints `"status": "unverified"`; the third failed `done` prints `ERROR [item_unverified]` in place of `item_failed`, and its dependants no longer fail with it;
+  - a tracked change to a file of no item (the step an approval was asked for) is left in place and not committed, listed in `uncommitted`; a later `done` of the run and `finish` do not refuse it;
+  - items that depend on the item run and are not marked unverified;
+  - the run reaches the action `report`. The task's status is `unverified`, not `complete`; the summary has `unverified` (and `task_check` when the task check failed: no fix item is made for it), each such item shows as `unverified` in `items`, and `cost` counts them apart. The summary's `next` and `references/report.md` have the agent say, straight after the first sentence, that the task is not complete, which items are unverified, why, and that their changes are in the workspace;
+  - a stop in such a run lists `unverified` too;
+  - unchanged: an attended run; an item with no change in its files, a read-only item and a fix item for the task check, in any run.
+- **Fault 2 (21 lost, 8 runs): a new request in a later session.**
+  - `status` on a task that has ended prints `new_request`: the request is new work, not answered by "complete", with the two commands.
+  - `plan --request "<the new request verbatim>"` reopens a task that has ended and applies the plan file, which then holds the added requirements and items. Without `--request`, `plan` on such a task is refused as before (`task_complete`), and its `next` now names both ways.
+  - A brief names what is already finished in the workspace: the done items of the other tasks in the state folder, and of the same task after `plan --request`.
+  - A file in a `.atomic-decompose/` folder is never counted as an uncommitted change, wherever the folder is. It was left out only at the root of the task, so an earlier task's folder below the root, without its `.gitignore`, held an item back (`dirty`).
+  - SKILL.md, "Continuing a task", names the case in one sentence and points to the new `references/continuing.md`.
+- **Fault 3 (17 lost, 4 runs): the plan was taken for the host's plan mode.** The section is now "1. Plan file", and its first sentence says that the plan is a JSON file for `ad start`, that `switchMode` and `createPlan` are never called and that nothing is confirmed with the user before `start`.
+- `report.py`: a task that ended `unverified` counts in M-3 as a task that did not end complete.
+- Moved out of SKILL.md, which was at its cap of 6,000 characters (5,997 now), each with a line that says when to read it: the rule for several task folders (`continuing.md`), what a read-only item needs (`research-items.md`), where a question's id goes (`questions.md`), and "never quote check output except from a fresh run" (`report.md`).
+
+### Checked and not found
+
+- In one run the task's `check_cmd` in `state.json` was single characters after `ad plan`. Not reproduced: `start` and `plan` keep a string as one command, in every form of the plan file that was tried, and a fix item copies the list. The state can hold such a value only when it was edited by hand. A regression test is added; the code is unchanged.
+
+### Not done
+
+- No command turns an unverified item into a verified one. A later session with the user marks the task accepted, or reworked with an item that redoes or checks the work.
+- From a worktree, an unapproved change to a file of no item still goes to the run's outside patch and not to the main folder.
+- An item is still held back over the uncommitted half-made work of an open item of another task in the same workspace: the script cannot tell that from a change of the user's.
+
 ## 0.7.0 (2026-12-01)
 
 Not tagged. Fixes from the holdout evals (the next section), and a narrower trigger. By the rules above a trigger-scope change is Major; as before 1.0 it is taken as Minor, with a new flag (`start --unattended`) and a new refusal (`plan_invalid` for a check that cannot be parsed). Users see three changes: the skill engages on fewer requests, `start` and `plan` refuse a plan they accepted before, and an unattended run with a failed task check ends as `task_checks_failed`, where it ended as `needs_user`.

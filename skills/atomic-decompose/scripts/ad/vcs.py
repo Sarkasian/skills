@@ -73,7 +73,7 @@ def ignored_files(root, paths):
 
 def dirty_files(top, root, outside=False):
     """{path relative to root: content hash, "?"-prefixed when untracked} for every changed or untracked file
-    under root, the task folder aside. With `outside`, the files of the repository that are not under root
+    under root, every task state folder aside. With `outside`, the files of the repository that are not under root
     instead; their paths, relative to root too, start with `../`."""
     p = git(top, "status", "--porcelain", "-z", "--untracked-files=all")
     parts, out, i = p.stdout.split("\0"), {}, 0
@@ -91,7 +91,9 @@ def dirty_files(top, root, outside=False):
             rel = path if rel_root == "." else (path[len(rel_root) + 1:] if path.startswith(rel_root + "/") else None)
             if outside and rel is None:
                 rel = os.path.relpath(os.path.join(top, path), root).replace("\\", "/")
-            elif outside or rel is None or rel.split("/")[0] == TASK_DIR:
+            elif outside or rel is None:
+                continue
+            if TASK_DIR in rel.split("/"):  # a state folder (plans, patches, worktrees), wherever a task left it
                 continue
             out[rel] = ("?" if entry.startswith("??") else "") + _sha_file(os.path.join(root, rel))
     return out

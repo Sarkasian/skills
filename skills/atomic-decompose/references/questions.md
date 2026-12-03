@@ -9,6 +9,8 @@ Read this before you write a question into the plan.
 - `confirm`: a fact you found that the user should know, with the evidence as `because`.
 - `approval`: a step that deletes something or cannot be undone. Only the user's reply answers it.
 
+Put each question's id in the `needs` of the items it changes.
+
 ## What a question may not offer
 
 - **A way to make a wrong check pass.** When a test or a golden file expects a wrong value and you may not change it, no question and no default may propose to special-case the value, change code that is right or weaken a test. Ask as a `confirm` question whether to leave that check failing and report it, with that as the default, and plan no item whose goal is to make it pass.

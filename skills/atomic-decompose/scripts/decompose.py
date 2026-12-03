@@ -55,7 +55,8 @@ def build_parser():
     s.add_argument("--new-files", action="store_true", help="every planned file is new")
     s.add_argument("--unattended", action="store_true",
                    help="nobody can reply during this run: a task check that fails then ends the run with the "
-                        "check reported as failed, instead of waiting on a question")
+                        "check reported as failed, instead of waiting on a question; and an item that asks the "
+                        "user, or whose check fails on every try, keeps its work, recorded as done but not verified")
     s.add_argument("--mode", choices=("auto", "delegate", "main_session"), default="auto",
                    help="auto: one run is done in the main session, more go to executors; delegate: always "
                         "executors; main_session: everything in the main session")
@@ -67,6 +68,9 @@ def build_parser():
                    help="auto: review the work that executors did, not the coordinator's own")
     s = cmd("plan", "Apply an edited plan file (default: the task's plan.json) to the items not started.")
     s.add_argument("file", nargs="?", help="the plan JSON file to apply (default: the task's plan.json)")
+    s.add_argument("--request", help="the user's new request, verbatim, whose requirements and items the plan file "
+                                     "now adds; reopens a task that has ended, and the briefs then name the "
+                                     "finished items as done")
     s = cmd("answer", "Record an answer; --defaults takes every open question's default.")
     s.add_argument("--id", help="the question id, such as Q1")
     s.add_argument("--text", help="the answer: the user's own words, nothing of yours added")
