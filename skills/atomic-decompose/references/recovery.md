@@ -2,7 +2,7 @@
 
 Read the section for the error code you got. `ad --help` lists every command. Each section says who acts and what to run. One rule holds in all of them: never undo, revert or delete a change you did not make. Ask the user.
 
-When nobody can reply (an unattended run), an error that says `resolves: needs_user` and every stop end the run: do not do the user's step yourself. `references/unattended.md` says what to report, and what `open_questions` allows first.
+When nobody can reply (an unattended run), an error that says `resolves: needs_user` and every stop end the run: do not do the user's step yourself. `references/unattended.md` has the rules of such a run, `references/unattended-stop.md` says what to report, and `references/unattended-questions.md` what `open_questions` allows first.
 
 ## check_failed, item_failed, item_unverified
 
@@ -23,7 +23,7 @@ Otherwise: A long log is cut to its last lines and characters, and the message n
 - **In a git repository** the item's files go back to the last commit, and its last diff is saved under `<T>/patches/` (`git apply` gives it back). The message then says `its files are back as they were`.
 - **Without git**, or when the diff could not be saved, nothing is restored. The message says `its files are left as they are`, and the failed attempt is still in them.
 
-**item_unverified:** only in a run with nobody to reply (`references/unattended.md`). The check failed on the third try, and the item's work is not taken away: it is committed and the item is recorded as done but not verified. Do not undo it and do not try again; go on to the item the `next:` line names. In such a run `block` keeps an item's work in the same way and prints `"status": "unverified"`.
+**item_unverified:** only in a run with nobody to reply (`references/unattended-unverified.md`). The check failed on the third try, and the item's work is not taken away: it is committed and the item is recorded as done but not verified. Do not undo it and do not try again; go on to the item the `next:` line names. In such a run `block` keeps an item's work in the same way and prints `"status": "unverified"`.
 
 The coordinator names failed items in the report, or retries one by editing it in `plan.json` and giving it `"status": "pending"`, then running `plan` and `next`.
 
@@ -47,7 +47,7 @@ These go to the executor.
 - **task_exists:** the workspace has a saved task, and `start` made nothing. The message shows each saved task and the command that extends it; `--separate` starts a second task. `references/continuing.md` says which is right.
 - **bad_input** for `--statement` or `--request`: give the text one way, as the words or as a file (`--statement-file`, `--request-file`), and a file that exists. `"status": "dropped"` works only on an item that is pending, failed or blocked; `check_timeout_s` is a whole number of seconds, 1 or more. A `check_cmd` that "can never pass" could not be parsed (a shell syntax error, or the code of a `python -c` that does not compile; tested without running it, on POSIX only): write it so that it parses, with longer code in a script file.
 - **plan_unreadable:** the plan file is not there or cannot be read. Give the right path.
-- **files_not_found:** none of the planned files is under `--root`. Give `--root` the folder the request changes. If every file really is new, add `--new-files`.
+- **files_not_found:** none of the planned files is under `--root`, and nothing else the plan names (a `protect` path, a path in a goal or a check) is there either. Give `--root` the folder the request changes. If every file really is new and the root is right, rerun the command the error prints: it is yours with `--new-files` added.
 - **nested_repo:** a planned file is in a git repository below the root. Rerun `start` with the `--root` the message names.
 - **no_commit:** the git repository has no commit, so there is nothing to restore a failed item to. Ask the user to make a first commit, then rerun `start`. Do not make that commit yourself: what goes into the repository's first commit is the user's choice.
 - **ignored_files:** git ignores a planned file (`.gitignore`), so `done` could never see the item's change or commit it. Take the file out of the item's `files`: build output is made by a check, not committed by an item. If the file really is the item's work, ask the user to stop ignoring it. Then rerun the command.
@@ -70,7 +70,7 @@ Two things keep an item from starting while the rest of the task goes ahead. Whe
 - **land_blocked:** git will not put a finished run's commits on HEAD, because of staged or uncommitted changes in the main folder. Nothing is lost: the run's commits are on the branch the stop names, and the main folder is as it was. Changes of the user's: tell the user what git named; once they commit, unstage or stash it, run `resume`, then `next`. Changes you made yourself in the main folder while executors worked: `git stash push -- <those files>`, then `resume` and `next` (the run lands), then `git stash pop`, which puts yours back on top; where both changed the same lines, git marks a conflict to settle by hand. Never `git checkout`, `reset` or delete either side.
 - A run whose commits clash with work that landed meanwhile does not stop: its items go back to be redone on the current files. The earlier attempt stays on the branch the note names, and the summary lists that branch in `branches_left` for the user to delete.
 - The task-wide checks run when no item is left to do, not after each round: a check that looks for what a later item writes would fail until then. A failure adds a fix item.
-- **task_checks_failed:** the task-wide checks still fail after 2 automatic fix items, or they fail at `finish` while an item is failed (the detail names the item and why). Show the user the log it names, and ask whether to add a fix item or stop. The stop carries `task_check`: `kind` is `broken` when the check did not run (not found, a syntax error of its own) and `fails` when it ran and the work does not pass it. In an unattended run (`references/unattended.md`) a `broken` task check stops the run at once, and so does a fix item whose executor asks about the check: that stop's `next` says to end the run with the result, without a question.
+- **task_checks_failed:** the task-wide checks still fail after 2 automatic fix items, or they fail at `finish` while an item is failed (the detail names the item and why). Show the user the log it names, and ask whether to add a fix item or stop. The stop carries `task_check`: `kind` is `broken` when the check did not run (not found, a syntax error of its own) and `fails` when it ran and the work does not pass it. In an unattended run (`references/unattended-stop.md`) a `broken` task check stops the run at once, and so does a fix item whose executor asks about the check: that stop's `next` says to end the run with the result, without a question.
 
 ## uncommitted_changes, not_finished, review_needed, checks_failed, not_complete
 

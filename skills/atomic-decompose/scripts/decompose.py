@@ -58,7 +58,8 @@ def build_parser():
                         "saved task's requirements and files have nothing to do with")
     s.add_argument("--root", default=".", help="the folder the items change, where their file paths start "
                                                "(default: the current folder)")
-    s.add_argument("--new-files", action="store_true", help="every planned file is new")
+    s.add_argument("--new-files", action="store_true", help="every planned file is new, and the root holds nothing else the plan names "
+                                                           "either: start then does not take the root for a wrong one")
     s.add_argument("--unattended", action="store_true",
                    help="nobody can reply during this run: a task check that fails then ends the run with the "
                         "check reported as failed, instead of waiting on a question; and an item that asks the "
@@ -78,6 +79,9 @@ def build_parser():
                    help="a file that holds the user's new request, verbatim, whose requirements and items the plan "
                         "file now adds; reopens a task that has ended or stopped, and the briefs then name the "
                         "finished items as done")
+    s.add_argument("--stands", action="store_true",
+                   help="after an `extend_plan` item: its result shows that the plan stands as it is, so the items "
+                        "that wait on it may start without a change to the plan")
     s.add_argument("--request", help="that request on the command line instead; the shell expands a backtick or a "
                                      "`$` in it, so prefer --request-file")
     s = cmd("answer", "Record an answer; --defaults takes every open question's default.")
@@ -154,6 +158,7 @@ ANY_STATUS = {"status", "answer", "resume", "stop", "log", "mark", "finish", "ne
 
 def run(argv):
     a = build_parser().parse_args(argv)
+    a.argv = list(argv)  # for an error that names the same command again
     if a.command == "start":
         return cmd_start(a)
     if a.command == "doctor":

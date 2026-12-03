@@ -3,11 +3,11 @@ name: atomic-decompose
 description: "Runs work too large for one pass as small checked items from saved state, asking its open questions once. Use when the work has many items that each need judgement, will span sessions, or the user asks to plan, check or track it item by item; or to resume .atomic-decompose/. Not for a job that fits one pass, even over many files, or one edit, fix, fact, command, explanation or summary."
 license: MIT
 metadata:
-  version: 0.7.3
+  version: 0.7.4
 ---
 # Atomic Decompose
 
-You plan and ask; the script runs the work. `ad` is `python3 <dir>/scripts/decompose.py` (`<dir>` holds this file and `scripts/decompose.py`), and `<T>` is the task folder `start` prints. Every command prints JSON with a `next` field: do what it says. On `ERROR [code]`, do its `next:` line; if that is not enough, read that code's section in `references/recovery.md`.
+You plan and ask; the script runs the work. `ad` is `python3 <dir>/scripts/decompose.py` (`<dir>` is this file's folder), and `<T>` is the task folder `start` prints. Every command prints JSON with a `next` field: do what it says. On `ERROR [code]`, do its `next:` line; if that is not enough, read that code's section in `references/recovery.md`.
 
 **Nobody to answer** (the request says the run is unattended or non-interactive, or you cannot ask the user): read `references/unattended.md` before `start`.
 
@@ -42,22 +42,22 @@ The plan is a JSON file for `ad start`, not the host's plan mode: never call `sw
    "goal": "...", "check_cmd": "grep -q to_csv CHANGELOG.md"}]}
 ```
 
-- **Read first:** `references/plan-examples.md` for more than five asks or a research report; `references/research-items.md` for a read-only item or research; `references/planning.md` for material too large to read first (plan a survey item), a check for work that is not code, or items that share files.
-- **`files`**: every file the item may change. Items that share a file run in order in one executor; items that share none run at the same time.
-- **`check_cmd`**, on every item with `files`: the repository's own tests, narrowed to the item, and a search where no test would fail (item 3). The top-level `check_cmd` checks the whole task.
-- **`questions`**: only what neither the request nor the workspace answers and whose answer changes the result, each with the `default` you would act on. A fact the result must hold that no file gives is a question: never leave it out or make it up. Before you write one, read `references/questions.md`: it has the form.
+- **Read first:** `references/build-plan.md` for more than five asks; `references/research-plan.md` and `references/research-items.md` for research or a read-only item; `references/planning.md` for a survey, a check for work that is not code, or shared files.
+- **Too large to read:** list and size it with a command (`ls`, `wc`, `head` of a few files), never read it to plan. Item 1 is a survey with `"extend_plan": true`: after it the script has you plan the rest.
+- **`files`**: every file the item may change. Each such item has a **`check_cmd`**: the repository's own tests, narrowed to the item, and a search where no test would fail (item 3). The top-level `check_cmd` checks the whole task.
+- **`questions`**: only what neither the request nor the workspace answers and whose answer changes the result, each with the `default` you would act on. A fact the result must hold that no file gives is a question: never leave it out or make it up. Before you write one, read `references/questions.md`.
 
 Then write the request verbatim to a file beside the plan, with your file-writing tool, and run `ad start --root <the repository or folder the request names; file paths start there> --statement-file <that file> --plan <file>`. Add `--mode main_session` when you will do the items yourself. If you are not sure, or the user asks you to delegate or for parallel work, first read *Who does the work* in `references/run-commands.md`.
 
 ## 2. Run
 
-`start` prints the first action, and `ad next --task <T>` prints each one after it. Do what each action's `next` says, until the action is `report`. Three commands are yours to run unprompted.
+`start` prints the first action, and `ad next --task <T>` prints each one after it. Do what each action's `next` says, until the action is `report`. Three commands are yours to run unprompted: `ad plan`, `ad decide`, `ad annotate`.
 
-Read `references/run-commands.md` for them: `ad plan` when the work changes, `ad decide` when you make a real choice between options, `ad annotate` when an item not yet finished needs new direction.
+Read `references/run-commands.md` when the work changes, when you make a real choice between options, or when an item not yet finished needs new direction.
 
 ## 3. Report
 
-When the action is `report`, read `references/report.md` and write the report it describes.
+When the action is `report`, read `references/report.md` and write that report.
 
 ## Never
 

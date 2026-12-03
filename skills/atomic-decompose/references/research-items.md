@@ -15,19 +15,24 @@ A read-only item has no `files`. Give it `check`: the points you will judge its 
 
 1. **Requirements:** one per sub-question, one per figure to compute, one for the report, and one each for what to leave alone and what the user wants to be told (what the sources cannot answer).
 2. **Parts: by sub-question.** Split a sub-question by source group only when it has more sources than one executor can read in one sitting.
-3. **Survey first**, when you have not read the sources: `references/planning.md`, *Planning in stages*.
+3. **Survey first**, when you have not read the sources: item 1 is a survey with `"extend_plan": true`, and after it the script has you plan the rest (`references/planning.md`, *Planning in stages*).
 4. **One notes item for each part.** It reads only its own sources and writes: the answer in a few sentences first; then the evidence, one line for each claim, ending with its source ("(corpus/2025-03-board.md)"); then `## Contradictions`, each pair of sources that disagree, which one it follows and why; then `## Not answered`, what its sources do not say.
 5. **A figure is computed, never read off.** Its item writes a small script that reads the data and prints the figure, and the notes hold that output and the formula.
 6. **Contradictions are resolved and named.** A notes item settles those inside its sources. The assembly item settles those between parts, and says in the report which source it follows and why. Never pick one silently.
 7. **Synthesis last.** The item for the report's sections `depends` on every notes item, reads the notes and not the sources, and keeps every citation.
 8. **The summary is written from the sections**, as its own item after them: it states nothing, and no figure, that a section does not hold. What the user wanted to be told comes from the `## Not answered` sections.
 
-`references/plan-examples.md` has this as a whole plan, and `references/planning.md`, *Checks*, has checks for notes and reports.
+`references/research-plan.md` has this as a whole plan, with its check scripts.
 
 ## Notes: a file or a result
 
-- **The folder is a git repository and the sources are committed:** each notes item has `files: ["notes/<part>.md"]` and a `check_cmd` on that file. The notes are committed, the parts run at the same time, and the notes stay as the report's evidence.
-- **No git, or the sources are not committed:** make the notes items read-only. Their results are in `<T>/results/`, and they still run at the same time. Only the report is an item with `files`. Items with `files` take turns without git, and in a git repository a parallel item works in a copy that holds only committed files, so it would not find the sources. Do not commit the user's sources yourself.
+Give each notes item `files: ["notes/<part>.md"]` and a `check_cmd` on that file. The notes stay as the report's evidence, and it works in every kind of folder:
+
+- **A git repository, the sources committed:** the notes are committed, and the parts run at the same time, each in its own copy.
+- **A git repository, the sources not committed:** a copy holds only committed files, so it would not hold the sources. The script sees that and runs the items that write one after the other in the main folder (`in_place` in its output). The notes are committed; the sources stay as they are. Do not commit the user's sources yourself.
+- **No git:** the items that write take turns, and nothing is committed (`no_git` in the output of `start`).
+
+Make the notes items read-only (no `files`, a `check` list) only when the parts must run at the same time in one of the last two cases. Their results are then in `<T>/results/`, and only the report is an item with `files`.
 
 ## A research engine or a long pass
 

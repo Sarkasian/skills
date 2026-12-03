@@ -63,11 +63,22 @@ def normalise_item(raw):
             "check": [str(c) for c in _list(raw.get("check"))],
             "needs": [str(q) for q in _list(raw.get("needs"))],
             "depends": [str(d) for d in _list(raw.get("depends"))],
-            "skill": raw.get("skill") or None}
+            "skill": raw.get("skill") or None, "extend_plan": raw.get("extend_plan") or False}
 
 
 ITEM_KEYS = ("id", "title", "goal", "covers", "files", "check_cmd", "check", "needs", "depends", "skill", "status",
-             "failure")
+             "failure", "extend_plan")
+EDITED = ("title", "goal", "covers", "files", "check_cmd", "check", "needs", "depends", "skill", "extend_plan")
+# a path in running text: `name.ext`, or words joined by `/`
+PATH = r"(?<![\w/.-])((?:[\w.-]+/)+[\w.-]*|[\w-]+\.[A-Za-z][A-Za-z0-9]{1,4})(?![\w/-])"
+CHECKS = "{checks}"  # in a `check_cmd`: the folder `checks/` beside the plan file, kept in the task folder
+
+
+def named_paths(plan):
+    """The paths a plan file names outside its items' `files`: in `protect`, and in the goals and checks."""
+    items = [x for x in plan_items(plan) if isinstance(x, dict)]
+    text = "\n".join(str(v) for x in items for k in ("goal", "check_cmd") for v in _list(x.get(k)))
+    return [_norm_path(p) for p in _list(plan.get("protect"))] + re.findall(PATH, text)
 QUESTION_KEYS = ("id", "type", "text", "default", "because")
 PLAN_KEYS = ("question", "requirements", "questions", "check_cmd", "items", "max_parallel", "check_timeout_s",
              "protect")
@@ -154,6 +165,8 @@ def plan_problems(st):
         titles.setdefault(it["title"], it["id"])
         if not it["goal"]:
             bad("goal", "needs a `goal`")
+        if it.get("extend_plan") not in (None, True, False):
+            bad("extend_plan", f"`extend_plan` is true or left out, not {it['extend_plan']!r:.40}")
         if it["files"] and not it["check_cmd"]:
             bad("check_cmd", "an item with `files` needs `check_cmd` (the repository's own test command)")
         if not it["files"] and not (it["check"] or it["check_cmd"]):
@@ -201,6 +214,18 @@ def plan_problems(st):
     return probs
 
 
+def script_problems(st, checks_dir):
+    """A check script that is not there fails every try of its item: found before any item runs."""
+    probs = []
+    for x in [st] + [it for it in st["items"] if it["status"] not in ("dropped", "done")]:
+        for name in dict.fromkeys(n for c in x["check_cmd"] for n in re.findall(re.escape(CHECKS) + r"/([\w.-]+)", c)):
+            if not os.path.isfile(os.path.join(checks_dir, name)):
+                probs.append(f"{'check_cmd' if x is st else 'item ' + x['id'] + '.check_cmd'}: `check_cmd` runs "
+                             f"{CHECKS}/{name}, and there is no file {name} in the folder `checks` beside the plan "
+                             f"file: write it there ({os.path.join(checks_dir, name)} once the task has started)")
+    return probs
+
+
 LEAVE = re.compile(r"\b(leave|keep|do not|don't|unchanged)\b", re.I)
 TELL = re.compile(r"\b(tell me|report|let me know)\b", re.I)
 SAYS_LEAVE = re.compile(r"\b(leave|left|keep|kept|not|never|unchanged|untouched|preserve[sd]?|without)\b", re.I)
@@ -230,7 +255,7 @@ def plan_warnings(st, where=None):
                     + [f"{q['text']} {q['default']}" for q in st["questions"]]).lower()
     quoted = re.findall(r"`([^`\n]{1,80})`", said)
     # a path: `name.ext`, or words joined by `/` that end in `/`, hold a dot or have two `/` ("and/or" is no path)
-    paths = [p for p in re.findall(r"(?<![\w/.-])((?:[\w.-]+/)+[\w.-]*|[\w-]+\.[A-Za-z][A-Za-z0-9]{1,4})(?![\w/-])", said)
+    paths = [p for p in re.findall(PATH, said)
              if "/" not in p or p.endswith("/") or "." in p or p.count("/") > 1]
     paths = [p.rstrip(".") for p in paths]
     numbers = re.findall(r"(?<![\w.])\d[\d.,:/-]*\d%?|(?<![\w.])\d%", said)
@@ -388,8 +413,7 @@ def apply_plan(st, plan, task):
         where["items"][old["id"]] = place
         also = old.get("also_changed") or []  # files `done` added to the item: the plan file may or may not have them
         if old["status"] in open_states:
-            fields = {k: new[k] for k in ("title", "goal", "covers", "files", "check_cmd", "check", "needs",
-                                          "depends", "skill")}
+            fields = {k: new[k] for k in EDITED}
             # Compare like with like: the item as a plan file gives it. `block --question` adds its question to the
             # item's needs in the state alone, so that need is no edit; a real edit withdraws the question.
             asked, was = (old["block"] or {}).get("question"), normalise_item(old)
@@ -410,15 +434,15 @@ def apply_plan(st, plan, task):
             was["needs"], now["needs"] = ([n for n in ns if n not in asked] for ns in (was["needs"], now["needs"]))
             now["files"] = now["files"] + [f for f in also if f not in now["files"]]
             if old["status"] in ("running", "done") and any(
-                    was[k] != now[k] for k in ("title", "goal", "covers", "files", "check_cmd", "check", "needs",
-                                               "depends", "skill")):
+                    was[k] != now[k] for k in EDITED):
                 out.setdefault("ignored_edits", []).append(old["id"])
         touched.append(old)
     for it in touched:  # `depends` may name the plan file's own ids for new items
         it["depends"] = [alias.get(d, d) for d in it["depends"]]
-    probs = shape + [placed(p, where) for p in plan_problems(st)]
+    probs = shape + [placed(p, where) for p in plan_problems(st) + script_problems(st, os.path.join(task.dir, "checks"))]
     if probs:
-        raise Fail("plan_invalid", f"{len(probs)} problem(s) in the plan, each with its place in the file:\n- "
+        raise Fail("plan_invalid", f"{len(probs)} problem(s) in the plan, each with its place in the file "
+                   "(`items[1]` is the second item: places count from 0):\n- "
                    + "\n- ".join(probs), 2, "needs_fix",
                    "fix every listed problem in the plan file, then rerun the same command")
     warnings = [w for w in plan_warnings(st, where) if w not in st.get("warned", [])]
@@ -459,8 +483,9 @@ def write_plan_file(task, st):
     plan = {"question": st["question"], "requirements": st["requirements"], "check_cmd": st["check_cmd"],
             **({"protect": st["protect"]} if st.get("protect") else {}),
             "questions": [{k: q[k] for k in ("id", "type", "text", "default", "because")} for q in st["questions"]],
-            "items": [{k: it[k] for k in ("id", "title", "goal", "covers", "files", "check_cmd", "check",
-                                          "needs", "depends", "skill")}
+            "items": [{**{k: it[k] for k in ("id", "title", "goal", "covers", "files", "check_cmd", "check",
+                                             "needs", "depends", "skill")},
+                       **({"extend_plan": True} if it.get("extend_plan") else {})}
                       for it in st["items"] if it["status"] != "dropped"]}
     with open(task.plan_path, "w", encoding="utf-8", errors="surrogateescape") as f:
         json.dump(plan, f, ensure_ascii=False, indent=1)
