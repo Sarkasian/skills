@@ -37,6 +37,16 @@ git push origin main
 
 Direct pushes bypass the PR review process and can land CI failures on `main` if checks aren't run locally first.
 
+## Purpose of a skill
+
+Each skill has one purpose, set by its owner. Where a skill has `dev/<skill>/PRINCIPLES.md`, read it before changing the skill.
+
+- Never replace, demote or put behind a flag what a skill does by default. If an eval result seems to call for that, stop and ask the user, in plain words: "this would change what the skill is for".
+- An eval score is not a reason to break a tenet. When a model cannot follow the skill's method, make the method easier to follow; do not swap the method.
+- Before a paid eval run, tell the user the model, the number of runs and what the result will decide. Confirm that a stand-in model matches the user's target from published figures before the first run, not after.
+- Tune on one set of cases and judge on another that the tuning never saw. Run the unseen set before the second round of changes, not after the tenth.
+- After two rounds without a gain on unseen cases, stop and report instead of starting a third.
+
 ## Size limits
 
 `dev/atomic-decompose/selftest.py` caps the size of that skill's `SKILL.md`, because the agent loads that file on every run. The cap is not a number to squeeze under. Scripts have no line cap: the agent runs them and does not load them.

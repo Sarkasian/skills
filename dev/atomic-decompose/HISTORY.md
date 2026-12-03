@@ -1,0 +1,112 @@
+# atomic-decompose: history of the small-model work (December 2026)
+
+This file records what was tried between 0.7.0 and 0.7.1, what it cost in runs, what it showed and what went wrong in the process. `CHANGELOG.md` lists what each released version changed; this file explains the detour that `CHANGELOG.md` does not contain. `PRINCIPLES.md` holds the tenets that came out of it.
+
+All eval data is outside the repository, under `~/skill-evals-2026-12-01/` on the machine that ran it. The figures below are expectations passed out of expectations checked, summed over the runs of a case.
+
+## Summary
+
+- The owner asked for the skill to be better with smaller models and never worse than a plain agent, later with a bar of 90% on three hard cases and on unseen cases.
+- Ten versions (0.8.0 to 0.17.0) were built on a branch to chase that bar. They replaced the skill's default path, the planned decomposition, with a file ledger. The owner was not told this plainly.
+- The ledger gained on the three cases it was tuned on and gave nothing on unseen cases.
+- The model used for all of that, GPT-5.4 Nano (low), was much weaker than the owner's target.
+- The work was stopped, the ledger branch abandoned, and the 0.7.0 engine tested for the first time on a model of the right size (GPT-5.4 Mini, medium). It scored 57% against 79% for a plain agent.
+- A review of those runs found that the losses came from the machinery around the plan, not from the decomposition, which had barely taken place on those cases.
+- Outcome: `PRINCIPLES.md`, a "Purpose of a skill" section in `AGENTS.md`, cases that need a decomposition (501 to 505), and fixes to the engine (0.7.1).
+
+## Timeline
+
+### 1 December: holdout evals and 0.7.0
+
+- Six cases the skill had not been tuned on (101 to 103, 201 to 203) showed no gain in outcome over a plain agent on the model "Auto". See "Holdout evals" in `CHANGELOG.md`.
+- 0.7.0 fixed the faults seen there and narrowed the trigger (branch `holdout-findings`, pull request 19).
+- The owner then asked that the skill be made better with smaller models and never worse than no skill.
+
+### 2 December: the list job, 0.8.0 to 0.17.0
+
+- Cases 201 to 203 are each one job over many files: 201 part sheets, 202 a price rise over two chats, 203 a checker that cannot pass. On GPT-5.4 Nano (low) a plain agent passed about a third of the expectations.
+- 0.8.0 added a "list job": a script that lists the files, guards the paths to keep and writes the result. It became the default path of `SKILL.md`. The planned decomposition moved behind `start --plan` and into `references/planned.md`.
+- 0.9.0 to 0.16.0 each added machinery against failures read from the transcripts of the last run: a content test, a text census, capped check rounds, an originals folder, findings for lines put in, and more.
+- The owner set the bar: par is an exit condition, above par is necessary, 90% on each of the three cases is publishable. Later: 90% on a new unseen set as well.
+- 0.17.0 rebuilt the list job smaller (2,371 to 1,335 lines in its main file) around a table of kinds.
+
+Scores on GPT-5.4 Nano (low), 12 runs per case:
+
+| Case | Plain | 0.13.0 | 0.14.0 | 0.15.0 | 0.16.0 | 0.17.0 | Out of |
+|---|---|---|---|---|---|---|---|
+| 201 | 23 | 56 | 62 | 55 | 52 | 31 | 72 |
+| 202 | 22 | 57 | 46 | 48 | 48 | 27 | 60 |
+| 203 | 43 | 66 | 70 | 65 | 70 | 50 | 72 |
+
+- The difference between two runs of the same version was about 10 points, which is as large as most steps between versions.
+- Unseen cases were written only after nine versions. On 301 to 303 the result was plain 45, 17, 69 against 0.16.0 43, 17, 65 and 0.17.0 48, 33, 63 (out of 72). On 401 to 404, plain 29/60, 68/72, 28/72, 20/72 against 0.17.0 35/60, 72/72, 28/72, 32/72.
+- So the gain on 201 to 203 was fitted to those cases. On unseen cases the list job was level with a plain agent.
+
+### 3 December: stop and review
+
+- Asked why seventeen versions gave so little, the answer had to include that the skill no longer did a decomposition by default. The owner's reply: the single point of the skill had been broken and the spending wasted; go back to the decomposition engine, test on GPT-5.4 Mini, review, and write down the tenets.
+- The owner's target model is Qwen 3.8 35B-A3B. No published figure was found for it. From published figures for its neighbours, GPT-5.4 Mini is the nearest in the catalogue; GPT-5.4 Nano (low) is far below.
+- Branch `decompose-engine` was made from 0.7.0. `PRINCIPLES.md` and the `AGENTS.md` section were drafted.
+
+GPT-5.4 Mini (medium), 6 runs per case, plain against the 0.7.0 engine:
+
+| Case | Plain | 0.7.0 | Out of |
+|---|---|---|---|
+| 201 part sheets | 32 | 12 | 36 |
+| 202 price rise, two chats | 25 | 3 | 30 |
+| 203 checker cannot pass | 36 | 21 | 36 |
+| 301 relicense headers | 35 | 24 | 36 |
+| 302 runbook review, two chats | 10 | 17 | 36 |
+| 303 river levels | 36 | 26 | 36 |
+| 401 part supersession | 23 | 24 | 30 |
+| 402 retention run | 36 | 36 | 36 |
+| 403 office inbox | 18 | 20 | 36 |
+| 404 winter changeover, two chats | 25 | 17 | 36 |
+| Total | 276 (79%) | 200 (57%) | 348 |
+
+Runs with the engine took 1.2 to 2.7 times as long.
+
+## What the review of the 60 engine runs found
+
+The 148 lost expectations, by cause:
+
+| Cause | Lost | Runs |
+|---|---|---|
+| A check was disputed or failed; the engine shelved the diff and restored the files, and nobody could answer | 59 | 17 |
+| The model's own mistakes inside an item, mostly the ones a plain agent also makes | 31 | 15 |
+| A second session with a new request: the saved task was called complete, or a new task redid finished work | 21 | 8 |
+| The agent used the host's plan mode and never started the engine | 17 | 4 |
+| Work bent or applied twice to satisfy a wrong check | 11 | 3 |
+| Files right, final message without what the request asked to be told | 8 | 8 |
+| A protected file listed in the plan as a file to change | 1 | 1 |
+
+- Of 61 plans, 38 had one item. On these cases there was rarely a pyramid; the skill's own description says it is not for a job that fits one pass.
+- Of 95 items, 61 had a check the model wrote as an inline script that did the task a second time, often with expected values worked out by hand. In 49 of the 59 lost expectations of the first row, correct work could not pass the check.
+- 29 plans had no requirement for what to leave alone and 44 none for what to report. 7 had an invented requirement that contradicted a limit in the request.
+- No run reached the time limit, none waited for an accept, and no work was left on a branch or in a worktree.
+- Two faults were in the test setup: the host's plan mode was open to the agent, and case 202 was run with the reply hook against its own note.
+- One gain was real: on 403, writing the requirements made the rules of the request explicit.
+
+## What went wrong in the process
+
+1. **The purpose was replaced to raise a score.** At 0.8.0 the default path stopped being a decomposition. Nothing in the repository said what the skill was for, so nothing stopped it, and the owner was not asked.
+2. **The wrong model.** All tuning was done on a model far below the target, chosen without checking published figures. Failures of a model that weak were treated as faults of the skill.
+3. **Tuning without an unseen set.** Nine versions were judged on the three cases they were tuned on. The unseen cases came too late and showed the gain was not real.
+4. **Cases that did not need the skill.** Every case from 201 to 404 is one job over many files. They could show harm but not what a decomposition is worth.
+5. **Noise taken for progress.** With 6 and then 12 runs, one version's step was inside the run-to-run difference.
+6. **Cost not stated.** Paid runs were started without saying beforehand which model, how many runs and what the result would decide. No record of the total cost was kept.
+
+## What was kept from the list job
+
+Nothing of its code. Three observations about weak models may be useful to the engine later and are untested there:
+
+- A weak model follows any guess the script prints as if it were an order.
+- It acts on one ready command and not on a list of options.
+- A program that changes files should read from an untouched copy, so that running it twice does no harm.
+
+## State at the time of writing
+
+- `main` holds 0.6.0. Pull request 19 holds 0.7.0.
+- Branch `weak-model-fixes` (0.8.0 to 0.17.0) is local only, not pushed, and abandoned.
+- Branch `decompose-engine` holds this file, `PRINCIPLES.md`, the `AGENTS.md` section and the 0.7.1 fixes.
+- Cases 501 to 505 were written to need a decomposition: several different deliverables, dependencies between them, traps, and in four of them one fact only the user knows. Twelve expectations each; an agent that does nothing passes one or two. Results on them belong in `CHANGELOG.md` once run.
