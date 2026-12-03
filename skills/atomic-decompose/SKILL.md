@@ -3,44 +3,51 @@ name: atomic-decompose
 description: "Runs work too large for one pass as small checked items from saved state, asking its open questions once. Use when the work has many items that each need judgement, will span sessions, or the user asks to plan, check or track it item by item; or to resume .atomic-decompose/. Not for a job that fits one pass, even over many files, or one edit, fix, fact, command, explanation or summary."
 license: MIT
 metadata:
-  version: 0.7.2
+  version: 0.7.3
 ---
 # Atomic Decompose
 
-You plan and ask; the script runs the work. `ad` is `python3 <dir>/scripts/decompose.py` (`<dir>` holds this file and `scripts/decompose.py`), and `<T>` is the task folder `start` prints. Every command prints JSON with a `next` field: do what it says. On `ERROR [code]`, do its `next:` line; if that is not enough, read that code's section in `references/recovery.md`. `ad --help` lists every command.
+You plan and ask; the script runs the work. `ad` is `python3 <dir>/scripts/decompose.py` (`<dir>` holds this file and `scripts/decompose.py`), and `<T>` is the task folder `start` prints. Every command prints JSON with a `next` field: do what it says. On `ERROR [code]`, do its `next:` line; if that is not enough, read that code's section in `references/recovery.md`.
 
 **Nobody to answer** (the request says the run is unattended or non-interactive, or you cannot ask the user): read `references/unattended.md` before `start`.
 
 ## Continuing a task
 
-After compaction, or in a new session with a folder under `<workspace>/.atomic-decompose/`, run `ad status --task <T>` and do its `next`. Never ask the user again what `status` shows as answered. For several folders, or a request the saved task does not cover (new work, never answered by "complete"), read `references/continuing.md`. If the user says this method should not have engaged, run `ad log wrong_engagement --task <T>`.
+After compaction, or in a new session with a folder under `<workspace>/.atomic-decompose/`, run `ad status --task <T>` and do its `next`. For several folders, or a request the saved task does not cover (new work, never answered by "complete"), read `references/continuing.md`. If the user says this method should not have engaged, run `ad log wrong_engagement --task <T>`.
 
 ## 1. Plan file
 
-The plan is a JSON file for `ad start`, not the host's plan mode: never call `switchMode` or `createPlan`, and confirm nothing with the user before `start`. Read only what it needs, then write it in a temp folder outside the workspace:
+The plan is a JSON file for `ad start`, not the host's plan mode: never call `switchMode` or `createPlan`, and confirm nothing with the user before `start`. Read only what the plan needs. Do these six steps in order, then write the file in a temp folder outside the workspace:
+
+1. **Question.** `question`: the one question the finished work answers with yes.
+2. **Requirements.** `requirements`, numbered R1, R2 and so on: one per separate ask, including each thing to leave alone and each thing the user wants to be told.
+3. **Parts.** Split the answer along ONE dimension (by deliverable, by sub-question, by source group or by step), never a mix, and start each item's `title` with its part.
+4. **Items.** Split each part until every item is atomic: one deliverable; a `goal` that can be read alone (it is all the executor gets: write in the facts you looked up, or name the sources to read); a check that fails while the work is missing or wrong; small enough for one executor in one sitting (a few files to change, a dozen documents to read).
+5. **Test the split.** No two items do the same work. Every requirement has an item that `covers` it, and every item a requirement. `depends` names the items whose result an item needs.
+6. **Last item.** When the result is one document or one release, a last item assembles it and `depends` on the parts.
 
 ```json
-{"question": "Are slugify and truncate added to textutils.py, tested and listed in README.md?",
- "requirements": ["slugify(text)", "truncate(text, width)"],
- "questions": [{"type": "scope", "text": "Does truncate's width count the '…' it adds?", "default": "Yes"}],
- "check_cmd": "python3 -m unittest -q",
+{"question": "Is release 2.4 done, api/v1/ untouched, the changelog written?",
+ "requirements": ["CSV export", "retry on timeout", "remove --legacy", "leave api/v1/ alone", "changelog", "tell me what was skipped"],
+ "protect": ["api/v1/"],
+ "check_cmd": "pytest -q",
  "items": [
-  {"title": "Add slugify", "covers": ["R1"], "files": ["textutils.py", "test_textutils.py", "README.md"],
-   "goal": "Add slugify(text) after normalize_space: lowercase, runs of non-alphanumerics become one '-', no leading or trailing '-'. Test class Slugify: 'Hello, World!' -> 'hello-world', '' -> '', '--a--' -> 'a'. README: one line under Functions.",
-   "check_cmd": "python3 -m unittest -q test_textutils.Slugify"},
-  {"title": "Add truncate", "covers": ["R2"], "files": ["textutils.py", "test_textutils.py", "README.md"],
-   "goal": "...", "check_cmd": "python3 -m unittest -q test_textutils.Truncate", "needs": ["Q1"]}]}
+  {"title": "Export: to_csv", "covers": ["R1"], "files": ["app/export.py", "tests/test_export.py"],
+   "goal": "Add to_csv(rows, path): header from the keys of rows[0], None as '', no rows: no file. Tests: class ToCsv.",
+   "check_cmd": "pytest -q tests/test_export.py"},
+  {"title": "Client: retry", "covers": ["R2"], "files": ["app/client.py"], "goal": "...", "check_cmd": "..."},
+  {"title": "CLI: remove --legacy", "covers": ["R3"], "files": ["app/cli.py"], "goal": "...",
+   "check_cmd": "pytest -q && ! grep -rn -e --legacy app"},
+  {"title": "Release: changelog", "covers": ["R4", "R5", "R6"], "files": ["CHANGELOG.md"], "depends": ["1", "2", "3"],
+   "goal": "...", "check_cmd": "grep -q to_csv CHANGELOG.md"}]}
 ```
 
-- **`requirements`**: each part of the request, numbered R1, R2 and so on: one per separate ask, including each thing to leave alone and each thing the user wants to be told. Every one needs an item that `covers` it.
-- **One item, one deliverable.** Its `goal` is all the executor gets, so look the facts up and write them in: names, places in the file, the exact behaviour, the edge cases.
-- **`files`**: every file the item may change (`dir/` covers a folder). Items that share a file run in order in one executor; items that share none run at the same time, each without the others' changes. So give separable parts separate files, but do not force a split: the script decides what runs at once. Items that change the same symbol, or where one's check needs another's change (a rename and its callers and tests), are one item or chained with `depends`. `depends: ["<id>"]` makes an item wait for another's result (its `id`, or its position from 1).
-- **`check_cmd`**, on every item with `files`: the repository's own test command as one string, narrowed to the item where possible. It must fail while the work is missing or wrong; where no test would (a rename, a removal, docs), add a search: `python3 -m unittest -q && ! grep -rn old_name src README.md`. The top-level `check_cmd` checks the whole task.
-- **A read-only item** (research, a comparison): read `references/research-items.md` first.
-- **`questions`**: only what neither the request nor the workspace answers and whose answer changes the result, each with the `default` you would act on. A fact the result must hold that no file gives is a question: never leave it out or make it up. Before you write one, read `references/questions.md`: the types (`scope`, `user_only`, `confirm`, `approval`), when a request has none, and what no question may offer.
-- **`skill`**: the name of an installed skill that fits the item, if one does.
+- **Read first:** `references/plan-examples.md` for more than five asks or a research report; `references/research-items.md` for a read-only item or research; `references/planning.md` for material too large to read first (plan a survey item), a check for work that is not code, or items that share files.
+- **`files`**: every file the item may change. Items that share a file run in order in one executor; items that share none run at the same time.
+- **`check_cmd`**, on every item with `files`: the repository's own tests, narrowed to the item, and a search where no test would fail (item 3). The top-level `check_cmd` checks the whole task.
+- **`questions`**: only what neither the request nor the workspace answers and whose answer changes the result, each with the `default` you would act on. A fact the result must hold that no file gives is a question: never leave it out or make it up. Before you write one, read `references/questions.md`: it has the form.
 
-Then write the request verbatim to a file beside the plan, with your file-writing tool, and run `ad start --root <the repository or folder the request names; file paths start there> --statement-file <that file> --plan <file>`. Add `--mode main_session` when you will do the items yourself (you have no tool that starts another agent on a prompt and returns its reply). If the user asks you to delegate or for parallel work, first read *Who does the work* in `references/run-commands.md`.
+Then write the request verbatim to a file beside the plan, with your file-writing tool, and run `ad start --root <the repository or folder the request names; file paths start there> --statement-file <that file> --plan <file>`. Add `--mode main_session` when you will do the items yourself. If you are not sure, or the user asks you to delegate or for parallel work, first read *Who does the work* in `references/run-commands.md`.
 
 ## 2. Run
 
@@ -50,7 +57,7 @@ Read `references/run-commands.md` for them: `ad plan` when the work changes, `ad
 
 ## 3. Report
 
-When the action is `report`, read `references/report.md` and write the report it describes. It also says what to run when the user accepts the report or asks for rework.
+When the action is `report`, read `references/report.md` and write the report it describes.
 
 ## Never
 

@@ -1,6 +1,6 @@
 # Report
 
-When the action is `report`, the output is the summary: `ad finish --task <T>` prints it again. Never quote check output in the report except from a fresh run. Write:
+This file also says what to run when the user accepts the report or asks for rework. When the action is `report`, the output is the summary: `ad finish --task <T>` prints it again. Never quote check output in the report except from a fresh run. Write:
 
 1. A first sentence answering the plan's `question`. When the summary has `unverified`, the answer is not a plain yes: the task is not complete (its `status` is `unverified`).
 2. Only when the summary has `unverified`, straight after that sentence: each item in it, by id and title, with why it is not verified (`why`) and where its work is. The work is in the workspace: in the commit `commit` names, and a file listed in `uncommitted` is changed there and not committed. `kind` says what happened: `question`, the item asked the user and nobody could reply (a check it says is wrong, or a fact it needs); `approval`, a step of it has nobody's approval; `check`, its check still failed on the last try. Say that these items are done but not verified, never that they passed. When the summary has `task_check`, say here too that the task check FAILED, with its command, its `kind` (`broken`: it did not run; `fails`: the work does not pass it) and its `output`. An item that depends on an unverified item and passed its own check is verified; do not call it unverified.

@@ -1,6 +1,6 @@
 # Recovery
 
-Read the section for the error code you got. Each section says who acts and what to run. One rule holds in all of them: never undo, revert or delete a change you did not make. Ask the user.
+Read the section for the error code you got. `ad --help` lists every command. Each section says who acts and what to run. One rule holds in all of them: never undo, revert or delete a change you did not make. Ask the user.
 
 When nobody can reply (an unattended run), an error that says `resolves: needs_user` and every stop end the run: do not do the user's step yourself. `references/unattended.md` says what to report, and what `open_questions` allows first.
 

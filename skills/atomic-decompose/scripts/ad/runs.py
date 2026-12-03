@@ -48,7 +48,14 @@ def plan_runs(st):
                     join(x, y)
 
     link_files(ready)
-    # an item waiting only on items in one run joins that run, so a chain runs in one executor
+    # An item waiting only on items in one run joins that run, so a chain runs in one executor. Not when an item
+    # it waits on has other dependants too (a survey and the parts that read it): those wait for its result, so
+    # they stay pending, `plan` can still edit them, and they then run at the same time where their files allow.
+    fans = {}
+    for o in st["items"]:
+        if o["status"] in ("pending", "blocked"):
+            for d in o["depends"]:
+                fans[d] = fans.get(d, 0) + 1
     changed = True
     while changed:
         changed = False
@@ -56,7 +63,8 @@ def plan_runs(st):
             if it["id"] in parent:
                 continue
             waiting = [d for d in it["depends"] if by[d]["status"] != "done"]
-            if waiting and all(d in parent for d in waiting) and len({find(d) for d in waiting}) == 1:
+            if (waiting and all(d in parent and fans[d] == 1 for d in waiting)
+                    and len({find(d) for d in waiting}) == 1):
                 parent[it["id"]] = it["id"]
                 join(it["id"], waiting[0])
                 link_files(parent)
@@ -170,6 +178,11 @@ def write_brief(task, st, run):
         else:
             lines.append(f"Result: write it to {result_path(task, it)}; change no workspace file")
         lines.append(f"Goal: {it['goal']}")
+        for d in it["depends"]:  # `depends` orders the items; this line is how the earlier result reaches this one
+            dep = by[d]
+            where = ", ".join(dep["files"]) if dep["files"] else result_path(task, dep)
+            lines.append(f"Builds on item {d}, {dep['title']}: read {where} before you start"
+                         + (" (not verified)" if dep.get("unverified") else ""))
         if it["check_cmd"]:
             lines.append("Checks (`done` runs them): " + " && ".join(it["check_cmd"]))
         if it["check"]:

@@ -1,6 +1,17 @@
 # Questions
 
-Read this before you write a question into the plan.
+Read this before you write a question into the plan. It has the form, the types (`scope`, `user_only`, `confirm`, `approval`), when a request has none, and what no question may offer.
+
+## The form
+
+In the plan file, `questions` is a list, and an item names the questions it waits for in `needs`:
+
+```json
+"questions": [{"type": "scope", "text": "How many retries before the client gives up?", "default": "3"}],
+"items": [{"title": "Client: retry", "needs": ["Q1"], "...": "..."}]
+```
+
+Questions are numbered Q1, Q2 and so on, in the order of the list. Each has the `default` you would act on.
 
 ## The types
 

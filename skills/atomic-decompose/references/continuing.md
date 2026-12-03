@@ -1,6 +1,6 @@
 # Continuing in a workspace that has a saved task
 
-Read this when `<workspace>/.atomic-decompose/` holds several task folders, when the user's message asks for something the saved task does not cover, or when `start` answered `task_exists`. `<T>` is a task folder, as in SKILL.md.
+Read this when `<workspace>/.atomic-decompose/` holds several task folders, when the user's message asks for something the saved task does not cover, or when `start` answered `task_exists`. `<T>` is a task folder, as in SKILL.md. Never ask the user again what `status` shows as answered.
 
 ## Several folders
 
