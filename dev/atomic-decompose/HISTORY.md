@@ -87,6 +87,35 @@ The 148 lost expectations, by cause:
 - Two faults were in the test setup: the host's plan mode was open to the agent, and case 202 was run with the reply hook against its own note.
 - One gain was real: on 403, writing the requirements made the rules of the request explicit.
 
+### 3 December, later: 0.7.1 on cases made for a decomposition
+
+- 0.7.1 fixed three faults from the review above: unattended work is kept as unverified, `plan --request` for a new request on a finished task, and the plan file is not the host's plan mode.
+- Cases 501 to 505 were run on GPT-5.4 Mini (medium), 6 runs per case, 72 expectations per case.
+
+| Case | Plain | 0.7.1 |
+|---|---|---|
+| 501 parcel rates | 63 | 45 |
+| 502 catalogue | 57 | 42 |
+| 503 fee cap | 54 | 52 |
+| 504 handbook | 63 | 52 |
+| 505 timesheets, two sessions | 66 | 48 |
+| Total | 303 (84%) | 239 (66%) |
+
+A review of the 30 engine runs put the gap of 64 down to these causes (estimates, they overlap):
+
+| Cause | Lost | Runs |
+|---|---|---|
+| `done` refused files outside the item's list, the agent blocked for approval, the work was shelved and no reply came | about 31 | 6 |
+| The coordinator did the executor's work, obeyed "reply with one line per item" and never ran `next`, so nothing landed | about 14 | 2 |
+| The case checker also read `.atomic-decompose/` (a fault of the test) | 11 | 9 |
+| A value or file of the request missing from every goal and file list | about 8 | about 7 |
+| The user-only fact: the answer did not reach the agent, or the agent recorded an invented answer as the user's | about 5 | |
+
+- Only 2 of 25 engine runs passed `--unattended`, so the first fix of 0.7.1 seldom applied. `plan --request` was used in none of the 6 second sessions. No run used the host's plan mode.
+- 1 of 29 plans was a proper pyramid. Requests with 9 to 11 requirements were planned as 2 or 3 bundles, most with an item of 8 or more files.
+- 7 of 25 engine runs ended cleanly. The 5 runs that read the skill and then worked without the engine averaged 9.4 of 12; the 25 that used it, 7.7.
+- The cases still fit one pass for this model: with four unfair expectations set aside, plain is at about 91%. They can show the cost of the method and not its gain.
+
 ## What went wrong in the process
 
 1. **The purpose was replaced to raise a score.** At 0.8.0 the default path stopped being a decomposition. Nothing in the repository said what the skill was for, so nothing stopped it, and the owner was not asked.
