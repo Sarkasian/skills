@@ -18,4 +18,4 @@ Put each question's id in the `needs` of the items it changes.
 
 ## The answer on record
 
-`ad answer --text` takes the user's own words and nothing of yours. A reply that decides nothing ("no preference", "use your judgement") is recorded as it is; you then act on the default. It never allows a changed check, or code changed to make a check pass.
+`ad answer --text` takes the user's own words and nothing of yours. Add `--source user` when the words are the user's: the command the script prints for a question round has it. An answer to a `user_only` question recorded without it is taken for a value you chose yourself: it is stored as a guess (`default_unconfirmed`, with `guess`), the report lists it as not confirmed, and it clears no stop. So when the user did not give the value, do not invent one: answer with the default, which says what to do without it. A reply that decides nothing ("no preference", "use your judgement") is recorded as it is; you then act on the default. It never allows a changed check, or code changed to make a check pass.

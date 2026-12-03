@@ -2,6 +2,37 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.7.2 (2026-12-03)
+
+Not tagged. Seven faults from the eval of 0.7.1 on GPT-5.4 Mini (239 of 360 expectations, against 303 for a plain agent), and three in the eval's reply hook. The planned decomposition is unchanged and is still the default path: nothing here replaces, demotes or flags it. New flags and a new plan field make this Minor by the rules above; it is numbered as a patch for the same reason as 0.7.1.
+
+Tested: the selftest (103 tests, 10 of them new, each fails on 0.7.1), the runner's selftest (one new block, fails on 0.7.1) and the linter, on Linux with Python 3.9 and 3.13. Nothing here was run on an agent: no task eval and no trigger eval. Nothing was run on Windows or macOS.
+
+### Changed
+
+- **F1: a changed file that no other item owns no longer stops the item.**
+  - `done` adds such a file to the item's `files`, commits it and prints `also_changed`; `status`, the summary and the report show it ("also changed: ..."). A change to a file of a later item of the same brief is left for that item's `done`.
+  - `done` refuses (`outside_files`) only: a file of another open item, a path in the plan's new optional `protect` list, a deleted file, a path outside the root. The message gives the reason per file and the order: leave it to the owning item, undo it, only then `block --question`. It no longer suggests an approval block for an ordinary file.
+  - `block` that asks only to change files nobody else owns puts nothing aside: it prints `"blocked": false` and says to run `done`.
+  - Work kept unverified (unattended) takes such files into its commit. A change it made to a file of an item not yet started stays for that item, is named in that item's brief and no longer blocks it as `dirty`; a later `done` of the run does not take it for its own.
+  - `resume --keep <id>`: on the user's word, the shelved diff of an item goes back, is committed as `NOT VERIFIED`, and its dependants run. New error `keep_failed`.
+- **F2: the output after a brief's last `done`, a dispatched brief and the review brief are worded for both readers**: an executor replies with one line per item; a coordinator runs `ad next --task <T>`, named in full, and is told the work is not in the workspace until it does. `done` does not land the run itself (see HOW-IT-WORKS, Decisions).
+- **F3: continuing.** `status` prints, in every state but handed back, the exact command that continues the task (`next`) and the one for a new request (`new_request`). `start` in a root that has a saved task makes nothing and answers `task_exists` with the saved tasks and the command that extends them; `--separate` starts another task. `plan --request` also reopens a stopped task. `continuing.md` says when a separate task is right.
+- **F4: `start --statement-file` and `plan --request-file`** take the words from a file; SKILL.md uses it. `--statement` and `--request` still work. `plan_invalid` lists every problem with its place (`items[1].goal`, `questions[0].type`), names a misspelt field with the one meant, and reports entries that are not objects, all at once.
+- **F5: an answer to a `user_only` question without `--source user` is a guess**: stored as `default_unconfirmed` with `guess`, listed in the summary's `unconfirmed_defaults` with its value, and refused on a stopped task. It does not make the run unattended. The commands the script prints for the user's reply carry `--source user`.
+- **F6: who does the work.** `run-commands.md`, *Who does the work*: `--mode main_session` for a coordinator that does the items, no edit of the main workspace outside a brief, no executor in the background beside own work. The `dispatch` action says the same. `land_blocked` says that nothing is lost, where each side is, and how to keep both.
+- **F7: warnings from `start` and `plan`**, printed once, refusing nothing: an item that covers more than 3 requirements or lists more than 5 files; a path, back-quoted name or number of the request that no requirement, goal or `files` has; "leave / keep / do not / unchanged" or "tell me / report / let me know" in the request with no requirement for it. SKILL.md, section 1: one requirement per separate ask.
+- **Eval setup.** `reply_hook.py`: a stopped task reports what waits for the user even without a question mark (each approval, else the stop itself); a block question about a check or files carries the reply "Keep the work as it is, mark it unverified, and carry on with the rest."; an approval carries a refusal; a task that ended `unverified` is due for the user's mark. `run_evals.py`: a question's own `fallback` from the hook is used before the case's (source `hook`), and identifiers match facts in plain words (`late_fee_cap`, `lateFeeCap`).
+- Existing tests changed because the behaviour they pinned was the fault: `start` on a root with a task now passes `--separate`; the user's answers pass `--source user`; three `outside_files` tests use a deleted file where they used an ordinary one, and one of them also asserts the adoption.
+- Moved out of SKILL.md (5,989 characters, cap 6,000), each with its pointer: `--mode delegate`, `--max-parallel` and "even when the user asks for parallel work" to `run-commands.md`, *Who does the work*; the `approval` sentence, already in `questions.md`, is now only named in the pointer; two examples in brackets that the references repeat ("a discovery, or the user rescopes", "an owner, a contact, a date").
+
+### Not done
+
+- `done` landing the run itself (F2): see above.
+- New untracked files outside an item are still named and left uncommitted (mostly build output).
+- From a worktree, a refused change still goes to the run's outside patch and is not applied on landing.
+- The warnings read English words only.
+
 ## 0.7.1 (2026-12-03)
 
 Not tagged. Three faults from a review of 60 runs on GPT-5.4 Mini. The planned decomposition is unchanged and is still the default path. By the rules above a new flag makes this Minor; it is numbered as a patch because every change repairs a path that lost work. Users see: an unattended run keeps work it cannot verify and ends `unverified`; `plan --request` (new flag); a new error code, `item_unverified`; a new task status, `unverified`; one more line in some briefs.

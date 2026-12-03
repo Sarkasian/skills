@@ -74,11 +74,15 @@ repository, with a workspace in it. What else the agent can reach is set by --co
            up to --max-replies times (default 3), unless it has `"unattended": true`. When the agent ends a turn:
              1. Hook. `open_questions(workspace)` of the hook file (--reply-hook, default `reply_hook.py` beside
                 the evals folder, when there is one) reads the state the skill under test keeps in the workspace
-                and returns the questions asked and not yet answered, as [{"id", "text"}]. Each gets the
+                and returns what the agent waits on the user for (the questions asked and not yet answered, a
+                stop that waits for the user), as [{"id", "text"}], so a reply goes out also when the agent's
+                last message has no question mark. Each gets the
                 scripted answer whose `fact` shares at least half its words, and at least two (one when the
                 fact has one), with the question's text (the best match first, each answer once), else the
-                fallback reply. Short and filler words are not counted, and a word counts as shared in another
-                form too (list, listed). No model is used. The hook is the eval author's code and runs in this
+                entry's own "fallback" when the hook gives one (source `hook`), else the case's
+                fallback reply. Short and filler words are not counted, a word counts as shared in another
+                form too (list, listed), and an identifier counts as its parts too (`late_fee_cap`: late, fee,
+                cap). No model is used. The hook is the eval author's code and runs in this
                 process, as the user.
              2. Second model. When the hook gives none (no hook, or no state, as in a baseline), --user-model
                 is given and the agent's last message has a question mark, one call of the agent command
@@ -104,7 +108,7 @@ repository, with a workspace in it. What else the agent can reach is set by --co
            turns (default: --timeout times the turns the run may have).
            The transcript holds every turn, with a line {"type": "eval_reply", "reply", "sources", "new_session",
            "text"} before each reply and {"type": "eval_user_model", "said", "usage"} after each call of the
-           second model. Sources are `scripted`, `fallback` (one per question), `user_model`, `follow_up` and
+           second model. Sources are `scripted`, `hook`, `fallback` (one per question), `user_model`, `follow_up` and
            `follow_up_not_due`.
            result.md then holds the last message of every turn and each reply. The summary row gets `replies`
            ({"count", "sources": one list per reply}), `replies_capped` (true when the agent still waited or a
@@ -556,7 +560,8 @@ def has_replies(case: dict) -> bool:
 
 def load_hook(path: Path):
     """The functions of a hook file. `open_questions(workspace)` reads the state the skill under test keeps in the workspace
-    and returns the questions the agent has asked and not been answered, as [{"id", "text"}, ...]; [] when it cannot tell.
+    and returns what the agent waits on the user for (questions asked and not answered, an open stop), as [{"id", "text"}, ...],
+    each with an optional "fallback", the reply when no scripted answer matches; [] when it cannot tell.
     `due(workspace)`, which a hook may leave out (None then), returns {after value: bool} for the follow-ups it can time."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("reply_hook", path)
@@ -566,7 +571,11 @@ def load_hook(path: Path):
 
 
 def key_words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9_]{3,}", text.lower()) if w not in STOP_WORDS}
+    """The words of a text that count. An identifier counts whole and as its parts, so that a question that names
+    `late_fee_cap` or `lateFeeCap` shares late, fee and cap with a fact worded "late fee cap"."""
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text).lower()
+    whole = re.findall(r"[a-z0-9_]{3,}", text)
+    return {w for w in whole + [p for w in whole if "_" in w for p in w.split("_") if len(p) >= 3] if w not in STOP_WORDS}
 
 
 def shared(fact: set[str], words: set[str]) -> int:
@@ -589,8 +598,9 @@ def scripted_reply(questions: list[dict], case: dict) -> tuple[str, list[str]]:
             chosen[qi] = ai
     lines, sources = [], []
     for qi, q in enumerate(questions):
-        answer = answers[chosen[qi]][1] if qi in chosen else case.get("fallback_reply") or "No preference, use your judgement."
-        sources.append("scripted" if qi in chosen else "fallback")
+        # a question the hook gives its own "fallback" (what this skill's user would say to it) gets that, not the case's
+        answer = answers[chosen[qi]][1] if qi in chosen else q.get("fallback") or case.get("fallback_reply") or "No preference, use your judgement."
+        sources.append("scripted" if qi in chosen else "hook" if q.get("fallback") else "fallback")
         lines.append(f"- {q.get('id', qi + 1)} ({q.get('text', '').strip()}): {answer}")
     return "My answers:\n" + "\n".join(lines), sources
 

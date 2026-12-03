@@ -7,7 +7,7 @@ import os
 import shlex
 
 SCHEMA = 2
-VERSION = "0.7.1"
+VERSION = "0.7.2"
 TRIES = 3
 MAX_PARALLEL = 4
 MAX_PARALLEL_LIMIT = 64
@@ -54,8 +54,24 @@ def unverified_items(st):
 
 
 def unattended(st):
-    """Nobody can reply in this run: `start --unattended` said so, or a default was recorded as not confirmed."""
-    return bool(st.get("unattended")) or any(q["answer_source"] == "default_unconfirmed" for q in st["questions"])
+    """Nobody can reply in this run: `start --unattended` said so, or a default was recorded as not confirmed.
+    A single answer that was recorded as a guess (`answer` without `--source user`) says nothing about that."""
+    return bool(st.get("unattended")) or any(q["answer_source"] == "default_unconfirmed" and not q.get("guess")
+                                             for q in st["questions"])
+
+
+def read_words(text, path, flag):
+    """The user's words for `--<flag>`, given on the command line or, safe from the shell, in a file."""
+    if (text is None) == (path is None):
+        raise Fail("bad_input", f"give exactly one of --{flag} or --{flag}-file", 2, "needs_fix",
+                   f"write the user's message into a file with your file-writing tool and pass --{flag}-file <file>")
+    if path is None:
+        return text
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            return f.read().strip()
+    except OSError as e:
+        raise Fail("bad_input", f"cannot read --{flag}-file {path}: {e}", 2)
 
 
 class Fail(Exception):
