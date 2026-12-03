@@ -49,7 +49,13 @@ def build_parser():
 
     s = cmd("start", "Create a task from a plan file; prints the questions to ask, or the first action.", task=False)
     s.add_argument("--plan", required=True, help="plan JSON file, or - for stdin (SKILL.md shows the format)")
-    s.add_argument("--statement", required=True, help="the user's request, verbatim")
+    s.add_argument("--statement-file", help="a file that holds the user's request, verbatim: write it with your "
+                                            "file-writing tool, so that the shell changes nothing in it")
+    s.add_argument("--statement", help="the request on the command line instead; the shell expands a backtick or "
+                                       "a `$` in it, so prefer --statement-file")
+    s.add_argument("--separate", action="store_true",
+                   help="start a task of its own although this root already holds one: only for a job that the "
+                        "saved task's requirements and files have nothing to do with")
     s.add_argument("--root", default=".", help="the folder the items change, where their file paths start "
                                                "(default: the current folder)")
     s.add_argument("--new-files", action="store_true", help="every planned file is new")
@@ -68,15 +74,19 @@ def build_parser():
                    help="auto: review the work that executors did, not the coordinator's own")
     s = cmd("plan", "Apply an edited plan file (default: the task's plan.json) to the items not started.")
     s.add_argument("file", nargs="?", help="the plan JSON file to apply (default: the task's plan.json)")
-    s.add_argument("--request", help="the user's new request, verbatim, whose requirements and items the plan file "
-                                     "now adds; reopens a task that has ended, and the briefs then name the "
-                                     "finished items as done")
+    s.add_argument("--request-file", "--statement-file", dest="request_file",
+                   help="a file that holds the user's new request, verbatim, whose requirements and items the plan "
+                        "file now adds; reopens a task that has ended or stopped, and the briefs then name the "
+                        "finished items as done")
+    s.add_argument("--request", help="that request on the command line instead; the shell expands a backtick or a "
+                                     "`$` in it, so prefer --request-file")
     s = cmd("answer", "Record an answer; --defaults takes every open question's default.")
     s.add_argument("--id", help="the question id, such as Q1")
     s.add_argument("--text", help="the answer: the user's own words, nothing of yours added")
-    s.add_argument("--source", choices=SOURCES, default="user",
-                   help="where the answer comes from (default: user); default_unconfirmed is a default you act "
-                        "on without the user's word, and the summary lists it for the report")
+    s.add_argument("--source", choices=SOURCES, default=None,
+                   help="where the answer comes from: `user` when --text is the user's own reply. Without it, an "
+                        "answer to a `user_only` question is recorded as default_unconfirmed, a guess of yours "
+                        "that the summary lists as not confirmed; other questions default to `user`")
     s.add_argument("--defaults", action="store_true",
                    help="take the default of every open question: the user accepted them; or, with --source "
                         "default_unconfirmed, nobody could be asked (an unattended run), and the summary lists "
@@ -108,6 +118,8 @@ def build_parser():
     s = cmd("resume", "Restart a stopped task after the user replied.")
     s.add_argument("--approve", help="item ids whose step the user approved")
     s.add_argument("--deny", help="item ids whose step the user refused")
+    s.add_argument("--keep", help="item ids whose shelved work the user said to keep as it is, without a check that "
+                                  "passes: it is put back and committed, and the item is done but not verified")
     s.add_argument("--new-session", action="store_true",
                    help="record that a new session, without the earlier conversation, took the task up")
     s = cmd("stop", "Stop the task.")
@@ -149,7 +161,9 @@ def run(argv):
     task = Task(a.task)
     if not os.path.isfile(task.state_path):
         raise Fail("bad_input", f"no task at {task.dir} (no state.json)", 2)
-    if a.command not in ANY_STATUS and task.load()["status"] == "stopped":
+    # a new request from the user reopens a stopped task: `plan --request`
+    if a.command not in ANY_STATUS and task.load()["status"] == "stopped" \
+            and not (a.command == "plan" and (a.request or a.request_file)):
         raise Fail("task_stopped", "the task is stopped", 1, "needs_user", stop_action(task, task.load())["next"])
     if a.command not in ("status", "next", "resume", "log") and task.load()["status"] == "handed_back":
         raise Fail("handed_back", "the task was handed back, so this method no longer runs on it", 1, "needs_fix",

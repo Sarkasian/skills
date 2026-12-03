@@ -146,9 +146,14 @@ def write_brief(task, st, run):
              "Only `done` commits: never run git commit, reset, clean or stash, or change the task folder.",
              f"Need a fact only the user knows: {cmd_line(task, 'block', '<id>', '--question', shlex.quote('<q>'))}"
              ", then go on.",
-             f"A step outside the goal (other files, deleting, contacting anyone): {cmd_line(task, 'block', '<id>', '--approval', shlex.quote('<step>'))}, then go on.",
+             "A file the goal needs that is not in the item's Files: change it. `done` adds a file that no other "
+             "item owns to the item, and refuses one it may not take, saying what to do.",
+             f"A step that deletes something, cannot be undone or contacts anyone: {cmd_line(task, 'block', '<id>', '--approval', shlex.quote('<step>'))}, then go on.",
              f"When every item is finished, run {cmd_line(task, 'next')} and do what it prints."
-             if run["self"] else "Do not ask the user anything. Reply with one line per item saying what you did."]
+             if run["self"] else
+             "Do not ask the user anything. When every item is finished: if another agent gave you this brief, reply "
+             "to it with one line per item saying what you did; if you are the coordinator doing this brief "
+             f"yourself, run {cmd_line(task, 'next')} instead, which puts the work into the workspace."]
     before = finished_before(task, st, run)
     if before:
         lines.append("Already finished in this workspace; build on it and never do it again: " + " | ".join(before))
@@ -311,9 +316,22 @@ def land_run(task, st, run):
                      .stdout.split("\0") if p]
             git(top, "cherry-pick", "--abort", check=False)
             if not clash:  # git refused before picking: staged or uncommitted changes in the way
+                theirs = set(git(top, "diff", "--name-only", "-z", run["base"], run["branch"], check=False)
+                             .stdout.split("\0")) - {""}
+                both = sorted(theirs & {os.path.relpath(os.path.join(st["root"], f), top).replace("\\", "/")
+                                        for f, h in dirty_files(top, st["root"]).items() if not untracked(h)})
                 return {"condition": "land_blocked",
                         "detail": f"git cannot land run {run['id']} on HEAD: {(p.stderr or p.stdout).strip()[-400:]}"
-                                  "; commit, unstage or stash what it names"}
+                                  f". Nothing is lost: the run's commits are on branch {run['branch']} (worktree "
+                                  f"{run['worktree']}), and the main folder is as it was. "
+                                  + (f"Changed in both: {', '.join(both)}. " if both else "")
+                                  + "To go on, the main folder's uncommitted changes to those files have to be out "
+                                  "of the way. The user's changes: the user commits or stashes them. Changes you "
+                                  "made yourself in the main folder while executors worked: keep them with "
+                                  f"`git -C {shlex.quote(top)} stash push -- <those files>`, then resume and next "
+                                  "(the run lands), then `git stash pop` puts yours back on top; where both changed "
+                                  "the same lines git marks a conflict to settle by hand. Never `git checkout`, "
+                                  "`reset` or delete either side"}
         else:
             remap_commits(st, top)
             run["landed"] = len(picks)
@@ -430,7 +448,9 @@ def start_review(task, st):
     lines += ["Check the diff against the requirements and goals: bugs, missing cases, broken or lost tests, "
               "conflicts between items, and anything a goal asked for that is not there.",
               f"Write one line per finding to {path}: `<high|medium|low> <file>:<line> <problem> -> <fix>`, "
-              "or `no findings`. Reply with the number of findings."]
+              f"or `no findings`. Then: if another agent gave you this brief, reply to it with the number of findings; "
+              f"if you are the coordinator doing the review yourself, run {cmd_line(task, 'next')} and do what it "
+              "prints (the number is never your message to the user)."]
     if os.path.isfile(path):  # the review from before a rework: kept, and out of the way of the new one
         os.replace(path, os.path.join(task.dir, f"review-before-{rid}.md"))
     brief = os.path.join(task.dir, "briefs", f"{rid}-review.md")

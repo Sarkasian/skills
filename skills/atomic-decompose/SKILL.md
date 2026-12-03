@@ -3,7 +3,7 @@ name: atomic-decompose
 description: "Runs work too large for one pass as small checked items from saved state, asking its open questions once. Use when the work has many items that each need judgement, will span sessions, or the user asks to plan, check or track it item by item; or to resume .atomic-decompose/. Not for a job that fits one pass, even over many files, or one edit, fix, fact, command, explanation or summary."
 license: MIT
 metadata:
-  version: 0.7.1
+  version: 0.7.2
 ---
 # Atomic Decompose
 
@@ -32,21 +32,21 @@ The plan is a JSON file for `ad start`, not the host's plan mode: never call `sw
    "goal": "...", "check_cmd": "python3 -m unittest -q test_textutils.Truncate", "needs": ["Q1"]}]}
 ```
 
-- **`requirements`**: each part of the request, numbered R1, R2 and so on. Every one needs an item that `covers` it.
+- **`requirements`**: each part of the request, numbered R1, R2 and so on: one per separate ask, including each thing to leave alone and each thing the user wants to be told. Every one needs an item that `covers` it.
 - **One item, one deliverable.** Its `goal` is all the executor gets, so look the facts up and write them in: names, places in the file, the exact behaviour, the edge cases.
-- **`files`**: every file the item may change (`dir/` covers a folder). Items that share a file run in order in one executor; items that share none run at the same time, each without the others' changes. So give separable parts separate files, but do not force a split: the script decides what runs at once, even when the user asks for parallel work. Items that change the same symbol, or where one's check needs another's change (a rename and its callers and tests), are one item or chained with `depends`. `depends: ["<id>"]` makes an item wait for another's result (its `id`, or its position from 1).
+- **`files`**: every file the item may change (`dir/` covers a folder). Items that share a file run in order in one executor; items that share none run at the same time, each without the others' changes. So give separable parts separate files, but do not force a split: the script decides what runs at once. Items that change the same symbol, or where one's check needs another's change (a rename and its callers and tests), are one item or chained with `depends`. `depends: ["<id>"]` makes an item wait for another's result (its `id`, or its position from 1).
 - **`check_cmd`**, on every item with `files`: the repository's own test command as one string, narrowed to the item where possible. It must fail while the work is missing or wrong; where no test would (a rename, a removal, docs), add a search: `python3 -m unittest -q && ! grep -rn old_name src README.md`. The top-level `check_cmd` checks the whole task.
 - **A read-only item** (research, a comparison): read `references/research-items.md` first.
-- **`questions`**: only what neither the request nor the workspace answers and whose answer changes the result, each with the `default` you would act on. A fact the result must hold that no file gives (an owner, a contact, a date) is a question: never leave it out or make it up. Before you write one, read `references/questions.md`: the types (`scope`, `user_only`, `confirm`), when a request has none, and what no question may offer. `approval` is a step that deletes something or cannot be undone, and only the user's reply answers it.
+- **`questions`**: only what neither the request nor the workspace answers and whose answer changes the result, each with the `default` you would act on. A fact the result must hold that no file gives is a question: never leave it out or make it up. Before you write one, read `references/questions.md`: the types (`scope`, `user_only`, `confirm`, `approval`), when a request has none, and what no question may offer.
 - **`skill`**: the name of an installed skill that fits the item, if one does.
 
-Then run `ad start --root <the repository or folder the request names; file paths start there> --statement "<the request verbatim>" --plan <file>`. Add `--mode delegate` only when the user asks you to delegate the work, `--mode main_session` when you have no tool that starts another agent on a prompt and returns its reply, and `--max-parallel <N>` when the user says how many may work at once.
+Then write the request verbatim to a file beside the plan, with your file-writing tool, and run `ad start --root <the repository or folder the request names; file paths start there> --statement-file <that file> --plan <file>`. Add `--mode main_session` when you will do the items yourself (you have no tool that starts another agent on a prompt and returns its reply). If the user asks you to delegate or for parallel work, first read *Who does the work* in `references/run-commands.md`.
 
 ## 2. Run
 
 `start` prints the first action, and `ad next --task <T>` prints each one after it. Do what each action's `next` says, until the action is `report`. Three commands are yours to run unprompted.
 
-Read `references/run-commands.md` for them: `ad plan` when the work changes (a discovery, or the user rescopes), `ad decide` when you make a real choice between options, `ad annotate` when an item not yet finished needs new direction.
+Read `references/run-commands.md` for them: `ad plan` when the work changes, `ad decide` when you make a real choice between options, `ad annotate` when an item not yet finished needs new direction.
 
 ## 3. Report
 

@@ -17,7 +17,8 @@ When the action is `report`, the output is the summary: `ad finish --task <T>` p
    - `branches_left`: branches that hold an attempt that clashed and was redone. The user may delete them;
    - the cost;
    - each `checks_changed` entry: a check that was changed, or whose item was dropped, after it had failed. Say what the check was, what it is now and the user's answer that allowed it, word for word;
-   - each `unconfirmed_defaults` entry: say that the work acted on this default and that the user has not confirmed it;
+   - each `unconfirmed_defaults` entry: say that the work acted on this default and that the user has not confirmed it. An entry with `guess` is a value recorded for a `user_only` question that the user never gave: name the value (`answer`) and say that it is a guess;
+   - each item's `also_changed`: files the item changed that were in no item's `files`. They are in the item's commit. One line per item: "also changed: <files>";
    - every other assumption the result rests on that the request did not state and the user did not confirm, whether or not it was one of the plan's questions: the period, the currency or unit, which source or file you took, how you read an unclear word. One line each, named as an assumption.
 
 In a git repository, say which branch the commits are on (`start` printed it as `commits`) and that nothing was pushed. The user should already know the branch: the `next` of `start` has you name it in your first message after `start`, before any item is committed.

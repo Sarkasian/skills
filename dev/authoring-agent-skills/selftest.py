@@ -1294,5 +1294,13 @@ with tempfile.TemporaryDirectory() as tmp:
                                  {"fact": "the problems worth fixing", "answer": "P"}, {"fact": "whether to cover", "answer": "W"}, {"fact": "the end date", "answer": "E"}], "fallback_reply": "F"}
     asked = ["Which team should review this?", "Should end-of-life releases be listed?", "Which currency?", "What should it cover?", "Is this problem worth a fix?", "Which versions?", "Which endpoint is out of date?"]
     assert runner.scripted_reply([{"id": n, "text": q} for n, q in enumerate(asked)], case)[1] == ["fallback", "scripted", "scripted", "scripted", "scripted", "fallback", "fallback"]
+    # an identifier in a question counts as its parts, so it matches a fact worded in plain words; and an entry the hook
+    # gives a "fallback" of its own gets that reply, not the case's, when no scripted answer matches
+    case = {"scripted_answers": [{"fact": "late fee cap amount the committee agreed", "answer": "25"}], "fallback_reply": "F"}
+    asked = [{"id": "Q1", "text": "What value should `late_fee_cap` have?"}, {"id": "Q2", "text": "the check `pytest` is wrong", "fallback": "Keep it"},
+             {"id": "Q3", "text": "Which lateFeeCap applies?"}, {"id": "Q4", "text": "Who owns it?"}]
+    text, sources = runner.scripted_reply(asked, case)
+    assert sources == ["scripted", "hook", "fallback", "fallback"] and "- Q1 (What value should `late_fee_cap` have?): 25" in text and "): Keep it" in text, (text, sources)
+    assert runner.scripted_reply(asked[2:], case)[1] == ["scripted", "fallback"] and runner.key_words("lateFeeCap") >= {"late", "fee", "cap"}
 
 print("selftest: all checks passed")
