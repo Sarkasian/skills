@@ -116,6 +116,32 @@ A review of the 30 engine runs put the gap of 64 down to these causes (estimates
 - 7 of 25 engine runs ended cleanly. The 5 runs that read the skill and then worked without the engine averaged 9.4 of 12; the 25 that used it, 7.7.
 - The cases still fit one pass for this model: with four unfair expectations set aside, plain is at about 91%. They can show the cost of the method and not its gain.
 
+### 3 to 9 December: 0.7.2 to 0.7.5 and the search for a test that shows a gain
+
+`CHANGELOG.md` lists what 0.7.2 to 0.7.5 changed. This section records what was measured, none of which showed a gain from the skill.
+
+- **Case 601**, a job made for a decomposition: a plain agent passed 27 of 29 expectations in 332 seconds, the engine 25 of 29 in 880 seconds.
+- **A public benchmark, through Harbor and the Cursor CLI.** Tasks came from LHTB (long-horizon terminal tasks). All runs are one per arm, so a small difference means nothing.
+
+| Task | Model | Plain | With the skill | Note |
+|---|---|---|---|---|
+| `great-expectations-audit` | GPT-5.4 Mini | 2 of 11 | 3 of 11 | Three more runs (skill not loaded, skill forced, "verify every rule" with no skill) also gave 3. The task grades names and behaviours that only its hidden tests state, so it cannot separate the arms. |
+| `commit0-multilib-tdd` | GPT-5.4 Mini | 315 of 784 | 345 of 784 | The model read `SKILL.md` and never ran the script. In both arms one library hung and scored 0. |
+| `commit0-multilib-tdd` | Gemini 3.8 Flash (medium) | 667 of 784 | 662 of 784 | The model used the engine fully: 7 items in 3 rounds, a commit per item, `finish`. Same score, same time (27 and 29 minutes). |
+
+What these runs showed:
+
+- **GPT-5.4 Mini was again the wrong model.** On five public indexes it is far below the owner's two target models (Qwen4-35B-A3B and Qwen3.8-Flash-Next); Gemini 3.8 Flash at medium effort sits between them. This is mistake 2 of the list below, made a second time.
+- **A weak model sidesteps the method.** It wrote a plan of one item, ignored the warnings, or skipped the script.
+- **A model of the target's level follows the method, and on a job that fits one context it gains nothing.** The plain agent already splits the work in its head and loses nothing.
+- **No run tested what the skill is for.** The owner's models run with a context of 32,000 to 64,000 tokens. The stand-in had about a million, so no run overflowed its context, was compacted or lost its place. The context size was never asked for: the stand-ins were matched on benchmark scores alone.
+- **`great-expectations-audit` was recommended from its published scores**, without reading its tests against its instruction. Four paid runs went to a task that could not answer the question.
+
+What followed:
+
+- 0.7.5: an executor reports a discovery on any item (`done --found`), and the plan is looked at again before the next item starts.
+- `dev/atomic-decompose/bench/`: the `commit0-multilib-tdd` job as a script the owner runs on the machine that holds the target model, through Pi, at its real context size, with three arms (no skill; the skill in one session; the skill with a fresh agent per item). It was tested end to end against a stand-in model that plays a fixed script. No model has run it. Its result decides whether the skill has shown a gain.
+
 ## What went wrong in the process
 
 1. **The purpose was replaced to raise a score.** At 0.8.0 the default path stopped being a decomposition. Nothing in the repository said what the skill was for, so nothing stopped it, and the owner was not asked.
@@ -138,4 +164,5 @@ Nothing of its code. Three observations about weak models may be useful to the e
 - `main` holds 0.6.0. Pull request 19 holds 0.7.0.
 - Branch `weak-model-fixes` (0.8.0 to 0.17.0) is local only, not pushed, and abandoned.
 - Branch `decompose-engine` holds this file, `PRINCIPLES.md`, the `AGENTS.md` section and the 0.7.1 fixes.
+- Since then (9 December): `decompose-engine` holds 0.7.5 and the benchmark folder `bench/`.
 - Cases 501 to 505 were written to need a decomposition: several different deliverables, dependencies between them, traps, and in four of them one fact only the user knows. Twelve expectations each; an agent that does nothing passes one or two. Results on them belong in `CHANGELOG.md` once run.

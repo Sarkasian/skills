@@ -14,6 +14,7 @@ Tested: the selftest (112 tests, 1 new, which 0.7.4 refuses at `done --found`), 
   - An item finished without `--found` costs no extra step, so a job with no discoveries runs as in 0.7.4.
   - The report is the executor's choice: an executor that sees nothing new, or does not say so, changes nothing. Nothing forces a look at the plan after every item.
   - The warnings of `start` are said again only after an `"extend_plan": true` item, not after a `--found`.
+- **`dev/atomic-decompose/bench/`**, a long-task benchmark outside the shipped skill: one graded job from LHTB, run through Harbor and Pi against a model endpoint and a context window you name, with and without the skill. `bench/README.md` says how. Tested against a stand-in model only.
 - `SKILL.md` is unchanged but for the version (it is at its 6,000-character cap); `references/run-commands.md` has the new case.
 
 ## 0.7.4 (2026-12-03)
