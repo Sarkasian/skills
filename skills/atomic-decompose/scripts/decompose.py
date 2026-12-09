@@ -106,6 +106,8 @@ def build_parser():
     s.add_argument("id", help="the item id, as the brief gives it")
     s.add_argument("--result", help="a read-only item's result file (default: the path its brief names)")
     s.add_argument("--no-change", help="why the item needs no file change")
+    s.add_argument("--found", help="one sentence: a fact you met that the plan did not know and that changes work "
+                                   "still to come; the coordinator plans again before the next item starts")
     s = cmd("block", "Executor: park an item on a question for the user or an approval.")
     s.add_argument("id", help="the item id, as the brief gives it")
     s.add_argument("--question", help="a question only the user can answer")
