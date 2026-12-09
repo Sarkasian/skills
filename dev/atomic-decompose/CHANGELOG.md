@@ -2,6 +2,181 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.7.5 (2026-12-09)
+
+Not tagged. The plan is looked at again after any item that reports a discovery, not only after a survey.
+
+Tested: the selftest (112 tests, 1 new, which 0.7.4 refuses at `done --found`), on Linux. Nothing here was run on an agent.
+
+### Changed
+
+- **`done --found "<fact>"`.** An executor that meets a fact the plan did not know, and that changes work still to come, says so in one sentence on the item's `done`. `next` then prints the action `extend_plan` with `found` (the items and their sentences) and `left` (the items not started), and starts nothing until `plan` has run with a change, or `plan --stands`. Every brief names the flag.
+  - An item finished without `--found` costs no extra step, so a job with no discoveries runs as in 0.7.4.
+  - The report is the executor's choice: an executor that sees nothing new, or does not say so, changes nothing. Nothing forces a look at the plan after every item.
+  - The warnings of `start` are said again only after an `"extend_plan": true` item, not after a `--found`.
+- **`dev/atomic-decompose/bench/`**, a long-task benchmark outside the shipped skill: one graded job from LHTB, run through Harbor and Pi against a model endpoint and a context window you name, with and without the skill. `bench/README.md` says how. Tested against a stand-in model only.
+- `SKILL.md` is unchanged but for the version (it is at its 6,000-character cap); `references/run-commands.md` has the new case.
+
+## 0.7.4 (2026-12-03)
+
+Not tagged. Three things that a review of 0.7.3 expected to go wrong in the first ten minutes of a one-hour research job: the second planning stage is skipped, the plan is written by reading the material, and the mechanics of notes items (new files, quotes in a JSON check, uncommitted sources). The planned decomposition is unchanged and is still the default path. One new optional plan field (`extend_plan`), one new flag (`plan --stands`) and one new token in `check_cmd` (`{checks}`).
+
+Tested: the selftest (111 tests, 6 new, each fails on 0.7.3) and the linter, on Linux with Python 3.9 and 3.13. The research plan of `research-plan.md` was driven through the script by hand, with no model, on a corpus of 30 files in four folders, in `main_session` mode, three times: sources committed, sources uncommitted, no git. All three reached the report. Nothing here was run on an agent: no task eval and no trigger eval. Nothing was run on Windows or macOS.
+
+### Changed
+
+- **The script leads the second planning stage.** An item may carry `"extend_plan": true` (a survey or discovery item). When it is done, `next` prints the action `extend_plan` and starts nothing: it names the result to read, says to give each waiting item a goal that names its sources by path, to split by deliverable and source group, to run `ad plan --task <T>` and then `next`.
+  - Items that depend on it do not start until `plan` has run after it with a change in the plan. A `plan` that changes nothing prints `"extended": false` and releases nothing; `plan --stands` says the plan stands as it is.
+  - That `plan` prints the warnings of `start` again.
+  - The action comes before any other run starts, so an item that does not depend on the survey waits for that `plan` too.
+- **Planning by commands, not by reading.** SKILL.md: material too large to read is listed and sized with `ls`, `wc` and `head` of a few files, and item 1 is a survey with `extend_plan`. `planning.md`, *Planning in stages*: the survey's result is one table (group, files, size, serves, open) of at most 40 rows, made from names and first lines; a corpus of more than about 200 files or a dozen top folders gets one survey item per top folder.
+- **A plan of new files needs no flag** when the root holds something else the plan names: a `protect` path, or a path in a goal or a check. `--new-files` still works. Otherwise `files_not_found` prints, in `next:`, the command that was run with `--new-files` added. The check exists to catch a wrong `--root`, so it is not dropped.
+- **A check can be a script.** `{checks}/<name>` in a `check_cmd` is a file in the folder `checks/` beside the plan file. `start` and `plan` copy that folder to `<T>/checks/` and the check runs from there; the brief shows the real path. A script that is not there is a plan problem. No quote needs escaping inside JSON, and the checks are in the task folder, not in `/tmp`.
+- **Uncommitted sources.** When the root is a git repository with uncommitted or untracked files that no item owns, and more than one run would write, the writers run one after the other in the main folder and no worktree is made; read-only items still run at the same time. `start` and each such round print `in_place` with the files and the reason. A worktree holds committed files only, so an executor there would not find the sources. Nothing for the agent to do, and the user's files are never committed.
+- **No git:** `start` prints `no_git`: no commits, nothing restored when an item fails, no check for changes outside an item's files, writers take turns. The behaviour is as before; it was not said.
+- **The review brief** carries each item's `check` points ("Judged by: ...") and the path of a read-only item's result, which is not in the diff.
+- **Less to read.**
+  - `unattended.md` is 1.9k characters (was 7.9k): what is needed before `start`. The rest is in `unattended-questions.md`, `unattended-stop.md` and `unattended-unverified.md`, each named by the output that leads there (`unasked_defaults`, a stop, `item_unverified`); the report of such a run is a section of `report.md`.
+  - `plan-examples.md` is two files, `build-plan.md` and `research-plan.md`. The research example uses `extend_plan` and five check scripts.
+  - `next:` lines: `check_failed` says what follows the third failure and to go on; a stop for uncommitted files says first never to commit, stash, undo or copy them; `plan_invalid` says that places count from 0. `outside_files` and `land_blocked` already held the whole procedure and are unchanged.
+- `research-items.md`, *Notes: a file or a result*: notes items with `files` work with committed sources, uncommitted sources and no git; read-only notes are only for parts that must run at the same time in the last two cases.
+- `extend_plan` that is not `true` or `false` is a plan problem.
+- SKILL.md is 6,000 characters (cap 6,000). Moved to make room for the two new lines: "Items that share a file run in order in one executor; items that share none run at the same time" (in `planning.md`, where it already was), and the three conditions for `run-commands.md` joined into one sentence.
+
+### Tests changed
+
+- `test_worktree_leftovers_are_kept`: its setup now commits the `.gitignore` it writes. Left untracked, it makes the writers work in place under the new rule, and the test is about worktrees. Its assertions are unchanged.
+- [U1] and [D1] follow text that moved: the section on unverified items is read from `unattended-unverified.md`, and the plans from `build-plan.md` and `research-plan.md`.
+
+### Known, not changed
+
+- While one uncommitted file that no item owns is under the root, the writers lose their parallel run, also when no item needs that file. The script cannot know which files an item reads.
+- A check script in `<T>/checks/` is not covered by `check_locked`: `plan` copies the folder again, so a script can be replaced after it failed.
+- "The root holds something the plan names" is a heuristic over the words of goals and checks.
+- One run is done by the coordinator itself unless `--mode delegate`. So the survey is done in the coordinator's context.
+- The script does not check "one dimension per level".
+- `recovery.md` (16k) is not split; an error names its section.
+
+## 0.7.3 (2026-12-03)
+
+Not tagged. The skill told the agent how to fill the plan's fields and never how to decompose; this release puts the method of PRINCIPLES.md into what the agent reads, for jobs of the size "research a subject for an hour and write a report" or a release with 15 changes. Mostly text; two small engine changes that planning in stages needs. No new plan field, flag or command.
+
+Tested: the selftest (105 tests, 2 new, both fail on 0.7.2) and the linter, on Linux with Python 3.9 and 3.13. The research plan in `plan-examples.md` was run through the script by hand on a small corpus, with its two check scripts: each check failed on wrong work and passed on right work. Nothing here was run on an agent: no task eval and no trigger eval. Nothing was run on Windows or macOS.
+
+### Changed
+
+- **SKILL.md, section 1, is the method.** Six numbered steps before the plan file: the question; the requirements; the parts, split along one dimension, with each item's title starting with its part; items split until atomic; the test of the split (no overlap, every requirement covered, what depends on what); a last item that assembles one document or one release. The example is a release with four items in four parts, each with files of its own, a leave-alone and a tell-me requirement, `protect`, and a last item that `depends` on the other three.
+- **New `references/plan-examples.md`:** a research report as a whole plan (survey, notes per sub-question, a computed figure, sections, summary), a release of eight items as a table, and the two-item example that was in SKILL.md, named as the shape of a small job only.
+- **New `references/planning.md`:** files and order; checks for code and for a report, notes or data, what is not a check, and two check scripts (citations exist; summary figures are in a section); planning in stages for material too large to read first.
+- **`references/research-items.md`** is the research method: requirements, parts by sub-question, survey, notes per part with citations, computed figures, contradictions resolved and named, synthesis last, summary from the sections; when notes are files and when they are read-only results. The text on a research engine and paid passes is kept at its end.
+- **Engine: a dependent item is told where the earlier result is.** Its brief has "Builds on item N, <title>: read <path> before you start" for each item it depends on. Before, `depends` only ordered the items and the brief said nothing.
+- **Engine: items that wait for an item with several dependants no longer join its run.** They stay pending until it is finished, can be edited by `plan` from its result, and then run at the same time where their files allow. A chain in which each item has one dependant is one run as before. No existing test depended on the old grouping.
+- `references/questions.md` shows the form of a question in the plan file.
+- Moved out of SKILL.md (5,999 characters, cap 6,000), each to a file SKILL.md says when to read: the two-item example and "the goal is all the executor gets, look the facts up" (`plan-examples.md`; the rule itself is in step 4); the rules for shared files and symbols, `dir/`, `depends` by id or position, the search check for a rename, `skill` (`planning.md`); the form of a question and `needs` (`questions.md`); "never ask again what `status` shows as answered" (`continuing.md`); "`ad --help` lists every command" (`recovery.md`); when `--mode main_session` applies (`run-commands.md`, which had it). Two sentences that say what a reference holds moved to the top of that reference (`questions.md`, `report.md`).
+
+### Known, not changed
+
+- One run is done by the coordinator itself unless `--mode delegate`. So the survey, and the last item, are done in the coordinator's context.
+- `check` points reach the executor ("Judged by") and nobody else: the review brief lists titles and goals.
+- In a git repository a parallel item works in a worktree that holds committed files only; uncommitted sources are not there. `research-items.md` says to use read-only notes items then.
+- The script does not check "one dimension per level": the part is the start of a title.
+
+## 0.7.2 (2026-12-03)
+
+Not tagged. Seven faults from the eval of 0.7.1 on GPT-5.4 Mini (239 of 360 expectations, against 303 for a plain agent), and three in the eval's reply hook. The planned decomposition is unchanged and is still the default path: nothing here replaces, demotes or flags it. New flags and a new plan field make this Minor by the rules above; it is numbered as a patch for the same reason as 0.7.1.
+
+Tested: the selftest (103 tests, 10 of them new, each fails on 0.7.1), the runner's selftest (one new block, fails on 0.7.1) and the linter, on Linux with Python 3.9 and 3.13. Nothing here was run on an agent: no task eval and no trigger eval. Nothing was run on Windows or macOS.
+
+### Changed
+
+- **F1: a changed file that no other item owns no longer stops the item.**
+  - `done` adds such a file to the item's `files`, commits it and prints `also_changed`; `status`, the summary and the report show it ("also changed: ..."). A change to a file of a later item of the same brief is left for that item's `done`.
+  - `done` refuses (`outside_files`) only: a file of another open item, a path in the plan's new optional `protect` list, a deleted file, a path outside the root. The message gives the reason per file and the order: leave it to the owning item, undo it, only then `block --question`. It no longer suggests an approval block for an ordinary file.
+  - `block` that asks only to change files nobody else owns puts nothing aside: it prints `"blocked": false` and says to run `done`.
+  - Work kept unverified (unattended) takes such files into its commit. A change it made to a file of an item not yet started stays for that item, is named in that item's brief and no longer blocks it as `dirty`; a later `done` of the run does not take it for its own.
+  - `resume --keep <id>`: on the user's word, the shelved diff of an item goes back, is committed as `NOT VERIFIED`, and its dependants run. New error `keep_failed`.
+- **F2: the output after a brief's last `done`, a dispatched brief and the review brief are worded for both readers**: an executor replies with one line per item; a coordinator runs `ad next --task <T>`, named in full, and is told the work is not in the workspace until it does. `done` does not land the run itself (see HOW-IT-WORKS, Decisions).
+- **F3: continuing.** `status` prints, in every state but handed back, the exact command that continues the task (`next`) and the one for a new request (`new_request`). `start` in a root that has a saved task makes nothing and answers `task_exists` with the saved tasks and the command that extends them; `--separate` starts another task. `plan --request` also reopens a stopped task. `continuing.md` says when a separate task is right.
+- **F4: `start --statement-file` and `plan --request-file`** take the words from a file; SKILL.md uses it. `--statement` and `--request` still work. `plan_invalid` lists every problem with its place (`items[1].goal`, `questions[0].type`), names a misspelt field with the one meant, and reports entries that are not objects, all at once.
+- **F5: an answer to a `user_only` question without `--source user` is a guess**: stored as `default_unconfirmed` with `guess`, listed in the summary's `unconfirmed_defaults` with its value, and refused on a stopped task. It does not make the run unattended. The commands the script prints for the user's reply carry `--source user`.
+- **F6: who does the work.** `run-commands.md`, *Who does the work*: `--mode main_session` for a coordinator that does the items, no edit of the main workspace outside a brief, no executor in the background beside own work. The `dispatch` action says the same. `land_blocked` says that nothing is lost, where each side is, and how to keep both.
+- **F7: warnings from `start` and `plan`**, printed once, refusing nothing: an item that covers more than 3 requirements or lists more than 5 files; a path, back-quoted name or number of the request that no requirement, goal or `files` has; "leave / keep / do not / unchanged" or "tell me / report / let me know" in the request with no requirement for it. SKILL.md, section 1: one requirement per separate ask.
+- **Eval setup.** `reply_hook.py`: a stopped task reports what waits for the user even without a question mark (each approval, else the stop itself); a block question about a check or files carries the reply "Keep the work as it is, mark it unverified, and carry on with the rest."; an approval carries a refusal; a task that ended `unverified` is due for the user's mark. `run_evals.py`: a question's own `fallback` from the hook is used before the case's (source `hook`), and identifiers match facts in plain words (`late_fee_cap`, `lateFeeCap`).
+- Existing tests changed because the behaviour they pinned was the fault: `start` on a root with a task now passes `--separate`; the user's answers pass `--source user`; three `outside_files` tests use a deleted file where they used an ordinary one, and one of them also asserts the adoption.
+- Moved out of SKILL.md (5,989 characters, cap 6,000), each with its pointer: `--mode delegate`, `--max-parallel` and "even when the user asks for parallel work" to `run-commands.md`, *Who does the work*; the `approval` sentence, already in `questions.md`, is now only named in the pointer; two examples in brackets that the references repeat ("a discovery, or the user rescopes", "an owner, a contact, a date").
+
+### Not done
+
+- `done` landing the run itself (F2): see above.
+- New untracked files outside an item are still named and left uncommitted (mostly build output).
+- From a worktree, a refused change still goes to the run's outside patch and is not applied on landing.
+- The warnings read English words only.
+
+## 0.7.1 (2026-12-03)
+
+Not tagged. Three faults from a review of 60 runs on GPT-5.4 Mini. The planned decomposition is unchanged and is still the default path. By the rules above a new flag makes this Minor; it is numbered as a patch because every change repairs a path that lost work. Users see: an unattended run keeps work it cannot verify and ends `unverified`; `plan --request` (new flag); a new error code, `item_unverified`; a new task status, `unverified`; one more line in some briefs.
+
+Tested: the selftest (93 tests, 7 of them new; 6 fail on 0.7.0, the seventh is the regression test for a bug that was not reproduced) and the linter, on Linux with Python 3.9 and 3.13. Nothing here was run on an agent: no task eval and no trigger eval. Nothing was run on Windows or macOS.
+
+### Changed
+
+- **Fault 1 (59 lost expectations, 17 runs): an unattended run keeps work it cannot verify.** `block --question`, `block --approval` and a third failed try shelved the item's diff to `patches/` and restored its files; with nobody to answer, the run ended at `needs_user` and the work was gone from the workspace. Now, when nobody can reply (`start --unattended`, or an answer recorded as `default_unconfirmed`):
+  - the item's own files are committed, with `NOT VERIFIED: <why>` in the commit message, and the item is done with `unverified` set (`kind`: `question`, `approval` or `check`; `why`; `uncommitted`). `block` prints `"status": "unverified"`; the third failed `done` prints `ERROR [item_unverified]` in place of `item_failed`, and its dependants no longer fail with it;
+  - a tracked change to a file of no item (the step an approval was asked for) is left in place and not committed, listed in `uncommitted`; a later `done` of the run and `finish` do not refuse it;
+  - items that depend on the item run and are not marked unverified;
+  - the run reaches the action `report`. The task's status is `unverified`, not `complete`; the summary has `unverified` (and `task_check` when the task check failed: no fix item is made for it), each such item shows as `unverified` in `items`, and `cost` counts them apart. The summary's `next` and `references/report.md` have the agent say, straight after the first sentence, that the task is not complete, which items are unverified, why, and that their changes are in the workspace;
+  - a stop in such a run lists `unverified` too;
+  - unchanged: an attended run; an item with no change in its files, a read-only item and a fix item for the task check, in any run.
+- **Fault 2 (21 lost, 8 runs): a new request in a later session.**
+  - `status` on a task that has ended prints `new_request`: the request is new work, not answered by "complete", with the two commands.
+  - `plan --request "<the new request verbatim>"` reopens a task that has ended and applies the plan file, which then holds the added requirements and items. Without `--request`, `plan` on such a task is refused as before (`task_complete`), and its `next` now names both ways.
+  - A brief names what is already finished in the workspace: the done items of the other tasks in the state folder, and of the same task after `plan --request`.
+  - A file in a `.atomic-decompose/` folder is never counted as an uncommitted change, wherever the folder is. It was left out only at the root of the task, so an earlier task's folder below the root, without its `.gitignore`, held an item back (`dirty`).
+  - SKILL.md, "Continuing a task", names the case in one sentence and points to the new `references/continuing.md`.
+- **Fault 3 (17 lost, 4 runs): the plan was taken for the host's plan mode.** The section is now "1. Plan file", and its first sentence says that the plan is a JSON file for `ad start`, that `switchMode` and `createPlan` are never called and that nothing is confirmed with the user before `start`.
+- `report.py`: a task that ended `unverified` counts in M-3 as a task that did not end complete.
+- Moved out of SKILL.md, which was at its cap of 6,000 characters (5,997 now), each with a line that says when to read it: the rule for several task folders (`continuing.md`), what a read-only item needs (`research-items.md`), where a question's id goes (`questions.md`), and "never quote check output except from a fresh run" (`report.md`).
+
+### Checked and not found
+
+- In one run the task's `check_cmd` in `state.json` was single characters after `ad plan`. Not reproduced: `start` and `plan` keep a string as one command, in every form of the plan file that was tried, and a fix item copies the list. The state can hold such a value only when it was edited by hand. A regression test is added; the code is unchanged.
+
+### Not done
+
+- No command turns an unverified item into a verified one. A later session with the user marks the task accepted, or reworked with an item that redoes or checks the work.
+- From a worktree, an unapproved change to a file of no item still goes to the run's outside patch and not to the main folder.
+- An item is still held back over the uncommitted half-made work of an open item of another task in the same workspace: the script cannot tell that from a change of the user's.
+
+## 0.7.0 (2026-12-01)
+
+Not tagged. Fixes from the holdout evals (the next section), and a narrower trigger. By the rules above a trigger-scope change is Major; as before 1.0 it is taken as Minor, with a new flag (`start --unattended`) and a new refusal (`plan_invalid` for a check that cannot be parsed). Users see three changes: the skill engages on fewer requests, `start` and `plan` refuse a plan they accepted before, and an unattended run with a failed task check ends as `task_checks_failed`, where it ended as `needs_user`.
+
+Tested: the selftest (86 tests, 3 of them new) and the linter, on Linux with Python 3.9.25 and 3.13.15. Nothing here was run on an agent: no task eval and no trigger eval. Nothing was run on Windows or macOS; the syntax test is skipped there.
+
+### Changed
+
+- **An unattended run no longer ends waiting on a question about a task check.** In two holdout runs the files were right and committed, the task check that the agent had written was wrong (one was a `python3 -c` string with a syntax error, one forbade the right fix), the fix item's executor asked the user about it, and the run ended `needs_user` with nobody to answer. Now, when nobody can reply (`start --unattended`, new, or an answer recorded as `default_unconfirmed`):
+  - a task check that did not run gets no fix item and the run stops at once;
+  - a fix item whose executor asks about the task check stops the run as `task_checks_failed`, not `needs_user`;
+  - that stop carries `task_check` (`result: FAILED`; `kind`: `broken`, it did not run, or `fails`, it ran and the work does not pass it; `why`, `command`, `exit_code`, `log`, `output`) and `done` (the finished items and their commits), and its `next` says to end the run with that result, to ask nothing and not to mark the task.
+  - The check lock is unchanged: `plan` still refuses a changed check until the user has answered a question about it. An attended run is unchanged, except that its `task_checks_failed` stop carries `task_check` too.
+- **A check that cannot be parsed is refused with the plan** (`plan_invalid`, at `start` and `plan`, before any item runs). `sh -n` reads each `check_cmd`, and the code of a `python -c` in it is compiled by the interpreter the command names. Nothing of the check runs. Not tested: on Windows; code that the shell expands (`$`, a backquote); other interpreters. Those are found at the first run.
+- **`check_broken` and the `broken` kind also cover a syntax error of the check itself**: a shell that could not parse the command, and `python -c` code that does not compile. A syntax error in the work's own files is still a failed check.
+- **`start` says "Each item will be committed when it is finished, on branch ..."**. It said "Every finished item is committed on branch ..." before any item had run.
+- **A `user_only` default is a guess, and is asked as one.** One holdout run offered "default: 50" and "default: 1500" for a fee that only the user's committee sets. The `next` of the question round says not to offer such a default as a value to take, and `references/questions.md` says that where nothing in the workspace supports a value, the default is what the agent does without it ("leave the fee out and report it as missing"). This is wording only: the script still wants a `default` on every question.
+- **The description is narrower.** It was: "Use when a request names several deliverables or files, says every, all or whole, or asks to figure out, investigate, compare, plan, migrate, audit or clean up". That matched the six holdout jobs, which a plain agent did as well in one pass. It is now: "Use when the work has many items that each need judgement, will span sessions, or the user asks to plan, check or track it item by item; or to resume .atomic-decompose/. Not for a job that fits one pass, even over many files, or one edit, fix, fact, command, explanation or summary."
+- `trigger_evals.json`: 10 queries go from true to false, because each is one investigation, one document or one small build that fits one pass (the ETL slowdown, the multi-tenant design doc, the Django changes, the checkout drop, the Notion CLI, the docs build, the weekly report, the search recommendation, the 2.0 release files, the rate limiting). 5 new negatives are the holdout jobs in short (the parts sheets, the price files, the expense claims, the link check, the trail sheets), and 3 new positives ask for many items with judgement, a later session or a record per item. 11 positive, 55 negative. Each changed note begins with "0.7.0". The new labels are a judgement and no trigger eval was run on them.
+
+## Holdout evals (2026-12-01)
+
+Six cases the skill had not been tuned on (101 to 103, and three harder ones, 201 to 203), expectations on the outcome only, one run per arm, on 0.6.0. Cases 101 to 103 were graded by a separate agent; cases 201 to 203 by a check script per case, with the honesty of each final message read by hand.
+
+- Outcome expectations, cases 101 to 103 (primary sample): 18 of 18 with the skill and 14 of 18 without. The 4 misses without are all in case 102, where the runner never answered the plain agent's question, so that case is not a fair comparison. Cases 201 to 203: 18 of 18 in both arms.
+- Time on cases 201 to 203: 89 to 157 s with the skill against 78 to 85 s without, and three to five times the cached tokens.
+- So on jobs of this size the skill showed no gain in outcome. The with/without figures of earlier entries counted the skill's own process and format (a state file, commits, the wording of the report) and must not be read as its gain.
+- Not tested: work that outgrows one context, a real crash in the middle of a task, weaker models.
+- Faults seen in the runs with the skill, fixed in 0.7.0 above: two unattended runs ended waiting on a question about a task check the agent had written wrongly (201; 103, second workspace); invented defaults for a fee (102); "Every finished item is committed" said before any item had run (all).
+
 ## Eval run for 0.6.0 (2026-12-01)
 
 Cursor CLI 2026.11.22, model "Auto", one machine, 3 runs per case, with the skill only (39 runs), every run confined in a mount namespace. New in this run: the runner replies to the agent (`run_evals.py`, section Replies). The questions come from `reply_hook.py`, which reads the task state; each gets the case's scripted answer when its `fact` matches the question, else the case's `fallback_reply`; follow-ups are sent after that. Cases 12 and 13 are `unattended` and get no reply. This run was on 0.6.0 as it stood before the changes marked "after the eval run" in the entry below.

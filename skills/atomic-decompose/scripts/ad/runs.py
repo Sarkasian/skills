@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 import filecmp
+import json
 import os
 import shlex
 import shutil
 
-from ad.common import cmd_line, Fail, _now, TASK_DIR, TRIES
+from ad.common import cmd_line, Fail, names, _now, TASK_DIR, TRIES
 from ad.state import _quiet
 from ad.vcs import covered, dirty_files, git, git_top, head, restore_paths, save_patch, untracked
-from ad.checks import run_checks
+from ad.checks import check_unrunnable, resolved, run_checks, tail
 
 
 def items_by_id(st):
@@ -24,7 +25,9 @@ def open_needs(st, it):
 def plan_runs(st):
     """Group the items that can start now into runs (lists of item ids, each in dependency order)."""
     by = items_by_id(st)
-    pend = [it for it in st["items"] if it["status"] == "pending" and not open_needs(st, it)]
+    # what waits on an `extend_plan` item starts only once `plan` has run after that item was finished
+    pend = [it for it in st["items"] if it["status"] == "pending" and not open_needs(st, it)
+            and not any(by[d].get("extend_plan") and not by[d].get("extended") for d in it["depends"])]
     ready = {it["id"] for it in pend if all(by[d]["status"] == "done" for d in it["depends"])}
     parent = {i: i for i in ready}
 
@@ -47,7 +50,14 @@ def plan_runs(st):
                     join(x, y)
 
     link_files(ready)
-    # an item waiting only on items in one run joins that run, so a chain runs in one executor
+    # An item waiting only on items in one run joins that run, so a chain runs in one executor. Not when an item
+    # it waits on has other dependants too (a survey and the parts that read it): those wait for its result, so
+    # they stay pending, `plan` can still edit them, and they then run at the same time where their files allow.
+    fans = {}
+    for o in st["items"]:
+        if o["status"] in ("pending", "blocked"):
+            for d in o["depends"]:
+                fans[d] = fans.get(d, 0) + 1
     changed = True
     while changed:
         changed = False
@@ -55,7 +65,8 @@ def plan_runs(st):
             if it["id"] in parent:
                 continue
             waiting = [d for d in it["depends"] if by[d]["status"] != "done"]
-            if waiting and all(d in parent for d in waiting) and len({find(d) for d in waiting}) == 1:
+            if (waiting and all(d in parent and fans[d] == 1 for d in waiting)
+                    and len({find(d) for d in waiting}) == 1):
                 parent[it["id"]] = it["id"]
                 join(it["id"], waiting[0])
                 link_files(parent)
@@ -92,6 +103,14 @@ def start_runs(task, st, groups):
     top = st["git_top"]
     writes_runs = [g for g in groups if any(by[i]["files"] for i in g)]
     if len(writes_runs) > 1 and not top:  # no git: no worktrees, so the writers take turns
+        groups = [writes_runs[0]] + [g for g in groups if g not in writes_runs]
+    # A worktree holds committed files only: with uncommitted or untracked files under the root (sources the
+    # user has not committed), an item there would not find them. The writers then take turns in the main
+    # folder too. A file of an item of this task does not count: it is that item's work, or holds it back.
+    owned = [f for it in st["items"] for f in it["files"]]
+    loose = sorted(p for p in dirty_files(top, st["root"]) if not covered(p, owned)) if top and len(writes_runs) > 1 else []
+    st["in_place"] = names(loose, 5)
+    if loose:
         groups = [writes_runs[0]] + [g for g in groups if g not in writes_runs]
     use_worktrees = top is not None and len([g for g in groups if any(by[i]["files"] for i in g)]) > 1
     # ponytail: ignored top-level entries (.venv, .env, node_modules) are linked, not copied, so checks run as
@@ -145,9 +164,19 @@ def write_brief(task, st, run):
              "Only `done` commits: never run git commit, reset, clean or stash, or change the task folder.",
              f"Need a fact only the user knows: {cmd_line(task, 'block', '<id>', '--question', shlex.quote('<q>'))}"
              ", then go on.",
-             f"A step outside the goal (other files, deleting, contacting anyone): {cmd_line(task, 'block', '<id>', '--approval', shlex.quote('<step>'))}, then go on.",
+             "A file the goal needs that is not in the item's Files: change it. `done` adds a file that no other "
+             "item owns to the item, and refuses one it may not take, saying what to do.",
+             "A fact the plan did not know that changes work still to come: add `--found \"<the fact>\"` to the "
+             "item's `done`; the plan is then looked at again.",
+             f"A step that deletes something, cannot be undone or contacts anyone: {cmd_line(task, 'block', '<id>', '--approval', shlex.quote('<step>'))}, then go on.",
              f"When every item is finished, run {cmd_line(task, 'next')} and do what it prints."
-             if run["self"] else "Do not ask the user anything. Reply with one line per item saying what you did."]
+             if run["self"] else
+             "Do not ask the user anything. When every item is finished: if another agent gave you this brief, reply "
+             "to it with one line per item saying what you did; if you are the coordinator doing this brief "
+             f"yourself, run {cmd_line(task, 'next')} instead, which puts the work into the workspace."]
+    before = finished_before(task, st, run)
+    if before:
+        lines.append("Already finished in this workspace; build on it and never do it again: " + " | ".join(before))
     if needs:
         lines.append("Settled: " + "; ".join(f"{q}: {qs[q]['text']} = {qs[q]['answer']}" for q in needs))
     live = [d for d in st["decisions"] if not d.get("superseded_by")]
@@ -161,8 +190,13 @@ def write_brief(task, st, run):
         else:
             lines.append(f"Result: write it to {result_path(task, it)}; change no workspace file")
         lines.append(f"Goal: {it['goal']}")
+        for d in it["depends"]:  # `depends` orders the items; this line is how the earlier result reaches this one
+            dep = by[d]
+            where = ", ".join(dep["files"]) if dep["files"] else result_path(task, dep)
+            lines.append(f"Builds on item {d}, {dep['title']}: read {where} before you start"
+                         + (" (not verified)" if dep.get("unverified") else ""))
         if it["check_cmd"]:
-            lines.append("Checks (`done` runs them): " + " && ".join(it["check_cmd"]))
+            lines.append("Checks (`done` runs them): " + " && ".join(resolved(task, c) for c in it["check_cmd"]))
         if it["check"]:
             lines.append("Judged by: " + "; ".join(it["check"]))
         for note in it["notes"]:
@@ -174,6 +208,32 @@ def write_brief(task, st, run):
     with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
         f.write("\n".join(lines) + "\n")
     return path
+
+
+def finished_before(task, st, run):
+    """What earlier work in this workspace already finished, for a brief: the done items of the other tasks in
+    the same state folder, and of this task once the user's new request extended it (`plan --request`). A new
+    request is then not done by doing the old work twice."""
+    out, folder = [], os.path.dirname(task.dir)
+    for name in sorted(os.listdir(folder)):
+        other = st if os.path.join(folder, name) == task.dir else None
+        if other is None:
+            try:
+                with open(os.path.join(folder, name, "state.json"), encoding="utf-8", errors="surrogateescape") as f:
+                    other = json.load(f)
+            except (OSError, ValueError):
+                continue  # not a task folder, or a state that cannot be read: nothing to say about it
+        elif not st.get("requests"):
+            continue
+        if not isinstance(other, dict) or other.get("status") == "handed_back":
+            continue
+        done = [f"{it['title']} ({', '.join(it['files']) or 'read-only'}"
+                + (", not verified)" if it.get("unverified") else ")")
+                for it in other.get("items") or [] if isinstance(it, dict) and it.get("status") == "done"
+                and it.get("id") not in (run["items"] if other is st else ())]
+        if done:  # ponytail: the first 30 titles of a task; `status` on that task lists them all
+            out.append(f"task {name}: " + "; ".join(done[:30]) + (f" and {len(done) - 30} more" if len(done) > 30 else ""))
+    return out
 
 
 def outside_root(run, top_of_run):
@@ -281,9 +341,22 @@ def land_run(task, st, run):
                      .stdout.split("\0") if p]
             git(top, "cherry-pick", "--abort", check=False)
             if not clash:  # git refused before picking: staged or uncommitted changes in the way
+                theirs = set(git(top, "diff", "--name-only", "-z", run["base"], run["branch"], check=False)
+                             .stdout.split("\0")) - {""}
+                both = sorted(theirs & {os.path.relpath(os.path.join(st["root"], f), top).replace("\\", "/")
+                                        for f, h in dirty_files(top, st["root"]).items() if not untracked(h)})
                 return {"condition": "land_blocked",
                         "detail": f"git cannot land run {run['id']} on HEAD: {(p.stderr or p.stdout).strip()[-400:]}"
-                                  "; commit, unstage or stash what it names"}
+                                  f". Nothing is lost: the run's commits are on branch {run['branch']} (worktree "
+                                  f"{run['worktree']}), and the main folder is as it was. "
+                                  + (f"Changed in both: {', '.join(both)}. " if both else "")
+                                  + "To go on, the main folder's uncommitted changes to those files have to be out "
+                                  "of the way. The user's changes: the user commits or stashes them. Changes you "
+                                  "made yourself in the main folder while executors worked: keep them with "
+                                  f"`git -C {shlex.quote(top)} stash push -- <those files>`, then resume and next "
+                                  "(the run lands), then `git stash pop` puts yours back on top; where both changed "
+                                  "the same lines git marks a conflict to settle by hand. Never `git checkout`, "
+                                  "`reset` or delete either side"}
         else:
             remap_commits(st, top)
             run["landed"] = len(picks)
@@ -395,12 +468,17 @@ def start_review(task, st):
              f"The changes: in {st['root']} run `git diff {st['base_head']} HEAD`" if st["git_top"]
              else f"The changes are in {st['root']}.",
              "Items:"]
-    lines += [f"- {it['id']} {it['title']}: {it['goal']}" for it in items]
+    lines += [f"- {it['id']} {it['title']}: {it['goal']}"
+              + ("" if it["files"] else f" Its result, which is not in the diff: {result_path(task, it)}.")
+              + (" Judged by: " + "; ".join(it["check"]) if it["check"] else "") for it in items]
     lines += [f"Planned files left unchanged: {unchanged_note(items)}"] if unchanged_note(items) else []
-    lines += ["Check the diff against the requirements and goals: bugs, missing cases, broken or lost tests, "
+    lines += ["Check the diff, and each result named above, against the requirements, the goals and each "
+              "`Judged by` point: bugs, missing cases, broken or lost tests, "
               "conflicts between items, and anything a goal asked for that is not there.",
               f"Write one line per finding to {path}: `<high|medium|low> <file>:<line> <problem> -> <fix>`, "
-              "or `no findings`. Reply with the number of findings."]
+              f"or `no findings`. Then: if another agent gave you this brief, reply to it with the number of findings; "
+              f"if you are the coordinator doing the review yourself, run {cmd_line(task, 'next')} and do what it "
+              "prints (the number is never your message to the user)."]
     if os.path.isfile(path):  # the review from before a rework: kept, and out of the way of the new one
         os.replace(path, os.path.join(task.dir, f"review-before-{rid}.md"))
     brief = os.path.join(task.dir, "briefs", f"{rid}-review.md")
@@ -415,7 +493,8 @@ def start_review(task, st):
 
 
 def task_checks(task, st, stem):
-    """Run the task checks on HEAD once per HEAD. Returns the failure (command, log) or None."""
+    """Run the task checks on HEAD once per HEAD. Returns the failure (command, exit code, log) or None, and
+    keeps the failure in `task_check`: `broken` when the command did not run, `fails` when the work fails it."""
     if not st["check_cmd"]:
         return None
     now = head(st["git_top"]) if st["git_top"] else None
@@ -423,6 +502,12 @@ def task_checks(task, st, stem):
         return None
     for command, code, log in run_checks(task, st["check_cmd"], st["root"], stem, st["check_timeout_s"]):
         if code != 0:
+            why = check_unrunnable(command, code, tail(log, 200)) if code is not None else None
+            st["task_check"] = {"result": "FAILED", "kind": "broken" if why else "fails",
+                                "why": why or ("it ran past its time limit" if code is None else
+                                               f"it ran and exits {code}"),
+                                "command": command, "exit_code": code, "log": log}
             return command, code, log
     st["checked_head"] = now
+    st.pop("task_check", None)
     return None
