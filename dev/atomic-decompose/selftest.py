@@ -3293,6 +3293,34 @@ def test_reading_load_before_start_and_at_an_error():
     check("places count from 0" in err, f"[X6] plan_invalid says how its places count: {err}")
 
 
+# ---------------------------------------------------------------- 0.7.5
+
+def test_a_discovery_on_any_item_has_the_plan_looked_at_again():
+    root = repo()
+    t, _ = start(root, [item("A", ["mod.py"], check_cmd=["true"]), item("B", ["other.py"], check_cmd=["true"])],
+                 "--mode", "main_session", check_cmd=("true",))
+    check("--found" in read(os.path.join(t, "briefs", "r1.md")), "[Y1] the brief names --found")
+    append(os.path.join(root, "mod.py"), "# a\n")
+    run("done", "1", "--found", "other.py is generated\nfrom gen.py", "--task", t)
+    if it(t, "2")["status"] == "running":  # one brief held both items
+        append(os.path.join(root, "other.py"), "# b\n")
+        run("done", "2", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "extend_plan" and out["found"] == [{"id": "1", "title": "A", "found": "other.py is generated from gen.py"}]
+          and "--stands" in out["next"] and "read" not in out,
+          f"[Y1] an ordinary item's discovery stops the run for the plan: {out}")
+    out, _ = run("plan", "--task", t)
+    check(out.get("extended") is False, f"[Y1] an unchanged plan does not pass for a look at it: {out}")
+    edit_plan(t, lambda p: p["items"].append(item("Gen", ["README.md"], check_cmd=["true"], id="n1")))
+    run("plan", "--task", t)
+    out, _ = run("next", "--task", t)
+    check(out["action"] == "do_yourself" and it(t, "3")["status"] == "running", f"[Y1] then the new item starts: {out}")
+    append(os.path.join(root, "README.md"), "gen\n")
+    run("done", "3", "--task", t)  # no --found: nothing stops
+    out, _ = run("next", "--task", t)
+    check(out["action"] != "extend_plan", f"[Y1] an item that reports nothing costs no step: {out}")
+
+
 def main():
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

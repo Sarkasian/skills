@@ -2,6 +2,20 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.7.5 (2026-12-09)
+
+Not tagged. The plan is looked at again after any item that reports a discovery, not only after a survey.
+
+Tested: the selftest (112 tests, 1 new, which 0.7.4 refuses at `done --found`), on Linux. Nothing here was run on an agent.
+
+### Changed
+
+- **`done --found "<fact>"`.** An executor that meets a fact the plan did not know, and that changes work still to come, says so in one sentence on the item's `done`. `next` then prints the action `extend_plan` with `found` (the items and their sentences) and `left` (the items not started), and starts nothing until `plan` has run with a change, or `plan --stands`. Every brief names the flag.
+  - An item finished without `--found` costs no extra step, so a job with no discoveries runs as in 0.7.4.
+  - The report is the executor's choice: an executor that sees nothing new, or does not say so, changes nothing. Nothing forces a look at the plan after every item.
+  - The warnings of `start` are said again only after an `"extend_plan": true` item, not after a `--found`.
+- `SKILL.md` is unchanged but for the version (it is at its 6,000-character cap); `references/run-commands.md` has the new case.
+
 ## 0.7.4 (2026-12-03)
 
 Not tagged. Three things that a review of 0.7.3 expected to go wrong in the first ten minutes of a one-hour research job: the second planning stage is skipped, the plan is written by reading the material, and the mechanics of notes items (new files, quotes in a JSON check, uncommitted sources). The planned decomposition is unchanged and is still the default path. One new optional plan field (`extend_plan`), one new flag (`plan --stands`) and one new token in `check_cmd` (`{checks}`).

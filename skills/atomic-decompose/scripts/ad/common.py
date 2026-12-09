@@ -7,7 +7,7 @@ import os
 import shlex
 
 SCHEMA = 2
-VERSION = "0.7.4"
+VERSION = "0.7.5"
 TRIES = 3
 MAX_PARALLEL = 4
 MAX_PARALLEL_LIMIT = 64

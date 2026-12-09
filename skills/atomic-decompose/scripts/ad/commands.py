@@ -162,18 +162,34 @@ def keep_checks(task, plan_path):
 
 
 def to_extend(st):
-    """The finished `extend_plan` items that no `plan` has followed yet."""
-    return [it for it in st["items"] if it["status"] == "done" and it.get("extend_plan") and not it.get("extended")]
+    """The finished items that no `plan` has followed yet and that the plan is looked at again after: an
+    `extend_plan` item, and any item whose executor reported a discovery (`done --found`)."""
+    return [it for it in st["items"] if it["status"] == "done" and (it.get("extend_plan") or it.get("found"))
+            and not it.get("extended")]
 
 
 def extend_action(task, st, items):
     """The plan was written before these items' results existed: the coordinator reads them and plans the rest."""
     by = items_by_id(st)
     ids = {it["id"] for it in items}
+    found = [{"id": it["id"], "title": it["title"], "found": it["found"]} for it in items if it.get("found")]
+    if found and not any(it.get("extend_plan") for it in items):
+        # an executor met something the plan did not know: the plan is looked at again before anything starts
+        return {"action": "extend_plan", "items": sorted(ids, key=int), "found": found, "plan": task.plan_path,
+                "left": [{"id": o["id"], "title": o["title"]} for o in st["items"]
+                         if o["status"] in ("pending", "blocked")],
+                "next": "`found` is what the finished work met that the plan did not know: no item starts until "
+                        "the plan is looked at again. 1. Read `found` and `left`, and nothing else: do not do an "
+                        f"item's work. 2. If it changes the work still to come, edit {task.plan_path}: change the "
+                        "goal of an item in `left`, drop one with `\"status\": \"dropped\"`, or add an item for "
+                        "work nobody planned (an `id` of your own, \"n1\"; finished work is changed by a new "
+                        f"item, never by an edit). Then {cmd_line(task, 'plan')}, then {cmd_line(task, 'next')}. "
+                        f"3. If the plan stands as it is: {cmd_line(task, 'plan', '--stands')}"}
     read = [f for it in items for f in ([os.path.join(st["root"], f) for f in it["files"]] or [result_path(task, it)])]
     waits = [o for o in st["items"] if o["status"] in ("pending", "blocked") and ids & set(o["depends"])]
     said = ", ".join(f"{i} ({by[i]['title']})" for i in sorted(ids, key=int))
     return {"action": "extend_plan", "items": sorted(ids, key=int), "read": read, "plan": task.plan_path,
+            **({"found": found} if found else {}),
             "waiting": [{"id": o["id"], "title": o["title"]} for o in waits],
             "next": f"item {said} is finished, and the "
                     "plan was written before its result existed: no item starts until the plan is extended. "
@@ -523,7 +539,7 @@ def cmd_plan(task, a):
         elif reopened:  # the user's new request continues this job: the task is open again, with no mark
             st.update(status="active", review_state="none", mark=None)
         extend = to_extend(st)
-        if extend:  # the plan is planned again from here: its warnings are all said again
+        if any(it.get("extend_plan") for it in extend):  # planned again from here: its warnings are all said again
             st["warned"] = []
         keep_checks(task, a.file or task.plan_path)
         cap = plan.get("max_parallel")  # read once, at start: a stale plan file must not undo a tune
@@ -726,7 +742,7 @@ def cmd_done(task, a):
         if it["files"] and not mine and not a.no_change:
             sha = landed_commit(run["dir"], st, it)
             if sha:
-                return finish_item(task, it["id"], sha, None)
+                return finish_item(task, it["id"], sha, None, found=a.found)
             raise Fail("no_changes", f"item {a.id}'s files are unchanged under {run['dir']}", 1, "needs_fix",
                        f"do the goal; if it truly needs no change, rerun with --no-change \"<why>\"")
     if not it["files"]:
@@ -750,7 +766,7 @@ def cmd_done(task, a):
         sha = commit_item(run["dir"], st, it, mine)
     out = finish_item(task, it["id"], sha,
                       os.path.abspath(a.result) if a.result else None if it["files"] else result_path(task, it),
-                      [f for f in it["files"] if top and not any(covered(p, [f]) for p in mine)])
+                      [f for f in it["files"] if top and not any(covered(p, [f]) for p in mine)], found=a.found)
     if it.get("also_changed"):
         out["also_changed"] = it["also_changed"]
         out["also_changed_note"] = "these files were in no item's `files`; they are now this item's and in its commit"
@@ -936,10 +952,12 @@ def commit_item(run_dir, st, it, paths, note=None):
     return head(run_dir)
 
 
-def finish_item(task, item_id, sha, result, untouched=()):
+def finish_item(task, item_id, sha, result, untouched=(), found=None):
     def go(st):
         it = items_by_id(st)[item_id]
         it.update(status="done", commit=sha, block=None, untouched=list(untouched), shelved=None)
+        if (found or "").strip():  # `next` starts nothing until `plan` has run after this (to_extend)
+            it["found"] = " ".join(found.split())[:1000]
         it.pop("unverified", None)  # an earlier attempt that was kept unverified: this one passed its check
         if result:
             it["result"] = result
