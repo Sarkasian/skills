@@ -166,10 +166,8 @@ def write_brief(task, st, run):
              ", then go on.",
              "A file the goal needs that is not in the item's Files: change it. `done` adds a file that no other "
              "item owns to the item, and refuses one it may not take, saying what to do.",
-             "You meet a fact the plan did not know that changes work still to come (the request or a goal assumes "
-             "something that is not so, or work is needed that no item does): add `--found \"<the fact, in one "
-             "sentence>\"` to that item's `done`, and the plan is looked at again before the next item starts. "
-             "Otherwise leave it out.",
+             "A fact the plan did not know that changes work still to come: add `--found \"<the fact>\"` to the "
+             "item's `done`; the plan is then looked at again.",
              f"A step that deletes something, cannot be undone or contacts anyone: {cmd_line(task, 'block', '<id>', '--approval', shlex.quote('<step>'))}, then go on.",
              f"When every item is finished, run {cmd_line(task, 'next')} and do what it prints."
              if run["self"] else
