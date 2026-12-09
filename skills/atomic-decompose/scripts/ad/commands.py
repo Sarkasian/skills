@@ -185,7 +185,8 @@ def extend_action(task, st, items):
                         "work nobody planned (an `id` of your own, \"n1\"; finished work is changed by a new "
                         f"item, never by an edit). Then {cmd_line(task, 'plan')}, then {cmd_line(task, 'next')}. "
                         f"3. If the plan stands as it is: {cmd_line(task, 'plan', '--stands')}"}
-    read = [f for it in items for f in ([os.path.join(st["root"], f) for f in it["files"]] or [result_path(task, it)])]
+    read = [f for it in items for f in ([os.path.normpath(os.path.join(st["root"], f)) for f in it["files"]]
+                                        or [result_path(task, it)])]
     waits = [o for o in st["items"] if o["status"] in ("pending", "blocked") and ids & set(o["depends"])]
     said = ", ".join(f"{i} ({by[i]['title']})" for i in sorted(ids, key=int))
     return {"action": "extend_plan", "items": sorted(ids, key=int), "read": read, "plan": task.plan_path,
