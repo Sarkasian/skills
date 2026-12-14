@@ -11,6 +11,7 @@ agent on it in a Docker container, against a model endpoint you name, with the c
   python3 bench.py run skill --base-url ... --model ... --context 64000
   python3 bench.py run fresh --base-url ... --model ... --context 64000
   python3 bench.py summary                    the summary of every run so far, to copy back
+  python3 bench.py curve                      grade the copies taken during each run: the score over time
   python3 bench.py analyze                    what the logs show beyond the score, to copy back
 
 README.md beside this file says what each arm is and what to send back.
@@ -23,11 +24,15 @@ import hashlib
 import http.server
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import urllib.parse
+import urllib.request
 import xml.etree.ElementTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -135,6 +140,89 @@ def shlex_quote(s):
     return shlex.quote(s)
 
 
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def docker_out(*args, timeout=60):
+    r = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+    return r.stdout if r.returncode == 0 else None
+
+
+def environment(a, image, cmd):
+    """What the run ran on, so that two runs can be told apart later: this checkout, the skill's files, Docker,
+    the machine, and what the model endpoint says it serves."""
+    def git(*args):
+        r = subprocess.run(["git", *args], cwd=HERE, capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else None
+    digest = hashlib.sha256()
+    for folder, _, files in sorted(os.walk(SKILL)):
+        for name in sorted(f for f in files if not f.endswith(".pyc")):
+            digest.update(name.encode() + open(os.path.join(folder, name), "rb").read())
+    try:  # one request, before the run starts; the key is sent when the shell has one and is never stored
+        req = urllib.request.Request(a.base_url.rstrip("/") + "/models")
+        if os.environ.get("OPENAI_API_KEY"):
+            req.add_header("Authorization", "Bearer " + os.environ["OPENAI_API_KEY"])
+        t = time.monotonic()
+        models = urllib.request.urlopen(req, timeout=10).read(4000).decode("utf-8", "replace")
+        endpoint = {"models_ms": round((time.monotonic() - t) * 1000), "models": models[:1500]}
+    except Exception as e:  # noqa: BLE001  a sensor never stops a run
+        endpoint = {"error": f"{type(e).__name__}: {e}"[:200]}
+    return {"started_at": now(), "commit": git("rev-parse", "--short", "HEAD"),
+            "uncommitted": bool(git("status", "--porcelain", "--", HERE, SKILL)),
+            "bench_sha": hashlib.sha256(open(os.path.abspath(__file__), "rb").read()).hexdigest()[:12],
+            "skill_sha": digest.hexdigest()[:12], "image": image,
+            "docker": (docker_out("version", "--format", "{{.Server.Version}}") or "").strip(),
+            "host": f"{platform.platform()}, {os.cpu_count()} cpus", "endpoint": endpoint,
+            "max_output": a.max_output, "snap_minutes": a.snap_minutes, "command": cmd}
+
+
+SNAP = ("/app/libs", "/app/mytests", "/app/.atomic-decompose")
+
+
+def watch(out, image, stop, snap_minutes):
+    """Sensors beside a run, from outside the container, so the agent sees none of it and nothing it does is
+    changed. Every half minute: the container's CPU, memory and process count, and each process older than two
+    minutes (a hang shows as one process growing old). Every `snap_minutes`: a copy of the libraries, the
+    agent's tests and the skill's task folder, graded afterwards by `curve`. A failure here is written to
+    sensors/errors.log and never stops the run."""
+    folder = os.path.join(out, "sensors")
+    os.makedirs(folder, exist_ok=True)
+    began, due, n = None, 0.0, 0
+    while not stop.wait(30 if snap_minutes >= 1 else 2):
+        try:
+            ids = (docker_out("ps", "-q", "--filter", f"ancestor={image}") or "").split()
+            if not ids:
+                continue
+            began = began or time.monotonic()
+            minute = (time.monotonic() - began) / 60
+            row = {"at": now()}
+            stats = docker_out("stats", "--no-stream", "--format", "{{json .}}", ids[0])
+            if stats and stats.strip():
+                got = json.loads(stats.splitlines()[0])
+                row.update({"cpu": got.get("CPUPerc"), "mem": got.get("MemUsage"), "pids": got.get("PIDs")})
+            top = docker_out("top", ids[0], "-eo", "pid,etimes,args")
+            old = []
+            for line in (top or "").splitlines()[1:]:
+                part = line.split(None, 2)
+                if len(part) == 3 and part[1].isdigit() and int(part[1]) >= 120:
+                    old.append([int(part[1]), part[2][:140]])
+            row["old"] = sorted(old, reverse=True)[:8]
+            with open(os.path.join(folder, "samples.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps(row) + "\n")
+            if minute >= due:
+                dest = os.path.join(folder, f"snap-{n:03d}")
+                os.makedirs(dest, exist_ok=True)
+                for src in SNAP:  # a folder that is not there yet fails, and is left out
+                    subprocess.run(["docker", "cp", f"{ids[0]}:{src}", dest], capture_output=True, timeout=300)
+                with open(os.path.join(dest, "at.json"), "w", encoding="utf-8") as f:
+                    json.dump({"at": now()}, f)
+                n, due = n + 1, minute + snap_minutes
+        except Exception as e:  # noqa: BLE001
+            with open(os.path.join(folder, "errors.log"), "a", encoding="utf-8") as f:
+                f.write(f"{now()} {type(e).__name__}: {e}\n")
+
+
 def cmd_run(a):
     home = os.path.abspath(os.path.expanduser(a.home))
     os.makedirs(home, exist_ok=True)
@@ -142,7 +230,8 @@ def cmd_run(a):
     if missing:
         sys.exit("cannot run: " + "; ".join(missing))
     fetch(home)
-    task = build_task(home, a.arm, a.hours, build_image(home, a.pi))
+    image = build_image(home, a.pi)
+    task = build_task(home, a.arm, a.hours, image)
     out = os.path.join(home, "runs", f"{a.arm}-{datetime.datetime.now():%Y%m%d-%H%M%S}")
     host = urllib.parse.urlsplit(a.base_url).hostname
     if not host or host in ("localhost", "127.0.0.1"):
@@ -160,11 +249,24 @@ def cmd_run(a):
     env = dict(os.environ)
     env.setdefault("OPENAI_API_KEY", "none")  # Pi wants a key variable even when the endpoint asks for none
     os.makedirs(out)
-    with open(os.path.join(out, "bench.json"), "w", encoding="utf-8") as f:
-        json.dump({"arm": a.arm, "model": a.model, "context": a.context, "hours": a.hours, "pi": a.pi,
-                   "skill_version": skill_version()}, f)
+    record = {"arm": a.arm, "model": a.model, "context": a.context, "hours": a.hours, "pi": a.pi,
+              "skill_version": skill_version(), **environment(a, image, cmd)}
+
+    def save():
+        with open(os.path.join(out, "bench.json"), "w", encoding="utf-8") as f:
+            json.dump(record, f)
+    save()
     print(f"run folder: {out}\nthis takes up to {a.hours} hours, plus grading; leave it running", flush=True)
-    code = subprocess.run(cmd, env=env).returncode
+    stop = threading.Event()
+    sensors = threading.Thread(target=watch, args=(out, image, stop, a.snap_minutes), daemon=True)
+    sensors.start()
+    try:
+        code = subprocess.run(cmd, env=env).returncode
+    finally:
+        stop.set()
+        sensors.join(timeout=330)
+        record.update({"finished_at": now(), "exit_code": locals().get("code")})
+        save()
     print(summary(out))
     return code
 
@@ -228,7 +330,11 @@ def minutes(span):
 def summary(run_dir):
     lines = [f"== {os.path.basename(run_dir)}"]
     try:
-        lines.append("   " + json.dumps(json.load(open(os.path.join(run_dir, "bench.json"), encoding="utf-8"))))
+        rec = json.load(open(os.path.join(run_dir, "bench.json"), encoding="utf-8"))
+        rec.pop("command", None)
+        if isinstance(rec.get("endpoint"), dict) and "models" in rec["endpoint"]:
+            rec["endpoint"]["models"] = re.findall(r'"id"\s*:\s*"([^"]+)"', rec["endpoint"]["models"])[:5]
+        lines.append("   " + json.dumps(rec))
     except (OSError, ValueError):
         pass
     trials = sorted(glob.glob(os.path.join(run_dir, "*", "*__*", "")))
@@ -398,6 +504,37 @@ def failures(trial):
     return out
 
 
+def results(folder):
+    """{"<library>::<test id>": passed?} from the grader's reports in one folder. A skipped test is not passed."""
+    out = {}
+    for lib in LIBS:
+        path = os.path.join(folder, f"junit_{lib}.xml")
+        if not os.path.isfile(path):
+            continue
+        try:
+            cases = list(xml.etree.ElementTree.parse(path).iter("testcase"))
+        except xml.etree.ElementTree.ParseError:
+            continue
+        for case in cases:
+            out[f"{lib}::{case.get('classname')}::{case.get('name')}"] = not any(
+                c.tag in ("failure", "error", "skipped") for c in case)
+    return out
+
+
+def by_test_file(res):
+    """{library: "file passed/total, ..."}: where in each library the passes are."""
+    count = collections.defaultdict(lambda: [0, 0])
+    for key, ok in res.items():
+        lib, cls = key.split("::")[:2]
+        tally = count[(lib, next((part for part in cls.split(".") if part.startswith("test_")), cls))]
+        tally[0] += ok
+        tally[1] += 1
+    out = collections.defaultdict(list)
+    for (lib, name), (ok, total) in sorted(count.items()):
+        out[lib].append(f"{name} {ok}/{total}")
+    return {lib: ", ".join(v) for lib, v in out.items()}
+
+
 def failure_kinds(fails):
     """What kind of failure each is: the exception's name, and for a missing private attribute its name. A test
     that fails on a private name the documentation never gives measures recall, not the work."""
@@ -430,6 +567,242 @@ def compare(a, b):
     return "\n".join(lines)
 
 
+# ------------------------------------------------------------------ the session's sensors
+
+def texts(message):
+    return "".join(b.get("text", "") for b in message.get("content") or [] if isinstance(b, dict) and b.get("type") == "text")
+
+
+def thin(rows, most):
+    """At most `most` of the rows, evenly spread, the last one kept."""
+    if len(rows) <= most:
+        return rows
+    step = len(rows) / most
+    return [rows[int(i * step)] for i in range(most - 1)] + [rows[-1]]
+
+
+def session_sensors(events):
+    """Everything one Pi session file can tell beyond its tool calls: how full the context was over time, where
+    the time went (model, tools, which library), the agent's own test results over time, errors, the slowest
+    commands, the longest silence, and for a skill run every engine command with its minute, every engine error
+    and every file of the skill that was read."""
+    first = last = None
+    ctx, own, engine, skill_reads, slow, gaps = [], [], [], [], [], []
+    stops, tool_errors, engine_errors, programs, place_min = (collections.Counter() for _ in range(5))
+    calls, model_ms, tool_ms, out_tokens, first_edit, final, prev, place = {}, 0, 0, 0, None, "", None, "other"
+    compaction = None
+    for e in events:
+        at = stamp(e.get("timestamp"))
+        if at is None:
+            continue
+        first = first or at
+        minute = (at - first).total_seconds() / 60
+        if last is not None:
+            gaps.append(((at - last).total_seconds() / 60, round((last - first).total_seconds() / 60)))
+            place_min[place] += (at - last).total_seconds() / 60
+        last = at
+        if e.get("type") == "compaction" and compaction is None:
+            compaction = {k: v for k, v in e.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+        m = e.get("message") if e.get("type") == "message" else None
+        if not isinstance(m, dict):
+            continue
+        if m.get("role") == "assistant":
+            use = m.get("usage") or {}
+            ctx.append((minute, (use.get("input") or 0) + (use.get("cacheRead") or 0)))
+            out_tokens += use.get("output") or 0
+            model_ms += m.get("durationMs") or 0
+            stops[str(m.get("stopReason"))] += 1
+            final = texts(m) or final
+            for b in m.get("content") or []:
+                if not (isinstance(b, dict) and b.get("type") == "toolCall"):
+                    continue
+                args = b.get("arguments") if isinstance(b.get("arguments"), dict) else {}
+                path, command = str(args.get("path") or args.get("file_path") or ""), str(args.get("command") or "")
+                calls[b.get("id")] = (minute, b.get("name"), command or path)
+                spot = where(path) if path else next((lib for lib in LIBS if lib in command), None)
+                place = spot if spot and spot != "other" else ("skill" if "atomic-decompose" in path + command else place)
+                if b.get("name") in ("write", "edit") and first_edit is None:
+                    first_edit = round(minute)
+                if b.get("name") == "read" and "atomic-decompose" in path and path.endswith(".md"):
+                    skill_reads.append(f"{round(minute)}:{os.path.basename(path)}")
+                if b.get("name") == "bash":
+                    word = re.match(r"\s*(?:cd\s+\S+\s*(?:&&|;)\s*)?(?:timeout\s+\S+\s+)?([\w./-]+)", command)
+                    programs[os.path.basename(word.group(1)) if word else "?"] += 1
+                    engine += [f"{round(minute)}:{sub}" for sub in ENGINE.findall(command)]
+        elif m.get("role") == "toolResult":
+            ms, text = m.get("durationMs") or 0, texts(m)
+            tool_ms += ms
+            began, name, what = calls.get(m.get("toolCallId"), (minute, m.get("toolName"), ""))
+            tool_errors[str(name)] += bool(m.get("isError"))
+            slow.append((round(ms / 60000, 1), round(began), " ".join(what.split())[:90]))
+            for code in re.findall(r"ERROR \[(\w+)\]", text):
+                engine_errors[code] += 1
+            if name == "bash" and TEST_RUN.search(what):
+                ok, bad = re.findall(r"(\d+) passed", text), re.findall(r"(\d+) (?:failed|error)", text)
+                if ok or bad:
+                    own.append(f"{round(began)}:{ok[-1] if ok else 0}/{sum(int(x) for x in bad[-2:]) if bad else 0}")
+    total = (last - first).total_seconds() / 60 if first else 0
+    peaks = collections.defaultdict(int)
+    for minute, tokens in ctx:
+        peaks[int(minute // 10)] = max(peaks[int(minute // 10)], tokens)
+    gap = max(gaps) if gaps else (0, 0)
+    return {
+        "minutes": round(total), "model_min": round(model_ms / 60000), "tool_min": round(tool_ms / 60000),
+        "out_tokens": out_tokens, "out_tokens_per_s": round(out_tokens / (model_ms / 1000), 1) if model_ms else None,
+        "stop_reasons": dict(stops), "tool_errors": {k: v for k, v in tool_errors.items() if v},
+        "first_edit_min": first_edit, "longest_silence_min": round(gap[0]), "silence_began_at_min": gap[1],
+        "context_max": max((t for _, t in ctx), default=0),
+        "context_peak_per_10_min": " ".join(str(round(peaks[i] / 1000)) for i in range(max(peaks, default=-1) + 1)),
+        "minutes_by_place": {k: round(v) for k, v in place_min.most_common()},
+        "programs": dict(programs.most_common(10)),
+        "slowest_commands": [f"{m} min at {at}: {what}" for m, at, what in sorted(slow, reverse=True)[:5]],
+        "own_tests_min:passed/failed": " ".join(thin(own, 40)),
+        "engine_commands_min:name": " ".join(thin(engine, 150)), "engine_errors": dict(engine_errors),
+        "skill_files_read_min:name": " ".join(skill_reads[:40]), "first_compaction": compaction,
+        "last_words": " ".join(final.split())[:300]}
+
+
+def sample_sensors(run_dir):
+    """What the half-minute samples of the container show: its peaks, and the process that lived longest."""
+    path = os.path.join(run_dir, "sensors", "samples.jsonl")
+    if not os.path.isfile(path):
+        return None
+    rows = read_jsonl(path)
+    number = lambda text: float(re.match(r"[\d.]+", str(text) or "0").group(0)) if re.match(r"[\d.]+", str(text)) else 0  # noqa: E731
+    old = [(sec, what) for r in rows for sec, what in r.get("old") or []
+           if not re.search(r"harbor-pi-agent|\bnode\b|\bpi\b|sleep infinity|tail -f", what)]
+    oldest = max(old, default=None)
+    errors = os.path.join(run_dir, "sensors", "errors.log")
+    return {"samples": len(rows), "cpu_max_pct": max((number(r.get("cpu")) for r in rows), default=0),
+            "mem_max": max((str(r.get("mem")).split("/")[0].strip() for r in rows), key=number, default=None),
+            "pids_max": max((int(number(r.get("pids"))) for r in rows), default=0),
+            "oldest_process": f"{round(oldest[0] / 60)} min: {oldest[1][:110]}" if oldest else None,
+            "sensor_errors": sum(1 for _ in open(errors, encoding="utf-8")) if os.path.isfile(errors) else 0}
+
+
+# ------------------------------------------------------------------ curve: the score over time
+
+def libs_state(libs):
+    """(a hash of every .py file outside tests, how many `raise NotImplementedError` are left) for one copy."""
+    digest, stubs = hashlib.sha256(), 0
+    for folder, dirs, files in sorted(os.walk(libs)):
+        dirs[:] = sorted(d for d in dirs if d not in ("tests", "__pycache__", ".git", "docs"))
+        for name in sorted(f for f in files if f.endswith(".py")):
+            data = open(os.path.join(folder, name), "rb").read()
+            digest.update(os.path.relpath(os.path.join(folder, name), libs).encode() + data)
+            stubs += data.count(b"raise NotImplementedError")
+    return digest.hexdigest()[:16], stubs
+
+
+def grade(image, libs, dest):
+    """Run the task's own grader on one copy of /app/libs, in a container with no network. Its reports go to
+    `dest`. The copy is mounted read-only; the grader works on a copy of it inside the container."""
+    name = f"ad-bench-grade-{os.getpid()}-{int(time.time() * 1000)}"
+    try:
+        subprocess.run(["docker", "run", "--name", name, "--network", "none", "--cpus", "2", "--memory", "4g",
+                        "-v", f"{os.path.abspath(libs)}:/snap:ro", image, "bash", "-c",
+                        "cp -R /snap/. /app/libs/ && bash /tests/test.sh"], capture_output=True, timeout=1500)
+        os.makedirs(dest, exist_ok=True)
+        subprocess.run(["docker", "cp", f"{name}:/logs/verifier/.", dest], capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+def own_tests_on_reference(home, mytests):
+    """The last line of pytest for the agent's own tests run against the reference libraries. A test that fails
+    here is a wrong test: the agent checked its work against something the real library does not do."""
+    gold = os.path.join(home, "LHTB", "tasks", TASK, "solution", "original")
+    script = ("cp /gold/tinydb/*.py /app/libs/tinydb/tinydb/ && cp /gold/sortedcontainers/*.py "
+              "/app/libs/sortedcontainers/sortedcontainers/ && cp /gold/cachetools/*.py /app/libs/cachetools/src/cachetools/ "
+              "&& rm -rf /app/mytests && cp -R /mine /app/mytests && cd /app && "
+              "PYTHONPATH=/app/libs/tinydb:/app/libs/sortedcontainers:/app/libs/cachetools/src timeout 900 python -m pytest "
+              "/app/mytests -q -p no:cacheprovider -o addopts= --timeout=30 --timeout-method=signal --tb=no 2>&1 | tail -1")
+    try:
+        r = subprocess.run(["docker", "run", "--rm", "--network", "none", "--cpus", "2", "--memory", "4g",
+                            "-v", f"{gold}:/gold:ro", "-v", f"{os.path.abspath(mytests)}:/mine:ro", BASE_IMAGE,
+                            "bash", "-c", script], capture_output=True, text=True, timeout=1200)
+        return r.stdout.strip()[-200:] or r.stderr.strip()[-200:]
+    except subprocess.TimeoutExpired:
+        return "timed out"
+
+
+def curve(home, run_dir, again=False):
+    """Grade every copy the watcher took of one run, and the final state, with the hidden tests. No model runs.
+    Saved as sensors/curve.json; a copy whose code is the same as the one before is not graded again."""
+    saved = os.path.join(run_dir, "sensors", "curve.json")
+    if os.path.isfile(saved) and not again:
+        return json.load(open(saved, encoding="utf-8"))
+    trial = latest_trial(run_dir)
+    snaps = [(d, os.path.join(d, "libs")) for d in sorted(glob.glob(os.path.join(run_dir, "sensors", "snap-*")))]
+    snaps = [(d, libs) for d, libs in snaps if os.path.isdir(libs)]
+    if not snaps:
+        return None
+    tests = os.path.join(home, "LHTB", "tasks", TASK, "tests")
+    image = f"ad-bench-grader:{PINS['LHTB'][1][:8]}"
+    if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode != 0:
+        sh("docker", "build", "--quiet", "-t", image, tests)
+    try:
+        res = json.load(open(os.path.join(trial, "result.json"), encoding="utf-8"))
+        start = stamp((res.get("agent_execution") or {}).get("started_at"))
+    except (OSError, ValueError, TypeError):
+        start = None
+    points, before, last_hash, last_res = [], {}, None, {}
+    for i, (folder, libs) in enumerate(snaps):
+        at = stamp(json.load(open(os.path.join(folder, "at.json"), encoding="utf-8"))["at"])
+        start = start or at
+        key, stubs = libs_state(libs)
+        if key != last_hash:
+            print(f"grading copy {i + 1} of {len(snaps)} of {os.path.basename(run_dir)}", file=sys.stderr, flush=True)
+            grade(image, libs, os.path.join(folder, "verifier"))
+            last_res, last_hash = results(os.path.join(folder, "verifier")), key
+        lost = [k for k, ok in before.items() if ok and not last_res.get(k)]
+        points.append({"min": round((at - start).total_seconds() / 60), "stubs": stubs,
+                       "passed": {lib: sum(ok for k, ok in last_res.items() if k.startswith(lib + "::")) for lib in LIBS},
+                       "gained": sum(1 for k, ok in last_res.items() if ok and not before.get(k)), "lost": len(lost),
+                       "lost_in": by_file(k.split("::", 1)[1] for k in lost) if lost else {}})
+        before = last_res
+    end = results(os.path.join(trial, "verifier")) if trial else {}
+    out = {"points": points, "lost_between_last_copy_and_end": sum(1 for k, ok in before.items() if ok and not end.get(k)),
+           "ever_passed_but_not_at_end": None, "own_tests_on_reference": None}
+    ever = set()
+    for folder, _ in snaps:
+        ever |= {k for k, ok in results(os.path.join(folder, "verifier")).items() if ok}
+    out["ever_passed_but_not_at_end"] = len([k for k in ever if not end.get(k)]) if end else None
+    mine = next((p for p in (os.path.join(trial or "", "artifacts", "app", "mytests"), os.path.join(snaps[-1][0], "mytests"))
+                 if os.path.isdir(p)), None)
+    if mine:
+        out["own_tests_on_reference"] = own_tests_on_reference(home, mine)
+    with open(saved, "w", encoding="utf-8") as f:
+        json.dump(out, f)
+    return out
+
+
+def curve_lines(got):
+    lines = ["   score over time (min: total = tinydb/sortedcontainers/cachetools, stubs left, +gained -lost):"]
+    for p in got["points"]:
+        per = [p["passed"][lib] for lib in LIBS]
+        lines.append(f"     {p['min']:>4}: {sum(per):>3} = {'/'.join(map(str, per))}  stubs {p['stubs']}  +{p['gained']} -{p['lost']}"
+                     + (f"  lost in {p['lost_in']}" if p["lost"] else ""))
+    lines.append(f"   passed in some copy but not at the end: {got['ever_passed_but_not_at_end']}; lost after the last copy: "
+                 f"{got['lost_between_last_copy_and_end']}")
+    lines.append(f"   the agent's own tests against the reference libraries: {got['own_tests_on_reference']}")
+    return lines
+
+
+def cmd_curve(a):
+    home = os.path.abspath(os.path.expanduser(a.home))
+    missing = lacking()
+    if missing:
+        sys.exit("cannot grade: " + "; ".join(missing))
+    for run in a.runs or sorted(glob.glob(os.path.join(home, "runs", "*"))):
+        got = curve(home, run, a.again)
+        print(f"== {os.path.basename(run)}")
+        print("\n".join(curve_lines(got)) if got else "   no copies were taken during this run (it is from before the sensors)")
+    return 0
+
+
 def latest_trial(run_dir):
     trials = sorted(glob.glob(os.path.join(run_dir, "*", "*__*", "")))
     return trials[-1] if trials else None
@@ -448,11 +821,29 @@ def analyse_run(run_dir):
         lines.append("   compactions at min: " + " ".join(str(round(m)) for m, n, _ in steps if n == "compaction"))
         lines.append("   edits by place (count, first to last min): " + "; ".join(
             f"{k} {v['edits']} ({v['first_min']}-{v['last_min']})" for k, v in sorted(libs.items())))
+        lines += [f"   {k}: {json.dumps(v) if isinstance(v, (dict, list)) else v}"
+                  for k, v in session_sensors(read_jsonl(path)).items() if v not in (None, "", {}, [])]
+    samples = sample_sensors(run_dir)
+    if samples:
+        lines.append("   container: " + json.dumps(samples))
+    saved = os.path.join(run_dir, "sensors", "curve.json")
+    if os.path.isfile(saved):
+        lines += curve_lines(json.load(open(saved, encoding="utf-8")))
+    elif glob.glob(os.path.join(run_dir, "sensors", "snap-*")):
+        lines.append("   score over time: not graded yet; run `python3 bench.py curve` first")
+    for lib, text in by_test_file(results(os.path.join(trial, "verifier"))).items():
+        lines.append(f"   {lib} passed by test file: {text}")
+    for lib in LIBS:
+        tail = os.path.join(trial, "verifier", f"pytest_{lib}.txt")
+        if os.path.isfile(tail):
+            last = [x for x in open(tail, encoding="utf-8", errors="replace").read().splitlines() if x.strip()][-1:]
+            lines.append(f"   {lib} grader's last line: {last[0][:160] if last else ''}")
     for lib, fails in failures(trial).items():
         kinds, private = failure_kinds(fails)
         lines.append(f"   {lib} failures {len(fails)}: {kinds}" + (f"; private names missing: {private}" if private else ""))
     for state, record in saved_tasks(trial):
         lines.append(f"   plan: {len(state.get('requirements') or [])} requirements, mode {state.get('mode')}")
+        lines.append("   engine events: " + json.dumps(dict(collections.Counter(e.get("event") for e in record).most_common())))
         lines += ["     item " + row for row in item_rows(state, record)]
     return "\n".join(lines)
 
@@ -517,6 +908,23 @@ def cmd_check(a):
     assert rows == ["1 done tries=0 min=7 files=1 | A | FOUND: x"], rows
     assert failure_kinds({"a": "AttributeError: 'T' object has no attribute '_query_cache'", "b": "assert 1 == 2"}) \
         == ({"AttributeError": 1, "other": 1}, {"_query_cache": 1})
+    res = lambda n, name, text, ms=1000, err=False: {"type": "message", "timestamp": t0 % n, "message": {  # noqa: E731
+        "role": "toolResult", "toolCallId": name, "toolName": "bash", "isError": err, "durationMs": ms,
+        "content": [{"type": "text", "text": text}]}}
+    ask = lambda n, cid, command, tokens: {"type": "message", "timestamp": t0 % n, "message": {  # noqa: E731
+        "role": "assistant", "usage": {"input": tokens, "output": 50}, "durationMs": 5000, "stopReason": "toolUse",
+        "content": [{"type": "toolCall", "id": cid, "name": "bash", "arguments": {"command": command}}]}}
+    got = session_sensors([ask(0, "a", "cd /app && pytest -q mytests", 9000), res(2, "a", "3 failed, 12 passed in 1s", 120000),
+                           ask(3, "b", "python3 s/decompose.py done 1 --task t", 31000),
+                           res(4, "b", "ERROR [check_failed] x", 1000, True)])
+    assert (got["own_tests_min:passed/failed"], got["engine_commands_min:name"], got["engine_errors"]) == \
+        ("0:12/3", "3:done", {"check_failed": 1}), got
+    assert (got["context_max"], got["tool_errors"], got["programs"], got["out_tokens_per_s"]) == \
+        (31000, {"bash": 1}, {"pytest": 1, "python3": 1}, 10.0), got
+    assert got["slowest_commands"][0] == "2.0 min at 0: cd /app && pytest -q mytests", got
+    assert thin(list(range(10)), 4) == [0, 2, 5, 9]
+    assert by_test_file({"tinydb::tests.test_tables::test_a": True, "tinydb::tests.test_tables::test_b": False}) == \
+        {"tinydb": "test_tables 1/2"}
     print("self-check: the summary and analysis counts hold")
     missing = lacking()
     print("\n".join(missing) if missing else "git, docker and uvx are here")
@@ -597,10 +1005,16 @@ def main():
     r.add_argument("--max-output", type=int, help="the most tokens of one reply, when the server sets a limit")
     r.add_argument("--pi", default="latest", help="the Pi version to run (default latest); give yours to match it")
     r.add_argument("--hours", type=float, default=5.0, help="time limit for the agent (default 5, as in the benchmark)")
+    r.add_argument("--snap-minutes", type=float, default=10.0,
+                   help="how often a copy of the work is kept for `curve` (default 10; about 11 MB each)")
     r.set_defaults(fn=cmd_run)
     s = sub.add_parser("summary", help="the summary of every run, or of one run folder")
     s.add_argument("run", nargs="?")
     s.set_defaults(fn=cmd_summary)
+    c = sub.add_parser("curve", help="grade the copies taken during each run with the hidden tests; no model runs")
+    c.add_argument("runs", nargs="*", help="run folders (default: every run)")
+    c.add_argument("--again", action="store_true", help="grade again a run that already has its curve")
+    c.set_defaults(fn=cmd_curve)
     z = sub.add_parser("analyze", help="what the logs of each run show beyond its score, to copy back")
     z.add_argument("runs", nargs="*", help="run folders (default: every run)")
     z.set_defaults(fn=cmd_analyze)

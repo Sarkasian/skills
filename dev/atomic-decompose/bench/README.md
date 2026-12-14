@@ -75,9 +75,24 @@ Then the output of `python3 bench.py analyze`. It reads the logs the runs alread
 - the kinds of failure per library, and the private names the hidden tests looked for and did not find;
 - for a skill run, one line per plan item: how it ended, its tries and its minutes.
 
+- from the session log: how full the context was (the peak in each ten minutes, in thousands of tokens), minutes in the model and in tools, output tokens per second, why each model turn stopped, tool errors, the five slowest commands, the longest silence, the minutes spent on each library, the agent's own test results over time (`minute:passed/failed`), and for a skill run every engine command with its minute, every engine error code and every file of the skill that was read;
+- from the sensors (below): the container's peak memory and process count, the process that lived longest, and the score over time;
+- the passes per test file, and the last line the grader printed for each library.
+
 It ends with three comparisons, test by test: the last `bare` run against the last `skill` run, against the last `fresh` run, and the last two `bare` runs against each other. The last one shows how much one arm differs from itself, which is the size a difference between arms has to beat.
 
 If a skill run looks wrong, also keep its folder `runs/<arm>-<time>/`: the trial's `artifacts/` holds the saved task, and `agent/pi/` the session logs.
+
+## Sensors
+
+`run` records more than the score, because a run takes hours and cannot be repeated to look at one thing.
+
+- `bench.json` holds the settings, the commit, a hash of `bench.py` and of the skill's files, the image, the Docker version, the host, and the endpoint's answer to `/models`. The key is never stored.
+- `sensors/samples.jsonl` gets one line every 30 seconds: the container's CPU, memory and process count, and every process older than two minutes. A hung test run shows here.
+- `sensors/snap-NNN/` gets a copy of the libraries, the agent's tests and the skill's saved task every 10 minutes (`--snap-minutes`). Each copy is about 11 MB, so a five-hour run takes about 350 MB.
+- `sensors/errors.log` holds anything a sensor could not do. A sensor that fails never stops the run.
+
+After the runs, `python3 bench.py curve` grades every copy with the hidden tests, in a container with no network. No model runs; allow a few minutes per run. It prints the score over time per library, the stubs left, and the tests gained and lost between copies, which shows when the agent broke something that worked. It also runs the agent's own tests against the reference libraries: a test that fails there is a wrong test. Run `curve` before `analyze`, which prints the same lines.
 
 ## Reading the result
 
