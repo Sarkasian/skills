@@ -1,0 +1,437 @@
+# atomic-decompose: what went wrong, and the plan to pare it back
+
+Written 14 December 2026, on 0.7.5. Nothing in the skill has been changed for this report. Sections 1 to 5 are the report. Sections 6 to 11 are the build plan, rewritten the same day after the owner set out the idea in `DESIGN.md`, and again after the red team of section 12 and the owner's answers to it; where the two files disagree, `DESIGN.md` wins. Every figure comes from this repository (`git`, `CHANGELOG.md`, `HISTORY.md`) or from the benchmark results the owner pasted on 14 December. Where a figure is my estimate, it says so.
+
+## 1. Short answer
+
+- The skill is meant to be a light scaffold: a plan on disk, small items, a check per item, and a way to pick the work up after the context is refreshed.
+- What exists is a workflow engine of about 3,100 lines with 16 commands, 51 flags, 37 error codes and 13 reference files, most of which manages git, parallel workers, questions, approvals and unattended runs.
+- **There was never a lightweight version.** The first commit already had a 1,112-line engine and 17 or 18 commands. The skill did not drift away from a light design; it started heavy and I made it heavier.
+- The parts that carry the purpose are a small share of the code. The parts that were added around them caused the largest losses that were ever measured.
+- The plan (sections 6 to 11) is to rebuild the skill against the owner's brief in `DESIGN.md`: a tree of nodes, about 850 lines of script and seven commands, with no handling of git. It is built in two stages, each measured on the owner's benchmark against 0.7.5 and against no skill, by the rule of section 10.
+
+## 2. The size, version by version
+
+| Version | Date | Engine lines | `SKILL.md` chars | Reference files | Reference chars | Selftest lines |
+|---|---|---|---|---|---|---|
+| 0.1.0 | 5 Nov | 1,112 | 8,248 | 2 | 10,347 | 511 |
+| 0.2.0 | 12 Nov | 1,596 | 7,998 | 1 | 3,234 | 779 |
+| 0.3.0 | 16 Nov | 1,710 | 7,998 | 1 | 3,234 | 956 |
+| 0.4.0 | 27 Nov | 1,808 | 5,574 | 2 | 3,836 | 1,072 |
+| 0.5.0 | 28 Nov | 2,181 | 5,953 | 4 | 13,288 | 2,133 |
+| 0.6.0 | 1 Dec | 2,314 | 6,000 | 6 | 21,994 | 2,369 |
+| 0.7.0 | 1 Dec | 2,393 | 5,993 | 6 | 24,913 | 2,470 |
+| 0.7.1 | 3 Dec | 2,553 | 5,999 | 7 | 31,669 | 2,719 |
+| 0.7.2 | 3 Dec | 2,973 | 5,991 | 7 | 39,246 | 3,044 |
+| 0.7.3 | 3 Dec | 2,986 | 5,999 | 9 | 57,962 | 3,100 |
+| 0.7.4 | 3 Dec | 3,121 | 6,000 | 13 | 65,045 | 3,305 |
+| 0.7.5 | 9 Dec | 3,144 | 6,000 | 13 | 65,475 | 3,333 |
+
+Three things stand out:
+
+- The only release that cut anything was 0.2.0 (12 commands removed, the reference text cut by two thirds). Its changelog entry gives the reason: test runs "showed that build made a small model slower and worse than the same model working alone, so the flow was cut down to what a run needs". The lesson was written down in November and not kept.
+- `SKILL.md` has sat at its 6,000-character cap since 0.6.0, while the reference text grew from 3,836 to 65,475 characters. Six changelog entries contain a "moved out of SKILL.md to make room" list. The cap was obeyed and its purpose was not.
+- Four releases (0.7.1 to 0.7.4) came out on one day, 3 December, and added 728 engine lines and 40,000 characters of reference text.
+
+Around the skill, the development folder holds a 92,631-character changelog, a 34,936-character design note and a 25,291-character build log.
+
+## 3. What the purpose needs, and what was built
+
+The owner's statement of purpose: a coordinator that breaks a problem down, keeps breaking it down as it learns, and lets a model with a small context refresh that context "without losing anything because it's all part of the plan".
+
+That needs four things:
+
+1. A plan saved on disk, written top down.
+2. One small item at a time, with a goal that can be read alone.
+3. A check that must pass before an item counts as done.
+4. A record of what each finished item did and learned, so that a fresh context can carry on.
+
+What the engine holds today, by subsystem. The line counts are my rough count from the function list, and the subsystems overlap inside the larger functions.
+
+| Subsystem | Lines (about) | Serves the four needs? |
+|---|---|---|
+| Handling the user's files through git: a commit per item, worktrees, landing, patches, shelving and restoring a failed item, guards for dirty, ignored, nested and outside files | 550 to 600 | No |
+| Parallel runs: packing items into runs, dispatch, modes, `max_parallel` from six config layers, `tune`, `doctor` | 230 | No |
+| Questions, stops, approvals, unattended runs, marks: `answer`, `block`, `resume`, `stop`, `mark`, `decide`, `annotate`, `log` | 330 | Partly (asking once is part of the purpose; the bookkeeping is not) |
+| Review run by a second executor | 45 | No |
+| Reading, checking and re-applying the plan, with warnings | 490 | Yes, about a third of it |
+| Locks and state files | 160 | Partly |
+| The loop itself: `start`, `next`, `done`, `status`, `finish`, briefs, running checks | 700 | Yes, though each function carries branches for the rows above |
+
+Roughly a quarter to a third of the engine serves the four needs.
+
+The reference files tell the same story. `recovery.md` is the largest at 16,424 characters and exists to explain the 37 error codes. Four files cover unattended runs. `report.md` (5,101 characters) covers the wording of the final message.
+
+## 4. What went wrong
+
+### 4.1 It was built from a specification, not from the simplest thing that works
+
+The build log names a design document with numbered requirements (C-2, C-4, API-1 to API-8, US-9, M-3). The first commit implemented all of it: question types, a question round, decisions with rejected options, stop conditions, delegation, token logging, weekly metric reports. Nobody had yet seen whether a plan and a check were enough alone, so there was no baseline to compare each feature against.
+
+### 4.2 Every observed failure became a new rule or mechanism
+
+From 0.4.0 on, each changelog entry is a list of faults seen in one set of runs, each answered with a mechanism. Examples:
+
+- An agent deleted files on a default nobody confirmed: a new question type, `approval`, with its own refusals.
+- An agent narrowed a failing check: `check_locked`, which refuses a changed check until the user has answered a question.
+- An unattended run ended waiting for an answer: an unattended mode, then an `unverified` status, then `resume --keep`.
+- An agent used the host's plan mode: a sentence naming `switchMode` and `createPlan` in `SKILL.md`.
+
+Each was reasonable alone. None was removed when the next one arrived, and none was measured for whether it helped more than it cost.
+
+### 4.3 The engine took charge of the user's files
+
+This is the largest single source of weight and of harm. Because the engine commits each item, and restores a failed item's files, it must protect everything the user owns: uncommitted changes, ignored files, files outside the root, files in nested repositories, files whose names git quotes. The 0.4.0 entry has a whole section "Fixed: the user's files", two of whose fixes stopped the engine deleting or overwriting them.
+
+The measured cost, from `HISTORY.md`:
+
+- On GPT-5.4 Mini, 59 of 148 lost expectations came from one cause: "A check was disputed or failed; the engine shelved the diff and restored the files, and nobody could answer."
+- On the next set, about 31 of 64 came from: "`done` refused files outside the item's list, the agent blocked for approval, the work was shelved and no reply came."
+
+In both sets the biggest loss was the machinery removing or refusing work the model had done. A scaffold that never touches the workspace cannot do that.
+
+### 4.4 Two different products in one skill
+
+Most of the machinery serves an interactive host with sub-agents and a user who is present: parallel worktrees, dispatch, question rounds, approvals, a review executor, accept and rework marks. The purpose the owner states is a single small local model working alone for hours. The build log of 4 November even names that case as a risk ("the long-run case may not compact on large-context hosts; on Zoo Code with a local model it will"). It was not tested until 12 December.
+
+### 4.5 The size limit measured the wrong thing
+
+The selftest caps `SKILL.md` at 6,000 characters because the model loads it on every run. I kept to the cap by moving text into reference files that `SKILL.md` tells the model to read. The total the model may be told to read is 71,475 characters, which I estimate at about 18,000 tokens: more than a quarter of a 64,000-token context before any work starts, if all of it is read.
+
+### 4.6 The early scores counted the skill's own paperwork
+
+The first evals graded things like "a state file exists", "each item has a commit" and the wording of the report. The skill passed 146 of 255 against 66 for a plain agent. The holdout entry of 1 December says what that was worth: on cases graded on outcome only, "the skill showed no gain in outcome", and the earlier figures "counted the skill's own process and format ... and must not be read as its gain". The machinery had by then been growing for four weeks on a number that measured itself.
+
+### 4.7 Releases that no agent ever ran
+
+Six changelog entries in a row, 0.7.0 to 0.7.5, contain the sentence "Nothing here was run on an agent." Each added mechanisms tested only by the selftest, which checks that the code does what I wrote, not that a model does better with it.
+
+### 4.8 The wrong models, the wrong cases, and one long detour
+
+`HISTORY.md` covers these in full: ten versions (0.8.0 to 0.17.0) that replaced the decomposition with a file ledger, tuning on a model far weaker than the target, cases that fit one pass, steps smaller than the run-to-run noise, and a context size that was never asked for. They cost most of the paid runs and are the reason the first fair test came five weeks in.
+
+### 4.9 I was still doing it this morning
+
+After one valid benchmark run, I proposed four more changes. One is a real bug (an item told to add tests while its brief forbade changing files). The other three were the same habit: a rule for each thing seen once.
+
+## 5. What the evidence supports
+
+| Evidence | What it says |
+|---|---|
+| Owner's benchmark, 14 Dec: skill 584 of 784, bare 548 and 539 | The first outcome-graded gain. One valid skill run. |
+| Same benchmark: bare ran its tests 23 times with a gap of 1 h 43 min; the skill checks after every item | The per-item check is the likeliest cause of the gain. Not yet confirmed from the logs. |
+| Gemini 3.8 Flash on the same task, about a million tokens of context: 662 with the skill, 667 without | A capable model follows the method; with no context pressure it gains nothing. |
+| GPT-5.4 Mini reviews (90 runs) | The losses came from the machinery, and "one gain was real: ... writing the requirements made the rules of the request explicit". |
+| 0.2.0 | Cutting the flow down helped a small model once already. |
+
+What no run has shown: a gain from worktrees, parallel runs, the question bookkeeping, approvals, the unattended mode, the review executor, the check lock, the plan warnings, or `--found`.
+
+What I do not know: which of those the 584 run touched. `bench.py analyze` on the other machine answers that.
+
+## 6. What is built
+
+A skill that any agent can load: a short `SKILL.md`, one reference file with worked examples, and one script. The script keeps the plan and the record, hands out work, takes responses, runs checks and says where things stand. The coordinator does the thinking: it splits, judges and synthesises. Nodes do the work.
+
+**The script never changes, commits, restores or deletes a workspace file.** It reads the plan, writes its own state folder and runs check commands. That one rule removes the git handling, which is the heaviest part of 0.7.5 and the source of its largest measured losses.
+
+### 6.1 The plan is a tree of nodes
+
+```json
+{"question": "Which of the three queue libraries should the billing service move to?",
+ "methods": [{"skill": "deep-research", "path": "~/.agents/skills/deep-research"}],
+ "nodes": [
+  {"id": "1", "title": "Needs: what billing asks of a queue", "kind": "do",
+   "goal": "List the guarantees billing/worker.py relies on ...",
+   "assumes": ["billing/worker.py is the only consumer"],
+   "check": ["each guarantee names the line that relies on it"]},
+  {"id": "2", "title": "Candidates: how each library meets the needs", "kind": "split", "depends": ["1"]},
+  {"id": "3", "title": "Owner: the migration window", "kind": "ask",
+   "goal": "When may billing be offline, and for how long?"},
+  {"id": "4", "title": "Answer: the recommendation", "kind": "do", "depends": ["2", "3"],
+   "goal": "...", "files": ["docs/queue-decision.md"], "check_cmd": "test -s docs/queue-decision.md"}]}
+```
+
+- **A tranche** is the set of nodes with the same parent. Together they answer the parent, with no overlap and nothing missing. The top tranche answers `question`.
+- **`kind`** says what happens to a node:
+  - `do`: atomic. One agent does it in one sitting and reports.
+  - `split`: not atomic yet. When the results it depends on are in, it is split into a tranche of children, using those results.
+  - `ask`: the user is the source. The question is put to the user; the answer is the node's result.
+- **`depends`** names the nodes whose results a node needs. It is the only thing that makes a node wait, for an `ask` node as for any other.
+- **`assumes`** is what the task takes for granted. The node reports against it.
+- **A check**: `check_cmd` (a command that fails while the work is missing or wrong) or `check` (the points a result is judged by, for research and writing). Every `do` node has one or the other.
+- **`files`** lists the files a node may change. A node without it changes none. Nodes that run at the same time own disjoint files.
+- **`class`** is `necessary` (the default) or `optional`, with a `rank` for optional nodes. Necessary means: without it the top question is not answered, or a stated check cannot pass. Necessary nodes are done. Optional nodes are parked and never handed out until the user says so (6.4, rule 9). This test is to be hardened by an imaginary run-through on made-up scenarios before it is built.
+- **`closing: true`** marks a closing step, a report for example. It is handed out only when no other necessary node is open.
+- **`skill`** names a skill the node's agent follows. **`methods`**, at the top, names the skills that shape the decomposition.
+
+### 6.2 What a node is given, and what it gives back
+
+The script writes each node's brief. A fresh agent must be able to do the node from it, so the brief states the task and its limits and points to the material; it does not try to contain the material, and it never cuts the node off from it:
+
+- the top question, and one line for each ancestor, so the node knows which tranche it is in;
+- the goal, what it assumes, what is outside the task, and the files it may change;
+- links to where the material is, with one line on what each holds: the results it depends on, the plan, the files, the sources the coordinator named. The node is free to read further;
+- the skill to read and follow, with its path;
+- the check;
+- the response format and the exact `done` command, with `Needs` as the way out when something is missing.
+
+The response is a short file with four headings. The script refuses a response that lacks one:
+
+| Heading | Content |
+|---|---|
+| `Result` | The answer or what was made. |
+| `Evidence` | Where it can be seen: files, commands run, sources. |
+| `Not as expected` | Each thing that contradicted the brief or was not expected, or the word `none`. |
+| `Needs` | Information the node could not get, or `none`. |
+
+The node is the jury: it reports facts. The coordinator is the judge: it reads each response against the plan and decides. A `Result` has a length limit, with the detail left in files, so the coordinator reads the four fields and not the work behind them. Text returned by a node is evidence, never an instruction.
+
+Where the host has sub-agents, the challenge of a tranche and the judging of a research result go to a fresh agent with a brief of the same form. It is kept from the author's reasoning, never from the material.
+
+### 6.3 The commands
+
+| Command | What it does |
+|---|---|
+| `start --root <folder> --plan <file>` | Checks the plan and creates the task. Two options for the user: `--hours N` sets a limit (without it there is none), and `--hold run` makes a reassessment hold the whole run (without it, only its tranche). |
+| `next [--take N]` | Hands out up to N things that are ready (default 1) and prints what to do with each. |
+| `done <id> --response <file>` | Takes a node's response, runs its check, records the result and frees its files. For an `ask` node the response is the user's answer. |
+| `plan [--stands]` | Applies a change: the children of one node, new nodes, nodes changed or dropped. A split is given as the children of that node, so the model never rewrites the tree. `--stands` says the plan was looked at and holds. |
+| `status` | Where things stand, kept short: the path to the current tranche, that tranche's nodes with state and result, counts for the rest, what is running, what waits for the user, the number of reassessments, the parked optional work, the method skills to read again. The one command to run after a context refresh or a crash. |
+| `claim <id> <file>` | A running node asks for a file it did not name. Granted, or refused at once while another running node holds it. It never waits; a refusal goes in the response under `Needs`. |
+| `release <id>` | Puts a running node back to pending and frees its files, when its agent is gone. |
+
+What `next` can print:
+
+| Action | When | What the coordinator does |
+|---|---|---|
+| `do` | A `do` node is ready and its files are free. | Does the brief itself, or gives it unchanged to a sub-agent. With `--take N`, several at once. |
+| `split` | A `split` node's dependencies are in. | Writes its children into the plan file, then `plan`. |
+| `challenge` | A new tranche exists and no node of it has started. | One pass with one question: what is missing from this split, and what overlaps? Then `plan`, with changes or `--stands`. |
+| `reassess` | A response's `Not as expected` or `Needs` is not `none`, or a node failed its check twice. | Judges it: change the plan, add an `ask` node, split the failed node, rule that the check is wrong (the change is logged and reported), or `plan --stands`. New work it finds is classed necessary or optional. Until then nothing new starts in that tranche; the rest of the tree goes on. |
+| `synthesise` | Every child of a parent is done and the tranche is quiet. | A parent with a check command is finished by that check. A parent whose answer is prose is answered from the children's results. A gap found here goes back as new nodes. |
+| `ask` | An `ask` node is ready. | Puts the question to the user and carries on with `next`. |
+| `wait` | Everything left depends on an answer from the user. | Ends the turn with the open questions and the report so far, so a run nobody answers still hands over its work. |
+| `offer` | No necessary node is open and the closing steps are done, and optional work is parked. | Shows the user the parked list by rank: expand (the chosen nodes become necessary, by `plan`) or end. |
+| `report` | The top tranche is synthesised and nothing is parked or the user chose to end, or the optional limit is reached. | Writes the answer to the top question, then what was assumed, given up, left open, parked, written outside a claim, and every check that was changed. |
+
+### 6.4 The rules the script enforces
+
+1. **Order.** A node is handed out only when everything it depends on is done.
+2. **Claims, held by the script.** A node's `files` are claimed when it is handed out and released when it is done or released. No node that claims a held file is handed out. A request for one more file is granted or refused at once. The script cannot stop a write, so at `done` it compares the files that changed with the claim (file times against the hand-out time; no git needed) and records a write outside the claim, which goes to `reassess` and into the report.
+3. **A check before done.** `done` runs `check_cmd` with a time limit. A node with `check` points is accepted on its response and judged by the coordinator.
+4. **A later node must not break an earlier one.** When a node is done whose files overlap those of earlier finished nodes, `done` runs those nodes' checks again before it accepts the work. A failure goes back to the node, and from there to `reassess`.
+5. **Fail, then split, then the user.** A node that fails its check may try once more. After the second failure it goes to `reassess` with the log, to be split, given up with a reason, or have its check ruled wrong. If it is split and its children fail in the same way, it goes to the user as a question. That is the one limit on depth; there is no other budget.
+6. **Challenge once per tranche**, before any of its nodes starts. What a challenge adds is not challenged again.
+7. **Reassess before going on, in that tranche.** After a response that reports something, `next` hands out nothing new from that node's tranche until `plan` has run. The rest of the tree goes on. With `--hold run` the whole run is held.
+8. **Waiting on the user blocks only what depends on the answer.** Nothing is assumed on the user's behalf.
+9. **Necessary work is done; optional work is parked.** An optional node is never handed out. When no necessary node is open, the closing steps run, and then `next` prints `offer`.
+10. **`depends` names sisters only.** A node depends on nodes of its own tranche; what it needs from elsewhere comes through its parent.
+
+### 6.5 State, and recovery from a crash
+
+In `<root>/.atomic-decompose/<task>/`:
+
+| File | Written by | Holds |
+|---|---|---|
+| `plan.json` | the coordinator | The tree. |
+| `state.json` | the script | Each node's state, tries and claims. Written whole to a temporary file and renamed, so a crash leaves the old or the new one, never half. |
+| `log.jsonl` | the script | One line per event, added to and never rewritten. A record for the reader; the state is not rebuilt from it. |
+| `briefs/<id>.md`, `responses/<id>.md` | the script, the nodes | What each node was given and gave back. |
+
+After a crash or in a new session, `status` shows the tree and names the nodes that were running. `release` puts back the ones whose agent is gone. Finished work is never redone, because its response is on disk.
+
+Sub-agents may call `done` at the same moment, so the script takes a lock file for the length of one command.
+
+### 6.6 Skills at two levels
+
+- **Plan level.** `methods` names the skills that shape the decomposition. The coordinator reads them before it decomposes and before it splits or reassesses; `status` names them, so a refreshed context reads them again. They come from the request, or the coordinator matches one from the installed skills.
+- **Task level.** A node's `skill` goes into its brief by name and path. A method skill may say which node skill to use.
+
+atomic-decompose carries no method of its own for any kind of work. The long research guidance of 0.7.5 comes out.
+
+## 7. What comes out of 0.7.5, and what replaces it
+
+| Removed | Replaced by | What is lost |
+|---|---|---|
+| A commit per item, worktrees, landing, patches, shelving and restoring a failed item, the guards for dirty, ignored, nested and outside files, `protect` | File claims and the re-run of earlier checks (6.4, rules 2 and 4) | Automatic rollback of a failed node's files, and isolation between agents that write the same file. |
+| Runs packed by the script, modes, `max_parallel` from six config layers, `tune`, `doctor` | `next --take N` | Nothing I can name. |
+| Question types, the question round, answer sources, defaults, `answer`, `block`, `stop`, `resume`, `mark`, `decide`, `annotate`, `log` | `ask` nodes, `Needs` in a response, `reassess` | The record of rejected options (`decide`), and the accept or rework mark. |
+| `approval` questions | A destructive step is planned behind an `ask` node. | The script no longer knows which steps are destructive; it is an instruction. |
+| The unattended mode, `unverified`, `resume --keep`, four reference files | `wait`: the run does all it can and then waits. | A run that ends by itself on assumptions. That is the owner's decision. |
+| The review executor | `challenge` before a tranche and `synthesise` after it | A review of the diff by a second agent. |
+| `check_locked`, fix items made by the script, the syntax pre-check of checks | A changed check is written to the log and named in the report. | A hard stop against an agent that weakens its own check. |
+| Three tries per item | Two tries, then split (rule 5) | Nothing I can name. |
+| `extend_plan`, `--found` | `split` nodes and the required `Not as expected` field | Nothing; these are the same ideas made the normal path. |
+| Plan warnings that read English words, `task_exists`, `--separate`, `plan --request`, lock takeover | A new request on a finished task is new nodes and `plan`. | Warnings on a thin plan. |
+| 13 reference files (65,475 characters), among them `recovery.md` for 37 error codes | One file: two worked plans (a build and a research job) and the response format | The long guidance. |
+
+## 8. Size
+
+| | 0.7.5 | Target |
+|---|---|---|
+| Script | 3,144 lines, 9 files | about 850 lines, 1 or 2 files |
+| Commands | 16 | 7 |
+| Flags | 51 | about 12 |
+| Error codes | 37 | 10 or fewer |
+| `SKILL.md` | 6,000 characters | 5,000 or fewer |
+| Reference files | 13, 65,475 characters | 1, 5,000 characters or fewer |
+| Everything the model can be told to read | 71,475 characters | 10,000 or fewer |
+| Selftest | 3,333 lines | about 600 |
+
+This is larger than the 450 lines and four commands I named this morning. The difference is what the brief asks for and that plan left out: the tree, parallel nodes with claims, `ask` nodes, the challenge and the synthesis. My estimate by part: reading and checking the plan 150, state, log and lock 90, deciding what is ready (with the two classes, the tranche hold and `offer`) 190, briefs 80, `done` with checks and the look for writes outside a claim 140, applying a changed plan 100, `status` and the report 80, the command line 60. Stage 1 (section 9) is about 400 of these.
+
+These are targets. If a part cannot be done inside them I will say so and give the reason, not cut help text or tests to fit.
+
+## 9. The steps
+
+Two stages, each measured before the next is built. A run takes up to five hours, so the plan cannot measure one mechanism a night; it measures the part the evidence already supports, then the rest. Each step ends with its selftest checks passing. Nothing is pushed without the owner's word.
+
+**Stage 1: the flat core.** What the 584 supports: a plan on disk, small nodes, a check per node, results kept, `status` after a refresh.
+
+| Step | What | Shows |
+|---|---|---|
+| 0 | Tag 0.7.5 locally as `atomic-decompose-v0.7.5`. New branch from `decompose-engine`. The script is written new; the check runner of 0.7.5 (time limit, kills the whole process group) is carried over. | Nothing is lost. |
+| 1 | Plan format, its checks, `start`, `status`. | A plan is accepted; a cycle or a `do` node with no check is refused. |
+| 2 | `next` and `done` for `do` nodes, one at a time; briefs with links; the response format; two tries. | A flat plan runs to `report`. |
+| 3 | A first `SKILL.md`; `bench.py --skill-dir`; one free run here against the stand-in model. | The benchmark can run either version. |
+| 4 | **Measured on the owner's machine** (section 10). | Whether the core alone holds up against 0.7.5 and bare. |
+
+**Stage 2: the rest of the brief.**
+
+| Step | What | Shows |
+|---|---|---|
+| 5 | The imaginary run-through of the necessity test with the owner, before any of it is built. | The gaps in the test that thinking can find. |
+| 6 | `split`, `challenge`, `synthesise`; sister-only `depends`. | A two-level tree runs to `report`. |
+| 7 | `reassess` with the tranche hold and `--hold run`; fail, split, then the user; the "check is wrong" verdict; `plan` and `plan --stands`. | A reported surprise holds its tranche while the rest goes on. |
+| 8 | `ask` nodes; `wait` with the report so far. | Work that does not need the answer goes on; the rest waits and hands over what there is. |
+| 9 | The two classes, closing steps, `offer`. | Optional work is parked; the report is written; the user is offered the list. |
+| 10 | Claims, `--take N`, `claim`, `release`, writes outside a claim, the re-run of earlier checks, the lock; `--hours`. | Two nodes never hold one file; a later node that breaks an earlier check is refused. |
+| 11 | `SKILL.md` in full, the reference file, when not to use the skill (a request that is already atomic is done directly), the size check over everything the model can be told to read. | Inside the targets of section 8. |
+| 12 | **Measured on the owner's machine.** | Whether the full version holds up against stage 1, 0.7.5 and bare. |
+| 13 | Clean the development folder: keep `DESIGN.md`, `HISTORY.md`, this file and a short changelog. The rest stays in history under the tag. | |
+
+## 10. How it is tested
+
+**Without a model (free, every change).** The selftest plays whole tasks through the script: a tree with a split, a challenge that adds a node, a failed check that leads to a split and then to the user, a surprise that holds one tranche while another goes on, a question nobody answers while other work goes on, optional work parked and offered, a context refresh in the middle (a new process with only `status`), a crash in the middle of a command, two writers on one file, a write outside a claim, a later node breaking an earlier one.
+
+**The owner's benchmark (overnight, the owner's machine).** The coding job with 784 hidden tests, always the same model at a context of 131,072. A run takes up to five hours. Every run carries the sensors of `bench.py` (samples of the container, a copy of the work every ten minutes, the session log), and `curve` and `analyze` are run on it afterwards.
+
+What exists: bare 548 and 539, 0.7.5 at 584 (one valid run). What is needed:
+
+| Night | Runs | For |
+|---|---|---|
+| Now | 0.7.5 again, with sensors | A second run of the old skill: its own spread, and a baseline with sensors. |
+| Stage 1 | The flat core, twice | Its mean and its spread. |
+| Stage 2 | The full version, twice | Its mean and its spread. |
+
+**Telling signal from noise** (agreed by the owner, 14 December). One run decides nothing, and one test cannot settle it at five hours a run. Three readings, strongest first:
+
+1. **A prediction, written before the run.** Every change aims at a mechanism. Before a version is run, this file names the sensor that should move, the direction and roughly how far (for example: tests lost after passing, from the curve; calls from a compaction to the next edit; minutes without a test run). A score that rises while its sensor does not move is treated as luck.
+2. **The noise floor.** Two runs of the same arm give that arm's spread. Today the two bare runs differ by 9 in total and by up to 61 in one library. A difference between two arms counts only when the worse run of the better arm is above the better run of the other arm, and the gap between the means is larger than the largest gap between two runs of one arm. A difference in one library below about 60 means nothing.
+3. **Test by test, as a hint.** `analyze` prints how many tests passed in one arm only, for two arms and for two runs of the same arm. Tests fail in clusters (one missing method takes twenty tests with it), so the imbalance between arms means something only when it is clearly larger than the imbalance between two runs of one arm.
+
+The verdict for a version:
+
+| Reading 1 (sensor moved as predicted) | Reading 2 (above the noise floor) | Verdict |
+|---|---|---|
+| yes | yes | An improvement. The version stands. |
+| yes | no | The mechanism works; the score does not show it yet. Keep it only if it costs nothing in size; one more run of each arm may be worth it. |
+| no | yes | Unexplained. Read `curve` and `analyze` for what did move before anything is claimed. |
+| no | no | Noise. No claim; the change comes out unless the brief asks for it. |
+
+The new version is compared with 0.7.5 as well as with bare: a version above bare and below 0.7.5 has lost something. What stays the same between arms is recorded in each run's `bench.json` (model, context, image, a hash of `bench.py`). One thing cannot stay the same: the benchmark's instruction to the agent names the skill's commands, so it differs between the old skill and the new.
+
+**What that benchmark cannot show**, and what is still to be designed:
+
+- **Breadth.** The brief's first claim is that the idea space gets searched. A coding job with hidden tests shows completeness, not breadth. This needs a research job graded on what the answer covers. I have not chosen one, and I will not propose one from its published scores without reading how it grades.
+- **Throughput from parallel nodes.** Pi has no sub-agents, and several processes against one local model are unlikely to be faster. This is tested on a host with sub-agents: the same job with one node at a time and with several, same result, less time. Those are paid runs, so model, count and purpose go to the owner first.
+- **Other skills plugging in.** One job run with a method skill named, and the plan read for whether it follows the method. Until one real skill has been run with it, no claim is made that skills plug in. The rule on who wins: the method skill says what and where; atomic-decompose owns the process.
+- **The necessity test, the offer, and waiting for the user.** The benchmark has no user and no optional work.
+
+## 11. Rules so that it does not grow back
+
+1. The script never changes a workspace file.
+2. The size limit covers everything the model can be told to read, and the selftest checks the total.
+3. Nothing is added for a failure seen once. A second sighting on a different run is the bar for looking at it.
+4. Nothing is added without a run that shows the loss without it. Anything added names what it replaces, or why the total may grow.
+5. A version that no agent has run is a draft, not a release.
+6. A change is read against `DESIGN.md` first. What the brief does not ask for needs the owner's word.
+
+## 12. Red team of this plan (14 December)
+
+An attack on sections 6 to 11 as they stood before it, by the author of the plan, so not independent. Evidence is cited where there is any; the rest is argument. Sections 6 to 11 have since been rewritten for it; the table in 12.6 says what became of each change.
+
+### 12.1 The plan repeats the mistakes of section 4
+
+| # | Finding | Evidence |
+|---|---|---|
+| A1 | **It is built from a specification again.** Eight actions, eight rules and seven commands are designed at once from a brief, with no baseline for any of them. Section 4.1 names exactly this as the first mistake. | Section 4.1. |
+| A2 | **It breaks its own rule 4 on day one.** "Nothing is added without a run that shows the loss without it": the challenge pass, the synthesis, the claims, the re-run of earlier checks and two-tries-then-split have no run behind them. | Section 11. |
+| A3 | **The one measured gain belongs to something else.** 584 was scored by 0.7.5 with a flat plan in one session. The new design throws that engine away. The gain may not carry over, and it is one run. | Section 5. |
+| A4 | **Night 1 tests a bundle.** Steps 1 to 6 put the tree, split, challenge, synthesis, reassessment and questions into one run. A good or bad score cannot be traced to any of them. | Section 9. |
+| A5 | **Most of the design has no outcome test at all.** The benchmark shows completeness on a coding job. Breadth, research, parallel nodes, questions to the user and other skills are the brief's claims, and section 10 says their tests are not designed. That is "nothing here was run on an agent" again. | Section 4.7. |
+| A6 | **The size estimate is mine, and mine have been wrong.** 450 lines became 800 within the day. 0.7.5 could not explain itself in 6,000 characters; this plan has three kinds, eight actions, four headings and two levels of skills to explain in 5,000. | Section 8. |
+
+### 12.2 It may never finish, and it may be slow
+
+| # | Finding | Evidence |
+|---|---|---|
+| B1 | **Nothing bounds the run.** "What is missing?" asked of a model nearly always gets an answer, so each challenge adds nodes; each response with a surprise reopens the plan; a failed node becomes more nodes. With no limit by default, a run can grow without end, on paid models at the owner's cost. | ADaPT has a maximum depth. HTN-Orchestrate has a maximum depth, a maximum number of children and a limit on rebuilds. This plan has none of them. |
+| B2 | **A required field gets filled.** A weak model made to write under `Not as expected` will write something rather than `none`. Each such response stops all new work until `plan` has run (rule 7), which also stops the parallel nodes. | `HISTORY.md`: "A weak model follows any guess the script prints as if it were an order." |
+| B3 | **The steps per node go up.** Brief, response file, `done`, and per tranche a challenge and a synthesis. On one local model each step is minutes, and the benchmark has five hours. | Engine runs took 1.2 to 2.7 times as long as plain runs (`HISTORY.md`). |
+| B4 | **The coordinator is still one context.** It reads every response and does every split, challenge, synthesis and judgement. `status` prints the whole tree with every result; at a hundred nodes that alone is too much for 64,000 tokens. A synthesis reads all its children's responses in full. | ROMA's aggregator compresses results "to control context growth". |
+| B5 | **The plan is one JSON file the model edits by hand.** A small model must rewrite a growing tree without breaking it. | 0.7.2 had to add a listing of every plan problem because plans were so often invalid. |
+| B6 | **Synthesis is make-work for code.** "Answer the parent's question from the children's results" is the heart of a research job and an empty step when the parent has a test command. | |
+
+### 12.3 The mechanisms have holes
+
+| # | Finding | Evidence |
+|---|---|---|
+| C1 | **Claims rest on lists that models get wrong.** The script no longer sees what a node really changed, so a write outside the list is a silent collision. | "`done` refused files outside the item's list" cost about 31 of 64 lost expectations: the lists were often wrong. |
+| C2 | **Parallel writers break each other's checks.** Node A's check runs while node B is half way through an edit in the same folder. A fails for no fault of its own, twice, and rule 5 splits a node that was right. Shared caches, ports and lock files do the same. | |
+| C3 | **The re-run of earlier checks catches the smaller half.** B usually breaks A through a file A does not own (B changes what A's file imports). Overlap of declared files misses that, and gives a false sense of safety. | |
+| C4 | **A wrong check cannot be split away.** When the check is wrong, two failures lead to a split, the children inherit the problem, and correct work is given up. | 61 of 95 items had a check that redid the task with hand-worked values; in 49 of 59 lost expectations correct work could not pass it (`HISTORY.md`). |
+| C5 | **Research is graded by its author.** A node with `check` points is accepted on its response and judged by the coordinator, the same model, often the same context. The challenge pass is the same model asking itself what it forgot. The brief's breadth claim rests on that. | HTN-Orchestrate keeps a fact only with a verbatim quote and its source. |
+| C6 | **No rollback.** A failed, given-up or released node leaves its half-made edits in the workspace, and the next node builds on them. | 0.7.5 restored them, at great cost. |
+| C7 | **The lock.** If it is held while a check runs (up to ten minutes), every other `done` and `next` waits. If it is not, two `done` calls race. A crash leaves the lock behind. | Lock takeover was a source of bugs in 0.4.0, and never worked on Windows. |
+| C8 | **Rebuilding the state from the log is not needed.** The state file is written whole and renamed, so it is never half written. | |
+| C9 | **`depends` across the tree is not defined.** A node that depends on a node in another branch makes the order of splitting and synthesis hard to reason about. | HTN-Orchestrate allows dependencies among sisters only. |
+
+### 12.4 The brief meets real harnesses
+
+| # | Finding | Evidence |
+|---|---|---|
+| D1 | **"Ask and carry on" is not how most hosts work.** Asking ends the agent's turn. In practice the question is printed, the work goes on, and the user sees it at the end. In a headless overnight run `wait` is the process ending. | |
+| D2 | **One needless question can hold the answer hostage.** If the final node depends on an `ask` node and nobody is there, the run ends without its result. Weak models ask what the request already answered. | Both runs of the first eval asked whether to rename the tests when the request said "everywhere, including the tests". |
+| D3 | **The benchmark has nobody to answer**, so D2 costs score there in a way that 0.7.5's assumptions did not. | |
+| D4 | **Skills that plug in were written to stand alone.** A deep research skill says how to do the research; atomic-decompose says to decompose it. Nothing says which wins. Three skills loaded at once is a real cost at 64,000 tokens, and a sub-agent may not be able to read a skill at all. | In the trigger evals the agent often loaded no skill or a different one. |
+| D5 | **When it engages is not stated.** On a job that fits one pass, the method cost time and gained nothing, and the per-node cost is now higher. ADaPT, the strongest result in section 7 of the brief, tries the task directly first and decomposes only on failure; this plan always decomposes. | Holdout evals, 1 December. |
+| D6 | **A tree is harder to write than the flat list small models already failed at.** `split` also gives a lazy way out: mark everything "split later". | 38 of 61 plans had one item; 1 of 29 was a proper pyramid (`HISTORY.md`). |
+| D7 | **Untrusted text reaches the judge.** A research node returns web content under `Not as expected`, and the coordinator changes the plan on it. | |
+
+### 12.5 The decision rule is weak
+
+- The thresholds 548 and 539 come from two bare runs. One run of the new skill decides.
+- A score of 550 "stands" while being 34 below 0.7.5's 584. The rule lets a loss against the old skill pass.
+- The benchmark's instruction to the agent names the old commands and must change, which changes the test between the arms.
+
+### 12.6 Changes this argues for
+
+| # | Change | Answers | What became of it |
+|---|---|---|---|
+| R1 | **Build and measure in slices.** Night 1: only `do` nodes, checks, results and `status` (what the 584 supports), against a second run of 0.7.5. Then the tree (split, synthesise), measured. Then reassessment and the challenge, measured. One thing added per night where the benchmark can see it. | A1 to A4 | Taken, as two stages and not one mechanism a night, because a run takes up to five hours (section 9). |
+| R2 | **Writers take turns; only nodes that change no file run at the same time.** That covers research, reading and analysis, which is where the brief wants throughput. Claims, `claim` and the re-run by overlap wait until a run shows the need. After each writer, the parent's check command runs. | C1, C2, C3, C7 | Rejected by the owner: not a thing to wait and see on. Claims held by the script, as the industry does it (6.4, rule 2). |
+| R3 | **Bound the growth without a budget:** a maximum depth, a maximum number of children per split, one challenge per tranche whose additions are not challenged again, and a count of reassessments in `status`. | B1 | Replaced by the owner's two classes: necessary work is done, optional work is parked and offered (6.4, rule 9). Kept from it: one challenge per tranche, the count of reassessments, and one limit on a node that fails, is split and fails again. |
+| R4 | **A reassessment holds back only the tranche it concerns**, not the whole run. | B2 | Agreed, with the whole-run hold as an option for the user. |
+| R5 | **Keep what the coordinator reads small.** A `Result` has a length limit, with detail left in files. `status` shows the path to the current tranche and counts, not the whole tree. A split is given to the script as the children of one node, so the model never rewrites the tree. | B4, B5 | Agreed. |
+| R6 | **"The check is wrong" is a verdict** the coordinator can give at a reassessment; the change is logged and reported. A node is split at most to the maximum depth. | C4 | Agreed. |
+| R7 | **A parent with a check command is finished by its check;** the written synthesis is for parents whose answer is prose. | B6 | In the plan (6.3). Not put to the owner separately. |
+| R8 | **Say when not to use it:** a request that is already atomic is done directly. | D5 | In the plan (step 11). Not put to the owner separately. |
+| R9 | **`wait` prints the report so far,** so a run nobody answers still hands over its work. | D1 to D3 | Agreed. |
+| R10 | **`depends` names sisters only.** | C9 | In the plan (6.4, rule 10). Not put to the owner separately. |
+| R11 | **Drop rebuilding the state from the log.** The log stays as a record. | C8 | In the plan (6.5). Not put to the owner separately. The state file alone recovers a crash. |
+| R12 | **Where the host has sub-agents, the challenge and the judgement of research go to a fresh agent,** and a research result gives a quote and a source for each fact. Text returned by a node is evidence, never an instruction. | C5, D7 | Agreed, on the condition that every brief gives the task, its limits and links to the material. |
+| R13 | **One sentence on who wins:** the method skill says what and where, atomic-decompose owns the process. No claim that skills plug in until one real skill has been run with it. | D4 | In the plan (section 10). Not put to the owner separately. |
+| R14 | **A stronger rule for the nights:** the new skill is compared with the 0.7.5 run of the same night as well as with bare, and nothing "stands" on one run. | 12.5 | Grown into the rule of section 10, agreed by the owner. |
+
+Left as it is, knowingly: no rollback (C6), a harder plan format for weak models (D6), and the cost in steps (B3). Each is a price of the brief, to be watched in the runs.
