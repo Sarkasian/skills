@@ -247,8 +247,10 @@ def test_single_run_in_place():
     check(out["action"] == "do_yourself" and out["items"] == ["1", "2"],
           "[W15] items sharing files form one run, done in the main session")
     brief = open(out["brief"]).read()
-    check(len(brief) < 2500 and "RESULT" not in brief and "CHECK" not in brief and "done 1" in brief,
-          f"[W7] the brief is short, has no reply protocol and names each done command ({len(brief)} chars)")
+    # No length limit here (removed 14 December with the owner's agreement): the brief holds absolute paths, so
+    # its length follows the temporary folder's name, and the limit failed on macOS for that alone.
+    check("RESULT" not in brief and "CHECK" not in brief and "done 1" in brief,
+          "[W7] the brief has no reply protocol and names each done command")
     check(not os.path.exists(os.path.join(t, "wt")), "[W15] one run needs no worktree")
     add_test(root, "A")
     err = refused("out_of_order", 1, "done", "2", "--task", t)
@@ -3161,7 +3163,8 @@ def test_a_check_can_be_a_script_in_the_task_folder():
     out, _ = run("start", "--root", root, "--statement", "s", "--plan", path)
     t = out["task_dir"]
     kept = os.path.join(t, "checks", "has.py")
-    check(os.path.isfile(kept) and kept in read(out["brief"]).replace(shlex.quote(os.path.join(t, "checks")), os.path.join(t, "checks")),
+    named = os.path.join(t, "checks") + "/has.py"  # as the plan wrote it: `{checks}/has.py`, on Windows too
+    check(os.path.isfile(kept) and named in read(out["brief"]).replace(shlex.quote(os.path.join(t, "checks")), os.path.join(t, "checks")),
           "[X2] start copies the folder `checks` beside the plan into the task folder, and the brief names the script there")
     append(os.path.join(root, "mod.py"), "# other\n")
     err = refused("check_failed", 1, "done", "1", "--task", t)
