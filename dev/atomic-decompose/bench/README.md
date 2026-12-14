@@ -52,6 +52,7 @@ python3 bench.py summary
 - `--context` is the context window the model is loaded with. Pi compacts the conversation when it comes within 16,384 tokens of it and keeps the last 20,000. Those defaults do not fit a window much below 48,000, and this script does not change them: run at 64,000.
 - `--hours` is the agent's time limit (default 5, the benchmark's own). Use the same value for every arm.
 - `--max-output` is the largest reply, if your server sets one. `--pi <version>` runs your Pi version in place of the latest.
+- Every `pytest` run in the container has a limit of 120 seconds per test, and the instruction tells the agent to give every wait a deadline. Without that, one deadlock in the agent's own tests used 4 h 18 min of a 5 h run.
 - A run stays in the foreground. Start it in `tmux`, or with `nohup ... &`, so that closing the terminal does not end it.
 - Everything goes under `~/ad-bench` (`--home` changes that): `runs/<arm>-<time>/` holds each run.
 
@@ -65,6 +66,16 @@ The output of `python3 bench.py summary`. For each run it gives:
 - the agent's minutes and tokens;
 - how many model turns and tool calls there were, and **how often the context was compacted**;
 - for the skill arms, what the engine recorded: items planned and finished, how often the plan was changed, and each discovery an executor reported with `done --found`.
+
+Then the output of `python3 bench.py analyze`. It reads the logs the runs already hold and starts no model. For each run it adds:
+
+- when each compaction happened, how often a file was read again, how many tool calls passed from a compaction to the next edit, and whether the agent asked the engine where it was (`status` or `next`) after a compaction;
+- how often the tests ran, and the longest stretch without a test run;
+- when each library was first and last edited;
+- the kinds of failure per library, and the private names the hidden tests looked for and did not find;
+- for a skill run, one line per plan item: how it ended, its tries and its minutes.
+
+It ends with three comparisons, test by test: the last `bare` run against the last `skill` run, against the last `fresh` run, and the last two `bare` runs against each other. The last one shows how much one arm differs from itself, which is the size a difference between arms has to beat.
 
 If a skill run looks wrong, also keep its folder `runs/<arm>-<time>/`: the trial's `artifacts/` holds the saved task, and `agent/pi/` the session logs.
 
