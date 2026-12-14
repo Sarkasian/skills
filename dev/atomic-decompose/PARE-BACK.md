@@ -435,3 +435,81 @@ An attack on sections 6 to 11 as they stood before it, by the author of the plan
 | R14 | **A stronger rule for the nights:** the new skill is compared with the 0.7.5 run of the same night as well as with bare, and nothing "stands" on one run. | 12.5 | Grown into the rule of section 10, agreed by the owner. |
 
 Left as it is, knowingly: no rollback (C6), a harder plan format for weak models (D6), and the cost in steps (B3). Each is a price of the brief, to be watched in the runs.
+
+## 13. Second red team (14 December, evening)
+
+An attack on sections 6 to 11 as they stand after the owner's answers, again by the author, so not independent. It looks mainly at what was added since section 12. Nothing above has been changed for it.
+
+### 13.1 Nothing bounds the run any more
+
+| # | Finding |
+|---|---|
+| E1 | **The necessity test is judged by the party with an interest.** The coordinator that found the work decides whether it is necessary. A model that wants to do the work calls it necessary; the script cannot tell. The maximum depth and children of R3 were replaced by the two classes, so if everything is called necessary, nothing bounds the run. The one limit left (fail, split, fail again) covers failing nodes only, not growth by challenge and reassessment. |
+| E2 | **Optional findings have nowhere to go.** The response has four headings. A node that sees work that would be nice has only `Not as expected`, which triggers a reassessment and a hold each time. |
+| E3 | **The closing step runs before the offer.** If the user then expands, the report is stale. Nothing reopens a closing node. |
+| E4 | **A necessary node may depend on an optional one.** The plan does not say this is refused. |
+
+### 13.2 The hold, the claims and the lock
+
+| # | Finding |
+|---|---|
+| F1 | **A surprise can falsify what another tranche assumes.** With the hold on one tranche, the others go on building on it. `assumes` is per node and nothing compares a surprise with the assumptions of nodes elsewhere. |
+| F2 | **A reassessment can change a node that is running.** Nothing says what happens to its response, its claims or its files. |
+| F3 | **Sister-only `depends` serialises tranches.** A node that needs one result from another tranche must wait, through its parent, for that whole tranche. That costs the throughput the brief asks for. |
+| F4 | **The look for writes outside a claim is weaker than it reads.** With two nodes running, a stray write cannot be pinned on either. Checks write files themselves (caches, build output), so every check raises it. Walking a large workspace at every `done` is slow. |
+| F5 | **A refused file becomes a reassessment.** Refusal goes to `Needs`, `Needs` triggers `reassess`, `reassess` holds the tranche. In code, where nodes share an interface file, this will be common. |
+| F6 | **Claims never expire.** Section 12 cited that leases with an expiry beat plain locks. After a crash the coordinator must notice and `release` each node; if it does not, `next` hands out nothing and does not say why. |
+| F7 | **The re-run of earlier checks grows with the square of the nodes.** On the benchmark every node of a library shares its files, so node k re-runs k-1 checks, each allowed 600 seconds. |
+| F8 | **The lock is held for one command, and `done` runs a check of up to ten minutes.** Every other sub-agent's `done` and `next` waits behind it, or the check runs outside the lock and can race a plan change. The plan does not say which. |
+
+### 13.3 Briefs and judging
+
+| # | Finding |
+|---|---|
+| G1 | **Research is still graded by its author on a host without sub-agents.** That is Pi, the benchmark and every local model. The fresh judge exists only where sub-agents exist. |
+| G2 | **The quote and source for each fact (R12) never reached the plan.** Section 6.2 does not ask for it. |
+| G3 | **Links without sizes.** A node at 131,072 tokens that follows every link can fill its context before it starts. One line per link says what a file holds, not how large it is. |
+| G4 | **Material a node reads can steer the plan.** A web page can make a node report "needs" or "not as expected"; that is now the path by which necessary work is added. The coordinator's judgement is the only defence. |
+| G5 | **An `ask` node's answer is not a four-heading response.** `done` refuses a response without the headings; the plan does not exempt the user's answer. |
+
+### 13.4 The measurement
+
+| # | Finding |
+|---|---|
+| H1 | **The two-run rule passes pure noise about one time in nine.** With two runs per arm and no real difference, both conditions of reading 2 hold in about 11% of cases in one direction (simulated, 200,000 draws). Several comparisons are planned, so one false "above the noise floor" is likely. Reading 1 is what guards against it. |
+| H2 | **A run was left out after its score was seen.** The 0.7.5 run of 13 December scored 112 after a hang, most likely in the agent's own test run. That may be the arm's behaviour and not an accident. Counted, the old skill's spread is 472 and no difference can be shown. There is no rule, written beforehand, for when a run is invalid. |
+| H3 | **The sensors have no baseline.** No bare run has snapshots, so a prediction about the curve cannot be compared with bare, and no sensor has a same-arm spread yet. A sensor that "moved" has a noise floor too. |
+| H4 | **The benchmark has no user.** An `ask` node there ends the run at `wait` with hours left. 0.7.5 grew its unattended mode for this. The owner's decision (wait, assume nothing) and the only instrument are in conflict. |
+| H5 | **Stage 2 cannot fail.** On Pi nothing of stage 2 is exercised except extra turns (split, challenge, synthesise), so the benchmark can show only that it did not hurt. By the verdict table a change with no signal comes out "unless the brief asks for it", and the brief asks for all of stage 2. Breadth, reassessment, throughput and skills still have no test. |
+| H6 | **The model's sampling settings are not recorded.** `bench.json` holds the model and the context, not the temperature or a seed. |
+
+### 13.5 Size
+
+| # | Finding |
+|---|---|
+| I1 | **The plan broke its own rule 4 before a line was written.** Since the first rewrite it gained `class`, `rank`, `closing`, `--hold`, `offer`, the look for stray writes, the fresh judge and three rules, each from discussion and none from a run. The estimate moved by 50 lines, which I do not believe. Only stage 1 has evidence. |
+| I2 | **Seven commands hide nine actions.** What the model must learn is the actions of `next`, the four headings, the classes, the claims and the hold. That will not fit 5,000 characters of `SKILL.md`, and a weak model must now write a plan with more fields than the one that already gave trouble (D6). |
+
+### 13.6 Changes this argues for
+
+| # | Change | Answers |
+|---|---|---|
+| S1 | **The user confirms growth, in bulk.** Necessary work added after the first plan is counted. When it passes a threshold (say, the size of the first plan), `next` prints `offer` with what was added and why, and waits for expand or end. No budget, but the owner sees a run that doubles. To be tested in the imaginary run-through. | E1 |
+| S2 | **A fifth heading, `Could also`,** for optional work a node saw. It never triggers a reassessment; the script parks it. | E2 |
+| S3 | **An expansion reopens the closing nodes;** a necessary node that depends on an optional one is refused. | E3, E4 |
+| S4 | **A surprise is shown beside every open node's `assumes`** at the reassessment, across the tree, so the coordinator can hold another tranche by hand. | F1 |
+| S5 | **A running node that a reassessment changes or drops finishes;** its response is kept as evidence and not counted. | F2 |
+| S6 | **Drop the look for stray writes in stage 2.** The report says claims bind only agents that ask. Add it when a run shows a stray write. | F4, I1 |
+| S7 | **A refused file makes the node wait for that one node, not a reassessment:** the script adds the dependency. | F5 |
+| S8 | **`status` and `wait` show how long each running node has been out,** and `next` says so when running nodes are all that is left. | F6 |
+| S9 | **Earlier checks re-run once per tranche, when it is quiet,** not at every `done`. The parent's check already runs there. | F7, C2 |
+| S10 | **The check runs outside the lock;** `done` takes the lock only to record, and refuses if the node was changed meanwhile. | F8 |
+| S11 | **Research results give a quote and a source per fact, and each link in a brief gives its size.** On a host without sub-agents, the report says that research was judged by its author. | G1 to G3 |
+| S12 | **An `ask` node's answer is free text.** | G5 |
+| S13 | **A rule for an invalid run, written now:** a run is left out only for a cause outside the agent that the sensors show (the endpoint down, the container killed). A hang in the agent's own command counts. The 112 is then a result of 0.7.5, and the sensors of tonight's run say whether it can happen again. | H2 |
+| S14 | **One bare run with sensors,** so the curve has a baseline. **Record temperature and seed.** | H3, H6 |
+| S15 | **On a host with no user the instruction says so, and the plan may hold no `ask` node.** That is a setting of the test, not an assumption made for a user. | H4 |
+| S16 | **Say plainly that stage 2 is built on the brief, not on evidence,** and design one test with a user, optional work and a surprise before stage 2 is called finished. | H5, I1 |
+| S17 | **Count the lines of stage 1 when it is built** and re-estimate stage 2 from that, not from this table. | I1, I2 |
+
+Left as it is, knowingly: the cost of sister-only `depends` (F3), material that steers a node (G4), and the one-in-nine false pass (H1), which reading 1 exists to catch.
