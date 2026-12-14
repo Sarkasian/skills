@@ -11,12 +11,15 @@ agent on it in a Docker container, against a model endpoint you name, with the c
   python3 bench.py run skill --base-url ... --model ... --context 64000
   python3 bench.py run fresh --base-url ... --model ... --context 64000
   python3 bench.py summary                    the summary of every run so far, to copy back
+  python3 bench.py analyze                    what the logs show beyond the score, to copy back
 
 README.md beside this file says what each arm is and what to send back.
 """
 import argparse
+import collections
 import datetime
 import glob
+import hashlib
 import http.server
 import json
 import os
@@ -25,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import urllib.parse
+import xml.etree.ElementTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.normpath(os.path.join(HERE, "..", "..", "..", "skills", "atomic-decompose"))
@@ -37,6 +41,10 @@ ARMS = ("bare", "skill", "fresh")
 BASE_IMAGE = "zli12321/lhtb-commit0-multilib-tdd:20260615"
 DOCKERFILE = """FROM {base}
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
+# Every pytest run under /app has a per-test limit, so a deadlock in the agent's tests or code fails and does
+# not hang the run (2026-12-13: one pytest deadlock used 4 h 18 min of a 5 h run). A --timeout flag still
+# wins (gate.py passes --timeout=30).
+RUN printf '[pytest]\\ntimeout = 120\\ntimeout_method = signal\\n' > /app/pytest.ini
 SHELL ["/bin/bash", "-c"]
 RUN curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.2/install.sh | env -u NODE_VERSION bash \\
     && . "$HOME/.nvm/nvm.sh" && nvm install 22 && nvm alias default 22 \\
@@ -46,7 +54,10 @@ SKILL_HOME = "~/.agents/skills/atomic-decompose"  # where Harbor puts a skill fo
 EXEC_SESSIONS = "/logs/agent/pi/exec-sessions"
 
 ALONE = ("\n## How to work\n\nNobody is available to answer questions or approve a plan. Do not stop to ask: "
-         "do the work directly and finish it.\n")
+         "do the work directly and finish it. Never leave a command able to block forever: run test suites with "
+         "a per-test timeout (pytest --timeout, or the container default), wrap anything long-running in "
+         "`timeout <seconds>`, and when writing code that waits, loops or locks, give every wait a deadline so "
+         "a bug surfaces as an error instead of a hang.\n")
 USE_SKILL = (f"\nUse the `atomic-decompose` skill for this task. It is installed at `{SKILL_HOME}/`: read its "
              "`SKILL.md` first and follow it.\n")
 USE_FRESH = ("\nRun `start` with `--mode delegate --max-parallel 1`. You have no tool that starts another agent, "
@@ -79,12 +90,13 @@ def fetch(home):
 
 def build_image(home, pi):
     """The task's image with Pi in it; built once per Pi version."""
-    tag = f"ad-bench-commit0-pi:{re.sub(r'[^A-Za-z0-9_.-]', '-', pi)}"
+    text = DOCKERFILE.format(base=BASE_IMAGE, pi=pi)
+    tag = f"ad-bench-commit0-pi:{re.sub(r'[^A-Za-z0-9_.-]', '-', pi)}-{hashlib.sha256(text.encode()).hexdigest()[:8]}"
     if subprocess.run(["docker", "image", "inspect", tag], capture_output=True).returncode != 0:
         folder = os.path.join(home, "image")
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, "Dockerfile"), "w", encoding="utf-8", newline="\n") as f:
-            f.write(DOCKERFILE.format(base=BASE_IMAGE, pi=pi))
+            f.write(text)
         print(f"building {tag} (once)", flush=True)
         sh("docker", "build", "--quiet", "-t", tag, folder)
     return tag
@@ -142,6 +154,7 @@ def cmd_run(a):
            "--ak", "skip_install=true", "--yes", "--jobs-dir", out, "--allow-environment-host", host]
     if a.max_output:
         cmd += ["--ak", f"max_output_tokens={a.max_output}"]
+    cmd += ["--artifact", "/app/mytests"]  # the agent's own tests, to compare their quality afterwards
     if a.arm != "bare":
         cmd += ["--skill", build_skill(home, a.arm, a.model), "--artifact", "/app/.atomic-decompose"]
     env = dict(os.environ)
@@ -243,13 +256,224 @@ def summary(run_dir):
             counts = [session_counts(read_jsonl(f)) for f in files]
             lines.append(f"   {label}: {len(files)} file(s), " + ", ".join(
                 f"{k} {sum(c[k] for c in counts)}" for k in ("turns", "tool_calls", "compactions")))
-    for state in sorted(glob.glob(os.path.join(trial, "artifacts", "**", "state.json"), recursive=True)):
-        if ".atomic-decompose" not in state:
-            continue
-        rec = os.path.join(os.path.dirname(state), "record.jsonl")
-        lines.append("   engine: " + json.dumps(engine_counts(
-            json.load(open(state, encoding="utf-8")), read_jsonl(rec) if os.path.isfile(rec) else [])))
+    for state, record in saved_tasks(trial):
+        lines.append("   engine: " + json.dumps(engine_counts(state, record)))
     return "\n".join(lines)
+
+
+def saved_tasks(trial):
+    """[(state, record)] of the skill's task folders among the trial's artifacts. os.walk, because the `**` of
+    glob skips a folder whose name starts with a dot, and `.atomic-decompose` does."""
+    out = []
+    for folder, _, files in sorted(os.walk(os.path.join(trial, "artifacts"))):
+        if "state.json" in files and ".atomic-decompose" in folder:
+            rec = os.path.join(folder, "record.jsonl")
+            out.append((json.load(open(os.path.join(folder, "state.json"), encoding="utf-8")),
+                        read_jsonl(rec) if os.path.isfile(rec) else []))
+    return out
+
+
+# ------------------------------------------------------------------ analyze
+
+LIBS = ("tinydb", "sortedcontainers", "cachetools")
+TEST_RUN = re.compile(r"\bpytest\b|gate\.py")
+ENGINE = re.compile(r"decompose\.py\s+([a-z]+)")
+
+
+def stamp(text):
+    try:
+        return datetime.datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def session_steps(events):
+    """[(minute, name, arguments)] in order: each tool call of the session, and `compaction` where one happened."""
+    first, out = None, []
+    for e in events:
+        at = stamp(e.get("timestamp"))
+        if at is None:
+            continue
+        first = first or at
+        minute = (at - first).total_seconds() / 60
+        if e.get("type") == "compaction":
+            out.append((minute, "compaction", {}))
+        m = e.get("message") if e.get("type") == "message" else None
+        if isinstance(m, dict) and m.get("role") == "assistant":
+            for b in m.get("content") or []:
+                if isinstance(b, dict) and b.get("type") == "toolCall":
+                    args = b.get("arguments") if isinstance(b.get("arguments"), dict) else {}
+                    out.append((minute, b.get("name"), args))
+    return out
+
+
+def where(path):
+    return next((lib for lib in LIBS if f"/{lib}/" in path), "mytests" if "mytests" in path else "other")
+
+
+def analyse_steps(steps):
+    """What the tool calls of one session show about losing and finding the thread. File changes made through
+    the shell (sed, cat > file) are not seen: only the `write` and `edit` tools are counted as edits."""
+    seen, written, since = set(), set(), None  # since: tool calls since the last compaction
+    tests, engine, libs = [], collections.Counter(), {}
+    out = collections.Counter()
+    to_edit, status_after = [], 0
+    for minute, name, args in steps:
+        if name == "compaction":
+            out["compactions"] += 1
+            since, waiting = 0, True
+            continue
+        path = str(args.get("path") or args.get("file_path") or "")
+        command = str(args.get("command") or "")
+        if since is not None:
+            since += 1
+        if name == "read":
+            out["reads"] += 1
+            if path in seen:
+                out["rereads"] += 1
+                out["rereads_within_10_calls_of_a_compaction"] += since is not None and since <= 10
+            seen.add(path)
+        elif name in ("write", "edit"):
+            out["edits"] += 1
+            if name == "write":
+                out["whole_file_rewrites"] += path in written
+                written.add(path)
+            lib = libs.setdefault(where(path), {"edits": 0, "first_min": round(minute), "last_min": 0})
+            lib["edits"] += 1
+            lib["last_min"] = round(minute)
+            if since is not None and waiting:
+                to_edit.append(since)
+                waiting = False
+        elif name == "bash":
+            if TEST_RUN.search(command):
+                tests.append(minute)
+                out["gate_runs"] += "gate.py" in command
+            for sub in ENGINE.findall(command):
+                engine[sub] += 1
+                if since is not None and since <= 5 and sub in ("status", "next") and waiting != "told":
+                    status_after += 1
+                    waiting = "told" if waiting else waiting
+    end = steps[-1][0] if steps else 0
+    marks = [0.0] + tests + [end]
+    gap = max((b - a, a) for a, b in zip(marks, marks[1:])) if steps else (0, 0)
+    to_edit.sort()
+    return {**{k: int(v) for k, v in out.items()}, "minutes": round(end), "test_runs": len(tests),
+            "longest_minutes_without_a_test_run": round(gap[0]), "that_gap_began_at_min": round(gap[1]),
+            "median_calls_from_compaction_to_next_edit": to_edit[len(to_edit) // 2] if to_edit else None,
+            "libraries": libs, "engine_commands": dict(engine),
+            "compactions_followed_by_status_or_next": status_after}
+
+
+def item_rows(state, record):
+    """One line per plan item: how it ended, how many tries, and its minutes from start to done."""
+    began, ended = {}, {}
+    for e in record:
+        at = stamp(e.get("ts"))
+        if at and e.get("event") == "item_started":
+            began.setdefault(e.get("ref"), at)
+        if at and e.get("event") in ("item_done", "item_failed", "item_unverified"):
+            ended[e.get("ref")] = at
+    rows = []
+    for it in state.get("items", []):
+        i = it.get("id")
+        took = round((ended[i] - began[i]).total_seconds() / 60) if i in began and i in ended else None
+        rows.append(f"{i} {it.get('status')} tries={it.get('tries')} min={took} files={len(it.get('files') or [])} "
+                    f"| {str(it.get('title'))[:70]}" + (f" | FOUND: {it['found'][:120]}" if it.get("found") else ""))
+    return rows
+
+
+def failures(trial):
+    """{library: {test id: first line of its failure}} from the grader's reports."""
+    out = {}
+    for lib in LIBS:
+        path = os.path.join(trial, "verifier", f"junit_{lib}.xml")
+        if not os.path.isfile(path):
+            continue
+        out[lib] = {}
+        for case in xml.etree.ElementTree.parse(path).iter("testcase"):
+            bad = next((c for c in case if c.tag in ("failure", "error")), None)
+            if bad is not None:
+                text = (bad.get("message") or bad.text or "").strip().splitlines()
+                out[lib][f"{case.get('classname')}::{case.get('name')}"] = text[0][:160] if text else ""
+    return out
+
+
+def failure_kinds(fails):
+    """What kind of failure each is: the exception's name, and for a missing private attribute its name. A test
+    that fails on a private name the documentation never gives measures recall, not the work."""
+    kinds, private = collections.Counter(), collections.Counter()
+    for why in fails.values():
+        m = re.match(r"(?:[\w.]+\.)?(\w+(?:Error|Exception|Failed))\b", why)
+        kinds[m.group(1) if m else "other"] += 1
+        p = re.search(r"has no attribute '(_\w+)'", why)
+        if p:
+            private[p.group(1)] += 1
+    return dict(kinds.most_common(6)), dict(private.most_common(8))
+
+
+def by_file(ids):
+    return dict(collections.Counter(i.split("::")[0].split(".")[-1] for i in ids).most_common(6))
+
+
+def compare(a, b):
+    """Per library: the tests only one of two runs failed, by test file, and the ones both failed."""
+    lines = [f"== compare {os.path.basename(a)} (A) with {os.path.basename(b)} (B)"]
+    fa, fb = failures(latest_trial(a) or ""), failures(latest_trial(b) or "")
+    for lib in LIBS:
+        if lib not in fa or lib not in fb:
+            lines.append(f"   {lib}: not graded in both")
+            continue
+        only_a, only_b, both = set(fa[lib]) - set(fb[lib]), set(fb[lib]) - set(fa[lib]), set(fa[lib]) & set(fb[lib])
+        same = sum(1 for t in both if fa[lib][t] == fb[lib][t])
+        lines.append(f"   {lib}: only A failed {len(only_a)} {by_file(only_a)}; only B failed {len(only_b)} "
+                     f"{by_file(only_b)}; both {len(both)} ({same} with the same first line) {by_file(both)}")
+    return "\n".join(lines)
+
+
+def latest_trial(run_dir):
+    trials = sorted(glob.glob(os.path.join(run_dir, "*", "*__*", "")))
+    return trials[-1] if trials else None
+
+
+def analyse_run(run_dir):
+    lines = [summary(run_dir)]
+    trial = latest_trial(run_dir)
+    if not trial:
+        return lines[0]
+    for path in sorted(glob.glob(os.path.join(trial, "agent", "pi", "sessions", "*.jsonl"))):
+        steps = session_steps(read_jsonl(path))
+        got = analyse_steps(steps)
+        libs = got.pop("libraries")
+        lines.append("   session: " + json.dumps(got))
+        lines.append("   compactions at min: " + " ".join(str(round(m)) for m, n, _ in steps if n == "compaction"))
+        lines.append("   edits by place (count, first to last min): " + "; ".join(
+            f"{k} {v['edits']} ({v['first_min']}-{v['last_min']})" for k, v in sorted(libs.items())))
+    for lib, fails in failures(trial).items():
+        kinds, private = failure_kinds(fails)
+        lines.append(f"   {lib} failures {len(fails)}: {kinds}" + (f"; private names missing: {private}" if private else ""))
+    for state, record in saved_tasks(trial):
+        lines.append(f"   plan: {len(state.get('requirements') or [])} requirements, mode {state.get('mode')}")
+        lines += ["     item " + row for row in item_rows(state, record)]
+    return "\n".join(lines)
+
+
+def cmd_analyze(a):
+    home = os.path.abspath(os.path.expanduser(a.home))
+    runs = a.runs or sorted(glob.glob(os.path.join(home, "runs", "*")))
+    if not runs:
+        sys.exit(f"no run under {home}/runs yet")
+    print("\n".join(analyse_run(r) for r in runs))
+    pair = [next((r for r in reversed(runs) if os.path.basename(r).startswith(arm)), None) for arm in ("bare", "skill")]
+    for other in ("fresh",):
+        last = next((r for r in reversed(runs) if os.path.basename(r).startswith(other)), None)
+        if pair[0] and last:
+            print(compare(pair[0], last))
+    if all(pair):
+        print(compare(*pair))
+    bares = [r for r in runs if os.path.basename(r).startswith("bare")]
+    if len(bares) > 1:  # two runs of the same arm: how much one arm differs from itself
+        print(compare(bares[-2], bares[-1]))
+    return 0
 
 
 def cmd_summary(a):
@@ -271,7 +495,29 @@ def cmd_check(a):
     got = engine_counts(state, [{"event": "plan_changed"}, {"event": "item_done"}])
     assert got == {"items": 2, "done": 1, "status": "complete", "runs": 2, "plan_changes": 1, "found": ["f"]}, got
     assert minutes({"started_at": "2026-01-01T00:00:00Z", "finished_at": "2026-01-01T00:30:00Z"}) == 30.0
-    print("self-check: the summary counts hold")
+    t0 = "2026-01-01T00:%02d:00Z"
+    call = lambda n, name, **args: {"type": "message", "timestamp": t0 % n, "message": {  # noqa: E731
+        "role": "assistant", "content": [{"type": "toolCall", "name": name, "arguments": args}]}}
+    lib = "/app/libs/tinydb/tinydb/table.py"
+    log = [call(0, "read", path=lib), call(1, "write", path=lib, content=""), call(2, "bash", command="pytest -q"),
+           {"type": "compaction", "timestamp": t0 % 20},
+           call(21, "bash", command="python3 x/decompose.py status --task t"), call(22, "read", path=lib),
+           call(23, "write", path=lib, content=""), call(30, "bash", command="python /app/gate.py")]
+    got = analyse_steps(session_steps(log))
+    want = {"compactions": 1, "reads": 2, "rereads": 1, "rereads_within_10_calls_of_a_compaction": 1, "edits": 2,
+            "whole_file_rewrites": 1, "gate_runs": 1, "minutes": 30, "test_runs": 2,
+            "longest_minutes_without_a_test_run": 28, "that_gap_began_at_min": 2,
+            "median_calls_from_compaction_to_next_edit": 3, "engine_commands": {"status": 1},
+            "compactions_followed_by_status_or_next": 1,
+            "libraries": {"tinydb": {"edits": 2, "first_min": 1, "last_min": 23}}}
+    assert got == want, got
+    rows = item_rows({"items": [{"id": "1", "status": "done", "tries": 0, "title": "A", "files": ["a"], "found": "x"}]},
+                     [{"ts": "2026-01-01T00:00:00+00:00", "event": "item_started", "ref": "1"},
+                      {"ts": "2026-01-01T00:07:00+00:00", "event": "item_done", "ref": "1"}])
+    assert rows == ["1 done tries=0 min=7 files=1 | A | FOUND: x"], rows
+    assert failure_kinds({"a": "AttributeError: 'T' object has no attribute '_query_cache'", "b": "assert 1 == 2"}) \
+        == ({"AttributeError": 1, "other": 1}, {"_query_cache": 1})
+    print("self-check: the summary and analysis counts hold")
     missing = lacking()
     print("\n".join(missing) if missing else "git, docker and uvx are here")
     return 1 if missing else 0
@@ -355,6 +601,9 @@ def main():
     s = sub.add_parser("summary", help="the summary of every run, or of one run folder")
     s.add_argument("run", nargs="?")
     s.set_defaults(fn=cmd_summary)
+    z = sub.add_parser("analyze", help="what the logs of each run show beyond its score, to copy back")
+    z.add_argument("runs", nargs="*", help="run folders (default: every run)")
+    z.set_defaults(fn=cmd_analyze)
     a = p.parse_args()
     return a.fn(a)
 
