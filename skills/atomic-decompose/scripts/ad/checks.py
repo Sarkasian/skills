@@ -83,7 +83,9 @@ def check_syntax(command):
 
 def resolved(task, command):
     """The command as it runs: `{checks}` is the task's own folder of check scripts, `<task>/checks`."""
-    return command.replace("{checks}", shlex.quote(os.path.join(task.dir, "checks")))
+    folder = os.path.join(task.dir, "checks")
+    # cmd.exe does not know single quotes, which is what shlex.quote writes
+    return command.replace("{checks}", subprocess.list2cmdline([folder]) if os.name == "nt" else shlex.quote(folder))
 
 
 def run_checks(task, commands, cwd, stem, timeout):
