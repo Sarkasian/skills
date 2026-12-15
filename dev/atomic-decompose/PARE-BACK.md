@@ -572,3 +572,41 @@ Each is a small workspace, one instruction and a grader that reads the skill's s
 | Optional work | The workspace holds tempting work outside the request. | That work is parked below the threshold, its files are untouched, and the offer is printed. |
 | Refresh | The agent is stopped half way and started again with "carry on". | No finished node is done again. |
 | Parallel | Two independent nodes, with Pi's sub-agent extension loaded. | Two processes overlap in time and change disjoint files. |
+
+## 14. Imaginary run-through of the necessity score (16 December)
+
+The rule as agreed: work added after the first plan gets a score from 1 to 10 with a reason; it joins the plan at or above the threshold and is parked below it; the threshold goes from 5 to 8, a step per half the first plan's size in added nodes or per hour, whichever comes sooner; at the end the parked list is offered. Each scenario below is walked through that rule by thought alone. No model was run.
+
+| # | Scenario | What the rule does | Gap |
+|---|---|---|---|
+| 1 | Hour 4, threshold 8. A node finds that the first plan forgot something the request names ("and update the docs"). | The agent must score it 8 or more. Nothing tells it that "named in the request" is the top of the scale. | The scale needs anchors tied to the request, not to a feeling of importance. |
+| 2 | Hour 4. A node fails twice and is split into three children. | Read literally the children are added work. Scored below 8 they are parked, and their parent can never finish. | A split is the same work in smaller pieces, not new work. |
+| 3 | The first plan is five nodes, each to be split later (breadth first, then deeper). | Half the first plan is 2.5 nodes. The first branch's ordinary split takes the threshold to 8 within minutes. | The same as 2, and the rate cannot hang on the size of the first plan. |
+| 4 | A branch is split at hour 4 and challenged: "what is missing from this split?" | A gap found there meets a threshold of 8; the same gap in the first branch met 5. | Late branches are covered less thoroughly than early ones. A price of a threshold that rises with time. |
+| 5 | Research. A fourth candidate turns up that the request did not name. Score 7. | At minute 20 it is evaluated. At hour 4 it is parked, the recommendation is written without it, and the offer names it with its score. | None. This is the rule working as meant. |
+| 6 | The run waits eight hours overnight for an answer. | The clock runs. In the morning the threshold is 8 though little work is done. | The clock must count working time, not waiting. |
+| 7 | The agent scores everything 9. | The threshold does nothing. | Judgement, as the owner said. A score that passes can at least be made to name what it serves. |
+| 8 | The agent scores real gaps 4 to finish early. | They are parked and shown at the offer. With no user (the benchmark) they are lost. | Judgement. The count of parked work is a sensor. |
+| 9 | Work parked at score 4 turns out later to be needed by a node of the plan. | Nothing lets parked work be scored again. | Parked work must be open to a new score at a reassessment, against the threshold of that moment. |
+| 10 | The user's answer to a question adds work, or the user expands at the offer. | Unclear whether it is scored. | What the user asks for is never scored. |
+| 11 | No user, and assume-and-flag is on. The run reaches the offer. | Unclear. | An assumption never expands the work: the run ends and reports the list. |
+| 12 | Each response lists six things under `Could also`. | The coordinator scores six items after every node. | Score them in one batch per tranche. |
+| 13 | A later node broke an earlier one; repair work is needed. | Read literally the repair is added work. | A repair restores finished work. Not new work. |
+| 14 | The agent learns the rule and puts everything it can think of into the first plan, which is not scored. | All of it is done. | The first plan is a free pass. |
+| 15 | One reassessment adds ten nodes. | Unclear whether the threshold rises in the middle of the batch. | A batch is judged at the threshold in force when it is handed in. |
+| 16 | The user sets start and stop to 10. | Nothing is ever added; splits and repairs must still work. | Holds once 2 and 13 are fixed. |
+
+### Changes this argues for
+
+| # | Change | Scenarios |
+|---|---|---|
+| N1 | **Only work that widens the scope is scored and counted.** A split, a second try and a repair are not. | 2, 3, 13, 16 |
+| N2 | **The threshold steps after a fixed number of additions** (default 5, set by the user), not after a share of the first plan. | 3 |
+| N3 | **The clock counts time in which nodes were running.** | 6 |
+| N4 | **The first plan is scored too,** against the starting threshold. This changes what the owner agreed on 15 December. | 14 |
+| N5 | **Anchors tied to the request:** 10, the request names it or cannot be answered without it; 8, a stated check cannot pass without it; 5, the answer is better with it; 2, pleasant. A score at or above the threshold names the line of the request, the check or the parent it serves. | 1, 7 |
+| N6 | **Parked work can be scored again at a reassessment,** against the threshold of that moment. | 9 |
+| N7 | **What the user asks for is not scored. An assumption never expands the work.** | 10, 11 |
+| N8 | **`Could also` is scored once per tranche; a batch meets the threshold in force when it is handed in.** | 12, 15 |
+
+Left as it is, knowingly: late branches are covered less than early ones (4), and a score is a judgement that can be too high or too low (7, 8).
