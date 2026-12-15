@@ -193,7 +193,7 @@ Where the host has sub-agents, the challenge of a tranche and the judging of a r
 
 | Command | What it does |
 |---|---|
-| `start --root <folder> --plan <file>` | Checks the plan and creates the task. Options for the user, each with a default: `--hours N`, a limit (none); `--necessity START:STOP` and `--raise-every NODES,HOURS`, the threshold and how fast it rises (6.4, rule 9); `--hold run`, a reassessment holds the whole run (only what it concerns); `--recheck each`, earlier checks run again at every `done` (once per tranche); `--judge off|tranche|node`, how often a fresh agent judges (proposed default: tranche); `--assume`, a question nobody can answer is assumed, recorded and reported (off). |
+| `start --root <folder> --plan <file>` | Checks the plan and creates the task. Options for the user, each with a default: `--hours N`, a limit (none); `--necessity START:STOP` and `--raise-every NODES,HOURS`, the threshold and how fast it rises (6.4, rule 9); `--hold run`, a reassessment holds the whole run (only what it concerns); `--recheck each`, earlier checks run again at every `done` (once per tranche); `--judge off|tranche|node`, how often a fresh agent judges (once per tranche); `--assume`, a question nobody can answer is assumed, recorded and reported (off). |
 | `next [--take N]` | Hands out up to N things that are ready (default 1) and prints what to do with each. |
 | `done <id> --response <file>` | Takes a node's response, runs its check, records the result and frees its files. For an `ask` node the response is the user's answer. |
 | `plan [--stands]` | Applies a change: the children of one node, new nodes, nodes changed or dropped. A split is given as the children of that node, so the model never rewrites the tree. `--stands` says the plan was looked at and holds. |
@@ -218,14 +218,14 @@ What `next` can print:
 ### 6.4 The rules the script enforces
 
 1. **Order.** A node is handed out only when everything it depends on is done.
-2. **Claims, held by the script.** A node's `files` are claimed when it is handed out and released when it is done or released. No node that claims a held file is handed out. A running node that needs one more file gets it, or waits for the node that holds it (`claim`). The script cannot stop a write, so at `done` it compares the files that changed with the claim (file times against the hand-out time; no git needed) and records a write outside the claim, which goes to `reassess` and into the report. (Open: section 13 argues to leave this look out until a run shows a stray write.)
+2. **Claims, held by the script.** A node's `files` are claimed when it is handed out and released when it is done or released. No node that claims a held file is handed out. A running node that needs one more file gets it, or waits for the node that holds it (`claim`). The script cannot stop a write and does not look for one; the report says that claims bind only agents that ask. A look for stray writes is added when a run shows one.
 3. **A check before done.** `done` runs `check_cmd` with a time limit. A node with `check` points is accepted on its response and judged by the coordinator.
 4. **A later node must not break an earlier one.** When the nodes of a tranche are all done, the check of each node whose files a later node changed runs once more, and then the parent's check. A failure goes to `reassess` with the nodes that changed the file since. With `--recheck each` this happens at every `done` instead: a break is found at once, at the price of many more check runs when nodes share files.
 5. **Fail, then split, then the user.** A node that fails its check may try once more. After the second failure it goes to `reassess` with the log, to be split, given up with a reason, or have its check ruled wrong. If it is split and its children fail in the same way, it goes to the user as a question. That is the one limit on depth; there is no other budget.
 6. **Challenge once per tranche**, before any of its nodes starts. What a challenge adds is not challenged again.
 7. **Reassess before going on; the hold follows the assumption.** A response that cites a numbered assumption as contradicted holds every open node that carries that assumption, wherever it is in the tree, until `plan` has run. A surprise that cites none holds its own tranche. The rest goes on. With `--hold run` the whole run is held.
 8. **Waiting on the user blocks only what depends on the answer.** Nothing is assumed on the user's behalf.
-9. **The necessity threshold rises.** Work added after the first plan needs a score at or above the threshold; the first plan is not scored. The threshold starts at START and rises one step at a time to STOP, a step each time NODES more nodes have been added or HOURS more hours have passed, whichever comes sooner. Proposed defaults: 5 to 8, a step per half the size of the first plan or per hour. Work below the threshold is parked and never handed out. When nothing at or above it is open, the closing steps run, and then `next` prints `offer`. A node that the plan needs may not depend on parked work.
+9. **The necessity threshold rises.** Work added after the first plan needs a score at or above the threshold; the first plan is not scored. The threshold starts at START and rises one step at a time to STOP, a step each time NODES more nodes have been added or HOURS more hours have passed, whichever comes sooner. Defaults: 5 to 8, a step per half the size of the first plan or per hour. Work below the threshold is parked and never handed out. When nothing at or above it is open, the closing steps run, and then `next` prints `offer`. A node that the plan needs may not depend on parked work.
 10. **`depends` names sisters only.** A node depends on nodes of its own tranche; what it needs from elsewhere comes through its parent.
 
 ### 6.5 State, and recovery from a crash
@@ -549,14 +549,16 @@ Sections 6 to 11 have been rewritten for what is settled here; what is open is m
 - Earlier checks run again once per tranche by default; the user can choose every `done`.
 - The threshold rises by nodes added or by time, whichever comes sooner.
 
-**Open**
+**Agreed by the owner the same evening; nothing is open**
 
-- The defaults of the threshold (proposed: 5 to 8, a step per half the first plan's size or per hour).
-- How often the judge runs (proposed: once per tranche).
+- The threshold's defaults: 5 rising to 8, a step per half the first plan's size in added nodes or per hour. The first plan is not scored.
+- The judge runs once per tranche by default.
 - The list of probes below.
-- Whether the look for writes outside a claim stays (S6), and one bare run with sensors (S14).
+- The look for writes outside a claim is left out until a run shows a stray write (S6).
+- One bare run with sensors (S14).
+- **Bare is a fixed baseline.** It is not run again with each version of the skill. It is run again only when something it depends on changes: the model or its settings, the context, the Pi version, the task or its instruction, the machine. Each run's `bench.json` records these, so two runs can be compared before their scores are. The same holds for 0.7.5.
 
-**Short tests (behaviour probes), proposed**
+**Short tests (behaviour probes)**
 
 Each is a small workspace, one instruction and a grader that reads the skill's state folder and the session log. No model grades anything. A probe is run three times and reports how many times it passed, because the behaviour is a matter of chance. They run on the owner's model; the graders are tested here for free against the stand-in model. They need the new skill's state format, so they are built with it.
 
