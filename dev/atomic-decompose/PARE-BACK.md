@@ -160,7 +160,7 @@ A skill that any agent can load: a short `SKILL.md`, one reference file with wor
 - **`assumes`** is what the task takes for granted. Assumptions are numbered. One that several nodes share is written once, on the parent or at the top, and every node below carries it. The node reports against them by number.
 - **A check**: `check_cmd` (a command that fails while the work is missing or wrong) or `check` (the points a result is judged by, for research and writing). Every `do` node has one or the other.
 - **`files`** lists the files a node may change. A node without it changes none. Nodes that run at the same time own disjoint files.
-- **`necessity`** is a score from 1 to 10 that the coordinator gives to work found after the first plan, with its reason (10: the request cannot be answered without it; 5: it makes the answer better; 1: pleasant to have). Work at or above the threshold joins the plan. Work below it is parked, ranked by its score, and never handed out until the user says so. The threshold rises as the run goes on (6.4, rule 9). What is necessary stays a judgement; this makes it recorded and harder to pass over time. To be hardened by an imaginary run-through on made-up scenarios before it is built.
+- **`necessity`** is a score from 1 to 10 with its reason, given by the coordinator to every node of the first plan and to every piece of work that widens the scope later. The anchors: 10, the request names it or cannot be answered without it; 8, a stated check cannot pass without it; 5, the answer is better with it; 2, pleasant to have. A score at or above the threshold names the line of the request, the check or the parent it serves. Work at or above the threshold joins the plan. Work below it is parked, ranked by its score, and never handed out until the user says so. A split, a second try and a repair are the same work, not new work: they are not scored. What the user asks for is not scored. The threshold rises as the run goes on (6.4, rule 9). What is necessary stays a judgement; this makes it recorded and harder to pass over time. Tested by the imaginary run-through of section 14.
 - **`closing: true`** marks a closing step, a report for example. It is handed out only when no other necessary node is open.
 - **`skill`** names a skill the node's agent follows. **`methods`**, at the top, names the skills that shape the decomposition.
 
@@ -225,7 +225,7 @@ What `next` can print:
 6. **Challenge once per tranche**, before any of its nodes starts. What a challenge adds is not challenged again.
 7. **Reassess before going on; the hold follows the assumption.** A response that cites a numbered assumption as contradicted holds every open node that carries that assumption, wherever it is in the tree, until `plan` has run. A surprise that cites none holds its own tranche. The rest goes on. With `--hold run` the whole run is held.
 8. **Waiting on the user blocks only what depends on the answer.** Nothing is assumed on the user's behalf.
-9. **The necessity threshold rises.** Work added after the first plan needs a score at or above the threshold; the first plan is not scored. The threshold starts at START and rises one step at a time to STOP, a step each time NODES more nodes have been added or HOURS more hours have passed, whichever comes sooner. Defaults: 5 to 8, a step per half the size of the first plan or per hour. Work below the threshold is parked and never handed out. When nothing at or above it is open, the closing steps run, and then `next` prints `offer`. A node that the plan needs may not depend on parked work.
+9. **The necessity threshold rises.** The first plan is scored against START. The threshold then rises one step at a time to STOP, a step each time NODES more pieces of scope have been added or HOURS more hours of work have passed, whichever comes sooner. The clock counts time in which nodes were running, not time spent waiting. Defaults: 5 to 8, a step per 5 additions or per hour. A batch of additions meets the threshold in force when it is handed in. `Could also` items are scored once per tranche. Work below the threshold is parked and never handed out; it can be scored again at a reassessment, against the threshold of that moment. When nothing at or above the threshold is open, the closing steps run, and then `next` prints `offer`. With `--assume` and nobody to answer, the offer is never taken: the run ends and reports the list. A node that the plan needs may not depend on parked work.
 10. **`depends` names sisters only.** A node depends on nodes of its own tranche; what it needs from elsewhere comes through its parent.
 
 ### 6.5 State, and recovery from a crash
@@ -551,7 +551,7 @@ Sections 6 to 11 have been rewritten for what is settled here; what is open is m
 
 **Agreed by the owner the same evening; nothing is open**
 
-- The threshold's defaults: 5 rising to 8, a step per half the first plan's size in added nodes or per hour. The first plan is not scored.
+- The threshold's defaults: 5 rising to 8. (The rate and the scoring of the first plan were changed by section 14.)
 - The judge runs once per tranche by default.
 - The list of probes below.
 - The look for writes outside a claim is left out until a run shows a stray write (S6).
@@ -597,6 +597,8 @@ The rule as agreed: work added after the first plan gets a score from 1 to 10 wi
 | 16 | The user sets start and stop to 10. | Nothing is ever added; splits and repairs must still work. | Holds once 2 and 13 are fixed. |
 
 ### Changes this argues for
+
+All eight were agreed by the owner on 16 December and are in sections 6.1 and 6.4.
 
 | # | Change | Scenarios |
 |---|---|---|
