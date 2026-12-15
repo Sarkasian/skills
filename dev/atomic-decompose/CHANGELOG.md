@@ -2,6 +2,30 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.8.0 (2026-12-16)
+
+Not tagged. The skill written new against `DESIGN.md`: stage 1 of the plan in `PARE-BACK.md` section 9, the flat core. 0.7.5 is kept under the local tag `atomic-decompose-v0.7.5`.
+
+Tested: the selftest (new, 380 lines, plays whole tasks through the script) and the linter, on Linux with Python 3.12; the script was run by hand inside the benchmark's image (Python 3.11). No agent has run it.
+
+### Changed
+
+- **One script of 557 lines with five commands** (`start`, `next`, `done`, `status`, `plan`) in place of 3,144 lines and 16 commands. `SKILL.md` has 4790 characters and there are no reference files.
+- **The script never changes a workspace file.** No commits, worktrees, restores or guards. It writes its own task folder and runs checks.
+- **A plan is a flat list of nodes**, each with a goal and a check (`check_cmd`, or `check` points for research and writing), and optional `depends`, `files`, `assumes` and `skill`.
+- **A node gives back a response file with four headings:** `Result`, `Evidence`, `Not as expected`, `Needs`. What the last two report is shown by `done` and `status` until the plan has been looked at.
+- **Two tries, then the plan changes.** A node that fails its check twice is not handed out again; `next` asks for it to be split, corrected, removed or given up.
+- **The plan changes by editing `plan.json` and running `plan`.** Done nodes stay. A changed check is recorded and named in the report.
+- The benchmark reads the new saved state as well as the old. Its `fresh` arm is for 0.7.5 only.
+
+### Removed
+
+Everything else of 0.7.5: see the table in `PARE-BACK.md` section 7. Not yet built (stage 2): the tree (`split`, `challenge`, `synthesise`), `ask` nodes and waiting, the necessity score, claims and parallel nodes, method skills, the fresh judge.
+
+### Known gaps
+
+- `evals/`, `report.py`, `reply_hook.py` and `HOW-IT-WORKS.md` in this folder describe 0.7.5 and have not been brought up to date.
+
 ## 0.7.5 (2026-12-09)
 
 Not tagged. The plan is looked at again after any item that reports a discovery, not only after a survey.

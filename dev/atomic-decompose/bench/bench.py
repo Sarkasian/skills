@@ -225,6 +225,9 @@ def watch(out, image, stop, snap_minutes):
 
 def cmd_run(a):
     home = os.path.abspath(os.path.expanduser(a.home))
+    if a.arm == "fresh" and not os.path.isdir(os.path.join(SKILL, "scripts", "ad")):
+        sys.exit("the `fresh` arm is for skill 0.7.5, which hands items to executors; this checkout's skill "
+                 f"({skill_version()}) does not. Run `skill`, or check out the tag atomic-decompose-v0.7.5")
     os.makedirs(home, exist_ok=True)
     missing = lacking()
     if missing:
@@ -313,6 +316,14 @@ def session_counts(events):
 
 def engine_counts(state, record):
     """What the skill's saved task shows: the plan's size, what finished, and how often the plan was changed."""
+    if isinstance(state.get("nodes"), dict):  # 0.8 and later: nodes and a log
+        count = collections.Counter(n.get("state") for n in state["nodes"].values())
+        events = collections.Counter(e.get("event") for e in record)
+        return {"nodes": len(state["nodes"]), **{k: v for k, v in count.items() if k},
+                "first_plan": next((e.get("nodes") for e in record if e.get("event") == "started"), None),
+                "failed_checks": events["check_failed"] + events["node_failed"], "plan_changes": events["plan_changed"],
+                "plan_stands": events["plan_stands"], "reports": events["report"],
+                "responses_that_reported": sum(1 for e in record if e.get("event") == "node_done" and e.get("reported"))}
     items = [it for it in state.get("items", []) if it.get("status") != "dropped"]
     return {"items": len(items), "done": sum(1 for it in items if it.get("status") == "done"),
             "status": state.get("status"), "runs": len(state.get("runs", [])),
@@ -373,7 +384,8 @@ def saved_tasks(trial):
     out = []
     for folder, _, files in sorted(os.walk(os.path.join(trial, "artifacts"))):
         if "state.json" in files and ".atomic-decompose" in folder:
-            rec = os.path.join(folder, "record.jsonl")
+            rec = next((p for p in (os.path.join(folder, "log.jsonl"), os.path.join(folder, "record.jsonl"))
+                        if os.path.isfile(p)), "")
             out.append((json.load(open(os.path.join(folder, "state.json"), encoding="utf-8")),
                         read_jsonl(rec) if os.path.isfile(rec) else []))
     return out
@@ -473,6 +485,19 @@ def analyse_steps(steps):
 def item_rows(state, record):
     """One line per plan item: how it ended, how many tries, and its minutes from start to done."""
     began, ended = {}, {}
+    if isinstance(state.get("nodes"), dict):  # 0.8 and later
+        for e in record:
+            at = stamp(e.get("ts"))
+            if at and e.get("event") == "node_handed":
+                began.setdefault(e.get("node"), at)
+            if at and e.get("event") in ("node_done", "node_failed"):
+                ended[e.get("node")] = at
+        titles = {n.get("id"): n for n in (state.get("plan") or {}).get("nodes") or []}
+        return [f"{i} {n.get('state')} tries={n.get('tries')} "
+                f"min={round((ended[i] - began[i]).total_seconds() / 60) if i in began and i in ended else None} "
+                f"check={'command' if titles.get(i, {}).get('check_cmd') else 'points'} "
+                f"| {str(titles.get(i, {}).get('title'))[:70]}" + (f" | REPORTED: {sorted(n['reported'])}" if n.get("reported") else "")
+                for i, n in state["nodes"].items()]
     for e in record:
         at = stamp(e.get("ts"))
         if at and e.get("event") == "item_started":
@@ -842,7 +867,8 @@ def analyse_run(run_dir):
         kinds, private = failure_kinds(fails)
         lines.append(f"   {lib} failures {len(fails)}: {kinds}" + (f"; private names missing: {private}" if private else ""))
     for state, record in saved_tasks(trial):
-        lines.append(f"   plan: {len(state.get('requirements') or [])} requirements, mode {state.get('mode')}")
+        if not isinstance(state.get("nodes"), dict):
+            lines.append(f"   plan: {len(state.get('requirements') or [])} requirements, mode {state.get('mode')}")
         lines.append("   engine events: " + json.dumps(dict(collections.Counter(e.get("event") for e in record).most_common())))
         lines += ["     item " + row for row in item_rows(state, record)]
     return "\n".join(lines)
@@ -925,6 +951,16 @@ def cmd_check(a):
     assert thin(list(range(10)), 4) == [0, 2, 5, 9]
     assert by_test_file({"tinydb::tests.test_tables::test_a": True, "tinydb::tests.test_tables::test_b": False}) == \
         {"tinydb": "test_tables 1/2"}
+    new = {"plan": {"nodes": [{"id": "1", "title": "A", "check_cmd": "true"}, {"id": "2", "title": "B", "check": ["p"]}]},
+           "nodes": {"1": {"state": "done", "tries": 1, "reported": {"Needs": True}}, "2": {"state": "given_up", "tries": 2}}}
+    log = [{"ts": t0 % 0, "event": "started", "nodes": 2}, {"ts": t0 % 0, "event": "node_handed", "node": "1"},
+           {"ts": t0 % 1, "event": "check_failed", "node": "1"},
+           {"ts": t0 % 3, "event": "node_done", "node": "1", "reported": ["Needs"]}, {"ts": t0 % 4, "event": "plan_changed"}]
+    got = engine_counts(new, log)
+    assert (got["nodes"], got["done"], got["given_up"], got["failed_checks"], got["plan_changes"], got["responses_that_reported"]) \
+        == (2, 1, 1, 1, 1, 1), got
+    rows = item_rows(new, log)
+    assert rows[0] == "1 done tries=1 min=3 check=command | A | REPORTED: ['Needs']" and "check=points" in rows[1], rows
     print("self-check: the summary and analysis counts hold")
     missing = lacking()
     print("\n".join(missing) if missing else "git, docker and uvx are here")
@@ -962,7 +998,8 @@ class Mock(http.server.BaseHTTPRequestHandler):
         if "BENCH-PING" in last_user:
             delta["content"] = "mock executor: pong"
         elif shell and not any(m.get("role") == "tool" for m in msgs):
-            command = f"ls {SKILL_HOME}; sh {SKILL_HOME}/bench-exec.sh BENCH-PING"
+            command = (f"ls {SKILL_HOME}; if [ -f {SKILL_HOME}/bench-exec.sh ]; then sh {SKILL_HOME}/bench-exec.sh "
+                       f"BENCH-PING; else python3 {SKILL_HOME}/scripts/decompose.py --help; fi")
             delta, why = {"role": "assistant", "content": None, "tool_calls": [{
                 "index": 0, "id": "call_1", "type": "function",
                 "function": {"name": shell, "arguments": json.dumps({"command": command})}}]}, "tool_calls"

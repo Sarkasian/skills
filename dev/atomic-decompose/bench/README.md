@@ -18,7 +18,7 @@ Reference scores from a hosted model with a context of about one million tokens 
 | `skill` | The agent is told to use the skill and does every item itself, in one session. The plan and its state are on disk, so they survive a compaction. |
 | `fresh` | The agent is told to use the skill and to give each item to a fresh agent with an empty context (`bench-exec.sh`, a second Pi process). Experimental: the plumbing is tested, but no model has run it. |
 
-Run `bare` and `skill` first. `fresh` is the arm closest to how the skill is meant to work at a small context.
+`fresh` works only with skill 0.7.5 (check out the tag `atomic-decompose-v0.7.5`); from 0.8.0 the command refuses it. Run `bare` and `skill` first. `fresh` is the arm closest to how the skill is meant to work at a small context.
 
 ## What you need
 

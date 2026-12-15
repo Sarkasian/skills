@@ -1,67 +1,69 @@
 ---
 name: atomic-decompose
-description: "Runs work too large for one pass as small checked items from saved state, asking its open questions once. Use when the work has many items that each need judgement, will span sessions, or the user asks to plan, check or track it item by item; or to resume .atomic-decompose/. Not for a job that fits one pass, even over many files, or one edit, fix, fact, command, explanation or summary."
+description: "Carries work too large for one pass through as a plan of small checked tasks saved on disk, so nothing is skipped and the work survives a context refresh. Use when work has many parts that each need judgement, will outlast one context, or is to be planned, checked or tracked part by part; or to resume .atomic-decompose/. Not for a job that fits one pass, or one edit, fix, fact or summary."
 license: MIT
 metadata:
-  version: 0.7.5
+  version: 0.8.0
 ---
 # Atomic Decompose
 
-You plan and ask; the script runs the work. `ad` is `python3 <dir>/scripts/decompose.py` (`<dir>` is this file's folder), and `<T>` is the task folder `start` prints. Every command prints JSON with a `next` field: do what it says. On `ERROR [code]`, do its `next:` line; if that is not enough, read that code's section in `references/recovery.md`.
+You split the work into small tasks and judge the results. The script keeps the plan on disk, hands out one task at a time, runs each task's check and remembers every result. `ad` is `python3 <dir>/scripts/decompose.py`, where `<dir>` is this file's folder. The script never changes your files.
 
-**Nobody to answer** (the request says the run is unattended or non-interactive, or you cannot ask the user): read `references/unattended.md` before `start`.
+If the request is one task you can do and check in one sitting, do it directly without this skill.
 
 ## Continuing a task
 
-After compaction, or in a new session with a folder under `<workspace>/.atomic-decompose/`, run `ad status --task <T>` and do its `next`. For several folders, or a request the saved task does not cover (new work, never answered by "complete"), read `references/continuing.md`. If the user says this method should not have engaged, run `ad log wrong_engagement --task <T>`.
+After a context refresh, or in a new session where `<workspace>/.atomic-decompose/` exists: run `ad status` in the workspace, then `ad next`. Do not plan again and do not redo a node that is done.
 
-## 1. Plan file
+## 1. Write the plan
 
-The plan is a JSON file for `ad start`, not the host's plan mode: never call `switchMode` or `createPlan`, and confirm nothing with the user before `start`. Read only what the plan needs. Do these six steps in order, then write the file in a temp folder outside the workspace:
-
-1. **Question.** `question`: the one question the finished work answers with yes.
-2. **Requirements.** `requirements`, numbered R1, R2 and so on: one per separate ask, including each thing to leave alone and each thing the user wants to be told.
-3. **Parts.** Split the answer along ONE dimension (by deliverable, by sub-question, by source group or by step), never a mix, and start each item's `title` with its part.
-4. **Items.** Split each part until every item is atomic: one deliverable; a `goal` that can be read alone (it is all the executor gets: write in the facts you looked up, or name the sources to read); a check that fails while the work is missing or wrong; small enough for one executor in one sitting (a few files to change, a dozen documents to read).
-5. **Test the split.** No two items do the same work. Every requirement has an item that `covers` it, and every item a requirement. `depends` names the items whose result an item needs.
-6. **Last item.** When the result is one document or one release, a last item assembles it and `depends` on the parts.
+Read only what the plan needs. Then write a JSON file:
 
 ```json
-{"question": "Is release 2.4 done, api/v1/ untouched, the changelog written?",
- "requirements": ["CSV export", "retry on timeout", "remove --legacy", "leave api/v1/ alone", "changelog", "tell me what was skipped"],
- "protect": ["api/v1/"],
- "check_cmd": "pytest -q",
- "items": [
-  {"title": "Export: to_csv", "covers": ["R1"], "files": ["app/export.py", "tests/test_export.py"],
-   "goal": "Add to_csv(rows, path): header from the keys of rows[0], None as '', no rows: no file. Tests: class ToCsv.",
-   "check_cmd": "pytest -q tests/test_export.py"},
-  {"title": "Client: retry", "covers": ["R2"], "files": ["app/client.py"], "goal": "...", "check_cmd": "..."},
-  {"title": "CLI: remove --legacy", "covers": ["R3"], "files": ["app/cli.py"], "goal": "...",
-   "check_cmd": "pytest -q && ! grep -rn -e --legacy app"},
-  {"title": "Release: changelog", "covers": ["R4", "R5", "R6"], "files": ["CHANGELOG.md"], "depends": ["1", "2", "3"],
-   "goal": "...", "check_cmd": "grep -q to_csv CHANGELOG.md"}]}
+{"question": "Does the invoice service send reminders, with tests?",
+ "nodes": [
+  {"id": "1", "title": "Reminder: the due-date rule",
+   "goal": "In billing/reminder.py write due(invoice, today): true when the invoice is unpaid and 7 or more days late.",
+   "files": ["billing/reminder.py", "tests/test_reminder.py"],
+   "check_cmd": "python3 -m pytest tests/test_reminder.py -q --timeout=60"},
+  {"id": "2", "title": "Reminder: which wording to use",
+   "goal": "Read docs/tone.md and say which of its three templates fits a late invoice, and why.",
+   "check": ["names one template", "gives the sentence of docs/tone.md it rests on"]},
+  {"id": "3", "title": "Reminder: the email", "depends": ["1", "2"],
+   "goal": "...", "check_cmd": "python3 -m pytest tests/test_email.py -q --timeout=60"}]}
 ```
 
-- **Read first:** `references/build-plan.md` for more than five asks; `references/research-plan.md` and `references/research-items.md` for research or a read-only item; `references/planning.md` for a survey, a check for work that is not code, or shared files.
-- **Too large to read:** list and size it with a command (`ls`, `wc`, `head` of a few files), never read it to plan. Item 1 is a survey with `"extend_plan": true`: after it the script has you plan the rest.
-- **`files`**: every file the item may change. Each such item has a **`check_cmd`**: the repository's own tests, narrowed to the item, and a search where no test would fail (item 3). The top-level `check_cmd` checks the whole task.
-- **`questions`**: only what neither the request nor the workspace answers and whose answer changes the result, each with the `default` you would act on. A fact the result must hold that no file gives is a question: never leave it out or make it up. Before you write one, read `references/questions.md`.
+- **`question`**: the one question the finished work answers.
+- **Split so that nothing is missing and nothing overlaps.** Lay out the whole breadth of the request first: every part it names, and every part it needs but does not name. Then split each part until every node is atomic: one outcome, small enough for one sitting, with a `goal` that can be read alone (write in the facts you looked up, or name what to read).
+- **Every node has a check.** `check_cmd` is one command that fails while the work is missing or wrong, and that ends by itself: give a test run a timeout. It runs in the workspace, with a limit of 600 seconds. For research and writing, `check` is a list of points the result is judged by.
+- **`depends`** lists the nodes whose results a node needs. Leave it out where there is none.
+- Optional: `files` (the files the node may change), `assumes` (what the node takes for granted), `skill` (a skill the node follows).
 
-Then write the request verbatim to a file beside the plan, with your file-writing tool, and run `ad start --root <the repository or folder the request names; file paths start there> --statement-file <that file> --plan <file>`. Add `--mode main_session` when you will do the items yourself. If you are not sure, or the user asks you to delegate or for parallel work, first read *Who does the work* in `references/run-commands.md`.
+## 2. Run it
 
-## 2. Run
+```
+ad start --root <workspace> --plan <file>
+```
 
-`start` prints the first action, and `ad next --task <T>` prints each one after it. Do what each action's `next` says, until the action is `report`. Three commands are yours to run unprompted: `ad plan`, `ad decide`, `ad annotate`.
+`start` prints the task folder and the next command. Every command prints the command to run after it; run that. The loop is:
 
-Read `references/run-commands.md` when the work changes, when you make a real choice between options, or when an item not yet finished needs new direction.
+1. `ad next` prints an action.
+2. **`do`**: do what the brief says, no more. Write the response file it names, with four headings: `Result`, `Evidence`, `Not as expected`, `Needs`. Be honest in the last two: write what contradicted the brief or surprised you, and what you could not find out, or `none`.
+3. Run the check command yourself while you work, and call `ad done <id>` when it passes: a node has two tries at `done`. If `done` fails, read the end of the log it prints, correct the work and run it again. Never change a check so that it passes.
+4. **`reassess`**: a node failed its check twice. Do not try a third time. Change the plan as the action says: split the node into smaller ones, or correct its goal.
+5. **`report`**: no node is left. Answer the user's question from the results, and say plainly what was not finished and what the nodes reported.
 
-## 3. Report
+## 3. When the plan has to change
 
-When the action is `report`, read `references/report.md` and write that report.
+The plan is expected to change: a result may show that work is missing, wrong or no longer needed.
 
-## Never
+- After each `done`, ask: does this result change what is left to do? `done` and `status` show what nodes reported.
+- To change the plan, edit `plan.json` in the task folder (add nodes, change or remove nodes that are not done), then run `ad plan`.
+- If you looked and the plan holds, go on; `ad plan --stands` records that.
+- A done node stays. For work that must be done again, add a new node.
 
-- Edit, commit or revert workspace files yourself, except as an executor following a brief (`do_yourself`).
-- Clear a stop without the user's reply, or approve a step for them.
-- End your turn while an executor is still working.
-- Edit `state.json` or `record.jsonl` by hand.
+## Rules
+
+- Do the node `next` gave you, not another one. Work outside the plan is not checked and is forgotten after a context refresh: put it in the plan first.
+- Never write to `state.json` or `log.jsonl`.
+- On `ERROR [code]`, do what the message says.

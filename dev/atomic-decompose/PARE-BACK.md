@@ -612,3 +612,36 @@ All eight were agreed by the owner on 16 December and are in sections 6.1 and 6.
 | N8 | **`Could also` is scored once per tranche; a batch meets the threshold in force when it is handed in.** | 12, 15 |
 
 Left as it is, knowingly: late branches are covered less than early ones (4), and a score is a judgement that can be too high or too low (7, 8).
+
+## 15. Stage 1 as built (16 December)
+
+Branch `decompose-core`, version 0.8.0. Steps 0 to 3 of section 9 are done; step 4, the measurement, is the owner's.
+
+| | Estimate | Built |
+|---|---|---|
+| Script | about 400 lines | 557 lines, one file |
+| Commands | 4 | 5 |
+| Error codes | | 7 |
+| `SKILL.md` | 5,000 characters or fewer | 4790 |
+| Reference files | | none |
+| Selftest | | 380 lines |
+
+Where it differs from sections 6 and 9, and why:
+
+- **`plan` is in stage 1.** Without it a flat plan could not change at all, and a node that failed twice would have nowhere to go. It is the plain form: the edited file is applied, done nodes stay, `--stands` gives failed nodes up.
+- **`reassess` exists for a failed node only.** What a response reports under `Not as expected` or `Needs` is shown by `done` and `status` and holds nothing back.
+- **`done` takes no `--response`.** The response is always `responses/<id>.md` in the task folder, which the brief names.
+- **Every node is a `do` node.** A plan that names another kind is refused with what to do instead.
+- **`files` and `assumes` are shown in the brief and not enforced.** There are no claims and no lock: stage 1 is for one agent.
+- **The script is 557 lines, not 400.** About 150 of them are the messages that tell the agent what to do next, which the estimate did not count. The estimate for stage 2 should be read with that in mind.
+
+**Prediction for stage 1, written before any run** (the rule of section 10). What stage 1 adds to a bare agent is a written list of the whole job, each part with a check that the script runs, and a state that outlasts a compaction. So:
+
+| Sensor | Expected, against the bare run with sensors | Counts against the mechanism |
+|---|---|---|
+| The saved task (`analyze`: nodes done, handed out, failed) | A plan of 6 nodes or more that covers all three libraries, and `done` called on most of them up to the end of the run | The script is not called after `start`, or the plan is one node per library or fewer |
+| Stubs left in the last copy (`curve`) | Fewer than bare, and no library left almost untouched | The same or more |
+| Passed in some copy but not at the end (`curve`) | No more than bare: a check is run again at each `done` | More than bare |
+| Edits by place after the last compaction (`analyze`) | The work goes on in the library the open node names | The agent goes back to a library whose nodes are done |
+
+How far: I have no figure for the bare arm's sensors yet, so the directions are the prediction and the sizes are not. On the score I predict nothing better than "between bare (539, 548) and 0.7.5 (584)": stage 1 has less in it than 0.7.5, and one run of each is below the noise floor whatever it shows.

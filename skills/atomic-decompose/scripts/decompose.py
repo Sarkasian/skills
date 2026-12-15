@@ -1,198 +1,555 @@
 #!/usr/bin/env python3
-"""Task state script for the atomic-decompose skill (standard library only, plus git for commits).
+"""atomic-decompose: keeps a plan of small checked nodes on disk, hands them out and takes their results.
 
-Run `python3 decompose.py <command> --help` for each command's flags. Every command except
-`start` takes `--task <task-dir>`. JSON on stdout; errors on stderr as
+  decompose.py start --root <workspace> --plan <file>   check the plan and create the task
+  decompose.py next   [--task <folder>]                 what to do now: a node's brief, a failed node, or the report
+  decompose.py done <id> [--task <folder>]              take the node's response, run its check, record the result
+  decompose.py status [--task <folder>]                 where things stand; the command to run after a context refresh
+  decompose.py plan [--stands] [--task <folder>]        apply the edited plan.json, or say the plan holds as it is
 
-    ERROR [<code>] <message>
-    resolves: auto_retry | needs_fix | needs_user
-    next: <exact next step>
+Without --task, the one task under ./.atomic-decompose/ is used.
 
-Exit codes: 0 ok, 1 a check failed or work is refused, 2 bad input, 3 saved-state fault.
+The script never changes a file of the workspace. It writes only its own folder,
+<root>/.atomic-decompose/<task>/, and runs the check commands of the plan in <root>.
 
-The coordinator plans and asks; this script groups the work. Items that share a file, or depend on
-each other, form one run: one executor does them in order, calling `done` after each. Runs that share
-no file work at once, each in its own git worktree. One run works in place.
-max_parallel, the most runs that work at once, is the task's own value: the first setting that
-applies at start is --max-parallel, the plan's max_parallel, AD_MAX_PARALLEL, ~/.config/atomic-decompose/
-config.json (Windows %APPDATA%), .atomic-decompose.json in the git top, then 4. doctor reports which applies
-and from where; tune changes the task value between rounds.
+A refusal is printed as `ERROR [code] message` on stderr and exits 2 (1 for a failed check).
+AD_CHECK_TIMEOUT_S overrides the time limit of a check, for tests.
 """
-from __future__ import annotations
-
+# lint: no-dry-run: it writes only its own task folder, never a file of the workspace
 import argparse
+import datetime
 import json
 import os
+import re
+import shlex
+import signal
+import subprocess
 import sys
+import time
 
-sys.dont_write_bytecode = True  # no __pycache__ in the installed skill folder
-# python3 -P, -I and PYTHONSAFEPATH leave the script's folder off sys.path, so put it there
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-
-from ad.common import (Fail, LOG_EVENTS, MAX_PARALLEL, MAX_PARALLEL_LIMIT, Parser, PROJECT_CONFIG, SOURCES,
-                       UNATTENDED)
-from ad.state import Task
-from ad.commands import (cmd_annotate, cmd_answer, cmd_block, cmd_decide, cmd_doctor, cmd_done, cmd_finish, cmd_log,
-                         cmd_mark, cmd_next, cmd_plan, cmd_resume, cmd_start, cmd_status, cmd_stop, cmd_tune,
-                         stop_action)
-
-
-def build_parser():
-    p = Parser(prog="decompose.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = p.add_subparsers(dest="command", required=True, parser_class=Parser)
-
-    def cmd(name, help_text, task=True):
-        s = sub.add_parser(name, help=help_text, description=help_text)
-        if task:
-            s.add_argument("--task", required=True, help="the task folder start printed")
-        return s
-
-    s = cmd("start", "Create a task from a plan file; prints the questions to ask, or the first action.", task=False)
-    s.add_argument("--plan", required=True, help="plan JSON file, or - for stdin (SKILL.md shows the format)")
-    s.add_argument("--statement-file", help="a file that holds the user's request, verbatim: write it with your "
-                                            "file-writing tool, so that the shell changes nothing in it")
-    s.add_argument("--statement", help="the request on the command line instead; the shell expands a backtick or "
-                                       "a `$` in it, so prefer --statement-file")
-    s.add_argument("--separate", action="store_true",
-                   help="start a task of its own although this root already holds one: only for a job that the "
-                        "saved task's requirements and files have nothing to do with")
-    s.add_argument("--root", default=".", help="the folder the items change, where their file paths start "
-                                               "(default: the current folder)")
-    s.add_argument("--new-files", action="store_true", help="every planned file is new, and the root holds nothing else the plan names "
-                                                           "either: start then does not take the root for a wrong one")
-    s.add_argument("--unattended", action="store_true",
-                   help="nobody can reply during this run: a task check that fails then ends the run with the "
-                        "check reported as failed, instead of waiting on a question; and an item that asks the "
-                        "user, or whose check fails on every try, keeps its work, recorded as done but not verified")
-    s.add_argument("--mode", choices=("auto", "delegate", "main_session"), default="auto",
-                   help="auto: one run is done in the main session, more go to executors; delegate: always "
-                        "executors; main_session: everything in the main session")
-    s.add_argument("--max-parallel", type=int, default=None,
-                   help="most runs at once; the task value is the first setting that applies: this flag, "
-                        "the plan file's max_parallel, AD_MAX_PARALLEL, the user config file, "
-                        f"{PROJECT_CONFIG} in the git top, {MAX_PARALLEL}")
-    s.add_argument("--review", choices=("auto", "always", "never"), default="auto",
-                   help="auto: review the work that executors did, not the coordinator's own")
-    s = cmd("plan", "Apply an edited plan file (default: the task's plan.json) to the items not started.")
-    s.add_argument("file", nargs="?", help="the plan JSON file to apply (default: the task's plan.json)")
-    s.add_argument("--request-file", "--statement-file", dest="request_file",
-                   help="a file that holds the user's new request, verbatim, whose requirements and items the plan "
-                        "file now adds; reopens a task that has ended or stopped, and the briefs then name the "
-                        "finished items as done")
-    s.add_argument("--stands", action="store_true",
-                   help="after an `extend_plan` item: its result shows that the plan stands as it is, so the items "
-                        "that wait on it may start without a change to the plan")
-    s.add_argument("--request", help="that request on the command line instead; the shell expands a backtick or a "
-                                     "`$` in it, so prefer --request-file")
-    s = cmd("answer", "Record an answer; --defaults takes every open question's default.")
-    s.add_argument("--id", help="the question id, such as Q1")
-    s.add_argument("--text", help="the answer: the user's own words, nothing of yours added")
-    s.add_argument("--source", choices=SOURCES, default=None,
-                   help="where the answer comes from: `user` when --text is the user's own reply. Without it, an "
-                        "answer to a `user_only` question is recorded as default_unconfirmed, a guess of yours "
-                        "that the summary lists as not confirmed; other questions default to `user`")
-    s.add_argument("--defaults", action="store_true",
-                   help="take the default of every open question: the user accepted them; or, with --source "
-                        "default_unconfirmed, nobody could be asked (an unattended run), and the summary lists "
-                        "each as not confirmed; an `approval` question is then left open")
-    s = cmd("annotate", "Add a note to an open item, or list its notes; the item's next brief carries its notes.")
-    s.add_argument("--item", required=True, help="the item id")
-    g = s.add_mutually_exclusive_group(required=True)
-    g.add_argument("--note", help="the direction for the item's next executor; kept as one line")
-    g.add_argument("--list", action="store_true", help="print the item's notes")
-    s.add_argument("--source", choices=("user", "system"), default="user", help="who the note comes from")
-    cmd("next", "Land finished runs, run the task checks, and print the next action.")
-    s = cmd("done", "Executor: run an item's checks and commit it.")
-    s.add_argument("id", help="the item id, as the brief gives it")
-    s.add_argument("--result", help="a read-only item's result file (default: the path its brief names)")
-    s.add_argument("--no-change", help="why the item needs no file change")
-    s.add_argument("--found", help="one sentence: a fact you met that the plan did not know and that changes work "
-                                   "still to come; the coordinator plans again before the next item starts")
-    s = cmd("block", "Executor: park an item on a question for the user or an approval.")
-    s.add_argument("id", help="the item id, as the brief gives it")
-    s.add_argument("--question", help="a question only the user can answer")
-    s.add_argument("--default", help="the answer you would act on")
-    s.add_argument("--approval", help="the step outside the goal")
-    s = cmd("decide", "Record a choice, its criteria and each rejected option.")
-    s.add_argument("--question", required=True, help="what had to be chosen")
-    s.add_argument("--chosen", required=True, help="the option taken")
-    s.add_argument("--reject", action="append", default=[], help="\"<option>::<why it lost>\", once per option")
-    s.add_argument("--criteria", help="question ids holding the criteria")
-    s.add_argument("--because", help="workspace evidence, when no question holds the criteria")
-    s.add_argument("--supersedes", help="the id of an earlier decision this one replaces, such as D1")
-    cmd("status", "Print the plan, answers, decisions, progress and the next command.")
-    s = cmd("resume", "Restart a stopped task after the user replied.")
-    s.add_argument("--approve", help="item ids whose step the user approved")
-    s.add_argument("--deny", help="item ids whose step the user refused")
-    s.add_argument("--keep", help="item ids whose shelved work the user said to keep as it is, without a check that "
-                                  "passes: it is put back and committed, and the item is done but not verified")
-    s.add_argument("--new-session", action="store_true",
-                   help="record that a new session, without the earlier conversation, took the task up")
-    s = cmd("stop", "Stop the task.")
-    s.add_argument("--condition", choices=("user", "fault"), required=True,
-                   help="user: the user asked to stop; fault: something outside the task is broken")
-    s.add_argument("--detail", required=True, help="why, in one sentence; resume and status show it")
-    cmd("finish", "Check that everything is committed and passes; complete the task and print its summary.")
-    s = cmd("mark", "Record the user's mark.")
-    s.add_argument("--mark", choices=("accepted", "reworked", "unmarked"), required=True,
-                   help="accepted: the user took the result; reworked: the user asked for changes (reopens the "
-                        "task); unmarked: the user said neither")
-    s.add_argument("--reason", help="what the user said; required with reworked")
-    s = cmd("log", "Record a run-record event.")
-    s.add_argument("event", choices=LOG_EVENTS, help="the event to record; wrong_engagement hands the task back")
-    s.add_argument("--ref", help="the item, question or run id the event is about")
-    s.add_argument("--data", help="a JSON object with the event's details")
-    s = cmd("tune", "Change the task's max_parallel for the next round.")
-    s.add_argument("--max-parallel", type=int, required=True,
-                   help=f"an integer from 1 to {MAX_PARALLEL_LIMIT}")
-    d = cmd("doctor", "Show which max_parallel applies to a folder and from which layer.", task=False)
-    d.add_argument("--root", default=".", help="workspace to check (default: the current folder)")
-    d.add_argument("--max-parallel", type=int, default=None,
-                   help="what a start --max-parallel here would set")
-    return p
+VERSION = "0.8.0"
+CHECK_TIMEOUT_S = 600
+TRIES = 2          # checks a node may fail before the plan has to change
+RESULT_MAX = 1500  # characters of a response's Result; the detail belongs in files
+TAIL_LINES, TAIL_CHARS = 30, 4000
+HEADINGS = ("Result", "Evidence", "Not as expected", "Needs")
+NODE_KEYS = ("id", "title", "kind", "goal", "assumes", "depends", "files", "check_cmd", "check", "skill")
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*$")
+NOTHING = re.compile(r"\W*(none|nothing|no|n/a)\W*$", re.I)
 
 
-COMMANDS = {"next": cmd_next, "plan": cmd_plan, "answer": cmd_answer, "done": cmd_done, "block": cmd_block,
-            "decide": cmd_decide, "status": cmd_status, "resume": cmd_resume, "stop": cmd_stop,
-            "finish": cmd_finish, "mark": cmd_mark, "log": cmd_log, "tune": cmd_tune, "annotate": cmd_annotate}
-ANY_STATUS = {"status", "answer", "resume", "stop", "log", "mark", "finish", "next", "done", "block", "annotate"}
+class Refusal(Exception):
+    def __init__(self, code, message, exit_code=2):
+        super().__init__(message)
+        self.code, self.exit_code = code, exit_code
 
 
-def run(argv):
-    a = build_parser().parse_args(argv)
-    a.argv = list(argv)  # for an error that names the same command again
-    if a.command == "start":
-        return cmd_start(a)
-    if a.command == "doctor":
-        return cmd_doctor(a)
-    task = Task(a.task)
-    if not os.path.isfile(task.state_path):
-        raise Fail("bad_input", f"no task at {task.dir} (no state.json)", 2)
-    # a new request from the user reopens a stopped task: `plan --request`
-    if a.command not in ANY_STATUS and task.load()["status"] == "stopped" \
-            and not (a.command == "plan" and (a.request or a.request_file)):
-        raise Fail("task_stopped", "the task is stopped", 1, "needs_user", stop_action(task, task.load())["next"])
-    if a.command not in ("status", "next", "resume", "log") and task.load()["status"] == "handed_back":
-        raise Fail("handed_back", "the task was handed back, so this method no longer runs on it", 1, "needs_fix",
-                   "carry on as normal work, without this method")
-    return COMMANDS[a.command](task, a)
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def quote(text):
+    return subprocess.list2cmdline([text]) if os.name == "nt" else shlex.quote(text)
+
+
+def ad(task, *words):
+    """One command of this script, as the agent should type it."""
+    return " ".join(("python" if os.name == "nt" else "python3", quote(os.path.abspath(__file__))) + words
+                    + ("--task", quote(task)))
+
+
+def read(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def write(path, text):
+    """Whole file or nothing: a crash leaves the old file or the new one, never half of one."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def log(task, event, **more):
+    with open(os.path.join(task, "log.jsonl"), "a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps({"ts": now(), "event": event, **more}) + "\n")
+
+
+# ------------------------------------------------------------------ the plan
+
+def strings(value):
+    return isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
+
+
+def plan_problems(plan):
+    """Every reason the plan cannot be run, each with what to write instead. Ids are made strings in place."""
+    if not isinstance(plan, dict):
+        return ['the plan is not a JSON object: write {"question": "...", "nodes": [...]}']
+    out = [f"unknown key `{k}` at the top (known: question, nodes)" for k in plan if k not in ("question", "nodes")]
+    if not (isinstance(plan.get("question"), str) and plan["question"].strip()):
+        out.append("`question` is missing: the one question the finished work answers")
+    nodes = plan.get("nodes")
+    if not (isinstance(nodes, list) and nodes and all(isinstance(n, dict) for n in nodes)):
+        return out + ["`nodes` is missing or empty: a list of objects, one per task"]
+    seen = set()
+    for n in nodes:
+        if isinstance(n.get("id"), int) and not isinstance(n["id"], bool):
+            n["id"] = str(n["id"])
+        if isinstance(n.get("depends"), list):
+            n["depends"] = [str(d) if isinstance(d, int) and not isinstance(d, bool) else d for d in n["depends"]]
+        i = n.get("id")
+        if not (isinstance(i, str) and ID.match(i)):
+            out.append(f"a node has the id {i!r}: use a short string of letters, digits, `.`, `-` or `_`, like \"1\"")
+            continue
+        if i in seen:
+            out.append(f"node {i}: the id is used twice")
+        seen.add(i)
+        out += [f"node {i}: unknown key `{k}` (known: {', '.join(NODE_KEYS)})" for k in n if k not in NODE_KEYS]
+        if n.get("kind", "do") != "do":
+            out.append(f"node {i}: kind `{n['kind']}` is not in this version; every node is a `do` node. "
+                       "Split the work into `do` nodes now, or add them later with `plan`")
+        for key in ("title", "goal"):
+            if not (isinstance(n.get(key), str) and n[key].strip()):
+                out.append(f"node {i}: `{key}` is missing")
+        for key in ("assumes", "depends", "files"):
+            if key in n and not (strings(n[key]) or n[key] == []):
+                out.append(f"node {i}: `{key}` must be a list of strings")
+        if "skill" in n and not (isinstance(n["skill"], str) and n["skill"].strip()):
+            out.append(f"node {i}: `skill` must be the name or path of a skill")
+        cmd, points = n.get("check_cmd"), n.get("check")
+        if (cmd is None) == (points is None):
+            out.append(f"node {i}: give exactly one of `check_cmd` (a command that fails while the work is missing "
+                       "or wrong) and `check` (a list of points the result is judged by)")
+        elif cmd is not None and not (isinstance(cmd, str) and cmd.strip()):
+            out.append(f"node {i}: `check_cmd` must be one command as a string")
+        elif points is not None and not strings(points):
+            out.append(f"node {i}: `check` must be a list of points, each a sentence")
+    by_id = {n["id"]: n for n in nodes if isinstance(n.get("id"), str)}
+    for i, n in by_id.items():
+        for d in n["depends"] if strings(n.get("depends")) else []:
+            if d == i or d not in by_id:
+                out.append(f"node {i}: depends on {d!r}, which is " + ("itself" if d == i else "not a node of the plan"))
+    if not out:
+        state = {}  # 1: being walked, 2: finished
+
+        def walk(i, path):
+            if state.get(i) == 1:
+                out.append("the nodes " + " -> ".join(path[path.index(i):] + [i]) + " depend on each other in a circle")
+            if i in state:
+                return
+            state[i] = 1
+            for d in by_id[i].get("depends") or []:
+                walk(d, path + [i])
+            state[i] = 2
+        for i in by_id:
+            walk(i, [])
+    return out
+
+
+def load_plan(path):
+    try:
+        plan = json.loads(read(path))
+    except OSError as e:
+        raise Refusal("plan_invalid", f"cannot read the plan file {path}: {e.strerror}")
+    except ValueError as e:
+        raise Refusal("plan_invalid", f"{path} is not valid JSON ({e}). Correct the file and run the command again")
+    problems = plan_problems(plan)
+    if problems:
+        raise Refusal("plan_invalid", f"{path} has {len(problems)} problem(s):\n  - " + "\n  - ".join(problems)
+                      + "\nCorrect the file and run the command again")
+    return plan
+
+
+# ------------------------------------------------------------------ the task
+
+class Task:
+    def __init__(self, folder):
+        self.dir = folder
+        self.state = json.loads(read(os.path.join(folder, "state.json")))
+        self.plan, self.root = self.state["plan"], self.state["root"]
+        self.nodes = {n["id"]: n for n in self.plan["nodes"]}
+
+    def save(self):
+        write(os.path.join(self.dir, "state.json"), json.dumps(self.state, indent=1))
+
+    def of(self, i):
+        return self.state["nodes"][i]
+
+    def path(self, kind, i):
+        return os.path.join(self.dir, kind, f"{i}.md")
+
+    def blocked(self):
+        """{id: the node it cannot run without} for every pending node behind a given-up node."""
+        out = {}
+        changed = True
+        while changed:  # a node may depend on one that comes later in the list: repeat until nothing changes
+            changed = False
+            for i, n in self.nodes.items():
+                if i in out or self.of(i)["state"] != "pending":
+                    continue
+                cause = next((d for d in n.get("depends") or [] if self.of(d)["state"] == "given_up" or d in out), None)
+                if cause is not None:
+                    out[i], changed = cause, True
+        return out
+
+    def ready(self):
+        blocked = self.blocked()
+        return [i for i in self.nodes if self.of(i)["state"] == "pending" and i not in blocked
+                and all(self.of(d)["state"] == "done" for d in self.nodes[i].get("depends") or [])]
+
+
+def find_task(given):
+    if given:
+        folder = os.path.abspath(given)
+        if not os.path.isfile(os.path.join(folder, "state.json")):
+            raise Refusal("no_task", f"{folder} is not a task folder (it has no state.json). `start` prints the folder")
+        return Task(folder)
+    home = os.path.join(os.getcwd(), ".atomic-decompose")
+    found = sorted(os.path.join(home, d) for d in (os.listdir(home) if os.path.isdir(home) else [])
+                   if os.path.isfile(os.path.join(home, d, "state.json")))
+    if len(found) != 1:
+        raise Refusal("no_task", (f"there is no task under {home}: run `start`, or give --task <folder>" if not found else
+                                  "there are several tasks here; give one with --task:\n  " + "\n  ".join(found)))
+    return Task(found[0])
+
+
+def check_log(task, i, attempt):
+    return os.path.join(task.dir, "logs", f"{i}-{attempt}.log")
+
+
+HEADING = re.compile(r"\s*(?:#{1,6}\s*|\*\*)?(%s)(?:\*\*)?\s*:?\s*$" % "|".join(HEADINGS), re.I)
+
+
+def sections(text):
+    """{heading in lower case: body} of a response file. A heading is `## Result`; `**Result**` and `Result:` on
+    a line of their own are taken too, since models write them."""
+    out, name = {}, None
+    for line in text.splitlines():
+        m = HEADING.match(line)
+        if m:
+            name = m.group(1).lower()
+            out[name] = ""
+        elif name:
+            out[name] += line + "\n"
+    return {k: v.strip() for k, v in out.items()}
+
+
+def first_line(text, most=140):
+    line = " ".join((text.strip().splitlines() or [""])[0].split())
+    return line if len(line) <= most else line[:most - 3] + "..."
+
+
+def brief(task, i):
+    n, s = task.nodes[i], task.of(i)
+    order = list(task.nodes)
+    lines = [f"# Node {i}: {n['title']}", "",
+             f"Node {order.index(i) + 1} of {len(order)}, try {s['tries'] + 1} of {TRIES}. The whole task answers: "
+             f"{task.plan['question']}", "", "## Goal", "", n["goal"], ""]
+    if n.get("assumes"):
+        lines += ["## This task assumes", ""] + [f"{k}. {a}" for k, a in enumerate(n["assumes"], 1)] + [""]
+    if n.get("files"):
+        lines += ["## Files you may change", ""] + [f"- {f}" for f in n["files"]] + [""]
+    if n.get("depends"):
+        lines += ["## Results this builds on (read what you need)", ""]
+        for d in n["depends"]:
+            path = task.path("responses", d)
+            size = f"{os.path.getsize(path)} characters" if os.path.isfile(path) else "not written"
+            lines.append(f"- {path} ({size}): node {d}, {task.nodes[d]['title']}")
+        lines.append("")
+    if n.get("skill"):
+        lines += ["## Skill to follow", "", f"Read the skill `{n['skill']}` first and do this task its way.", ""]
+    lines += ["## Check", ""]
+    if n.get("check_cmd"):
+        lines += [f"`done` runs this in {task.root} and the node is finished when it exits 0 "
+                  f"(time limit {CHECK_TIMEOUT_S} s):", "", f"    {n['check_cmd']}", ""]
+    else:
+        lines += ["The result is judged by these points; say under Evidence where each one can be seen:", ""]
+        lines += [f"- {p}" for p in n["check"]] + [""]
+    lines += ["## When the work is done", "", f"Write {task.path('responses', i)} with exactly these four headings:", "",
+              "    ## Result", f"    The answer, or what was made. At most {RESULT_MAX} characters; detail goes in files.",
+              "    ## Evidence", "    Where it can be seen: files, commands you ran, sources.",
+              "    ## Not as expected", "    Each thing that contradicted this brief or surprised you, or the word none.",
+              "    ## Needs", "    Information you could not get, or the word none.", "",
+              "Then run:", "", f"    {ad(task.dir, 'done', i)}", ""]
+    return "\n".join(lines)
+
+
+def report(task):
+    blocked = task.blocked()
+    lines = [f"# Report: {task.plan['question']}", "", "## Results", ""]
+    flagged, unfinished = [], []
+    for i, n in task.nodes.items():
+        s = task.of(i)
+        if s["state"] == "done":
+            got = sections(read(task.path("responses", i)))
+            lines += [f"### {i} {n['title']}", "", got.get("result", ""), ""]
+            flagged += [f"- node {i}, {h.lower()}: {got[h.lower()]}" for h in HEADINGS[2:] if s.get("reported", {}).get(h)]
+        elif s["state"] == "given_up":
+            unfinished.append(f"- {i} {n['title']}: given up after {s['tries']} failed checks "
+                              f"(log: {check_log(task, i, s['tries'])})")
+        else:
+            unfinished.append(f"- {i} {n['title']}: not done, because it needs node {blocked.get(i, '?')}")
+    lines += ["## Not finished", ""] + (unfinished or ["Nothing."]) + [""]
+    lines += ["## Reported by nodes and still standing", ""] + (flagged or ["Nothing."]) + [""]
+    changed = task.state.get("checks_changed") or []
+    lines += ["## Checks that were changed during the run", ""] + ([f"- node {i}" for i in changed] or ["None."]) + [""]
+    return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ checks
+
+def run_check(command, cwd, log_path, timeout):
+    """Exit code of one shell command, or None when it ran past `timeout` (its whole process group is killed)."""
+    os.makedirs(os.path.dirname(log_path), exist_ok=True)
+    with open(log_path, "wb") as out:
+        kw = ({"start_new_session": True} if os.name == "posix"
+              else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP})
+        p = subprocess.Popen(command, shell=True, cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
+                             stdin=subprocess.DEVNULL, **kw)
+        try:
+            return p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if os.name == "posix":
+                os.killpg(p.pid, signal.SIGKILL)
+            else:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+            p.wait()
+            return None
+
+
+def tail(path):
+    """The last lines of a log, and of those at most TAIL_CHARS characters: one line can be megabytes."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, os.path.getsize(path) - 16 * TAIL_CHARS))
+            text = "".join(f.read().decode("utf-8", "replace").splitlines(keepends=True)[-TAIL_LINES:]).rstrip()
+    except OSError:
+        return ""
+    return text if len(text) <= TAIL_CHARS else f"[cut to the last {TAIL_CHARS} characters]\n" + text[-TAIL_CHARS:]
+
+
+# ------------------------------------------------------------------ the commands
+
+def cmd_start(a):
+    root = os.path.abspath(a.root)
+    if not os.path.isdir(root):
+        raise Refusal("usage", f"--root {root} is not a folder: give the folder the work is done in")
+    plan = load_plan(a.plan)
+    home, name, n = os.path.join(root, ".atomic-decompose"), a.name or time.strftime("%Y%m%d-%H%M%S"), 1
+    while not a.name and os.path.exists(os.path.join(home, name)):  # two tasks started in the same second
+        n += 1
+        name = f"{time.strftime('%Y%m%d-%H%M%S')}-{n}"
+    folder = os.path.join(home, name)
+    if os.path.exists(folder):
+        raise Refusal("task_exists", f"{folder} exists already. To carry on with it run `status`; "
+                                     "for a second task give another --name")
+    state = {"version": VERSION, "root": root, "created": now(), "plan": plan,
+             "nodes": {n["id"]: {"state": "pending", "tries": 0} for n in plan["nodes"]}}
+    write(os.path.join(folder, "plan.json"), json.dumps(plan, indent=1))
+    write(os.path.join(folder, "state.json"), json.dumps(state, indent=1))
+    os.makedirs(os.path.join(folder, "responses"))  # so that a shell redirect into it works
+    log(folder, "started", nodes=len(plan["nodes"]))
+    print(f"STARTED {folder}\n{len(plan['nodes'])} nodes. To change the plan later, edit {os.path.join(folder, 'plan.json')} "
+          f"and run `plan`.\nNow run:\n    {ad(folder, 'next')}")
+
+
+def cmd_next(a):
+    task = find_task(a.task)
+    running = [i for i in task.nodes if task.of(i)["state"] == "running"]
+    failed = [i for i in task.nodes if task.of(i)["state"] == "failed"]
+    if running:
+        i = running[0]
+        print(f"ACTION do {i} (handed out before and not finished: carry on with it)\n")
+        print(brief(task, i))
+    elif failed:
+        i = failed[0]
+        s = task.of(i)
+        print(f"ACTION reassess {i}\n\nNode {i} ({task.nodes[i]['title']}) failed its check {s['tries']} times. Do not try it "
+              f"a third time as it is. Its last log: {check_log(task, i, s['tries'])}\n\n"
+              f"Edit {os.path.join(task.dir, 'plan.json')} to do one of these, then run `plan`:\n"
+              f"- split it: replace node {i} by smaller nodes, each with its own check (give them new ids, and point "
+              "the nodes that depended on it at the new ones);\n"
+              "- correct it: change its goal, or its check if the check itself is wrong (that is recorded and reported);\n"
+              "- remove it, and take it out of every `depends`.\n\n"
+              f"    {ad(task.dir, 'plan')}\n\nOr give it up, so that it and the nodes that need it are reported as not done:\n\n"
+              f"    {ad(task.dir, 'plan', '--stands')}")
+    else:
+        ready = task.ready()
+        if ready:
+            i = ready[0]
+            task.of(i).update(state="running", handed_at=now())
+            write(task.path("briefs", i), brief(task, i))
+            task.save()
+            log(task.dir, "node_handed", node=i, tries=task.of(i)["tries"])
+            print(f"ACTION do {i}\n")
+            print(brief(task, i))
+        else:
+            text = report(task)
+            write(os.path.join(task.dir, "report.md"), text)
+            log(task.dir, "report")
+            print("ACTION report\n\nNo node is left to do. Give the user the answer to the question from the results below, "
+                  "and say plainly what is under `Not finished` and `Reported by nodes`. If something is still missing, "
+                  f"add nodes to {os.path.join(task.dir, 'plan.json')} and run `plan`.\n")
+            print(text)
+
+
+def cmd_done(a):
+    task = find_task(a.task)
+    i = a.id
+    if i not in task.nodes:
+        raise Refusal("not_ready", f"there is no node {i!r}. The nodes are: {', '.join(task.nodes)}")
+    s, n = task.of(i), task.nodes[i]
+    if s["state"] != "running":
+        raise Refusal("not_ready", f"node {i} is {s['state'].replace('_', ' ')}, not handed out. Run `next`:\n    {ad(task.dir, 'next')}")
+    path = task.path("responses", i)
+    form = "\n".join(f"## {h}" for h in HEADINGS)
+    if not os.path.isfile(path):
+        raise Refusal("response_invalid", f"write {path} first, with these four headings and text under each:\n{form}")
+    got = sections(read(path))
+    missing = [h for h in HEADINGS if not got.get(h.lower())]
+    if missing:
+        raise Refusal("response_invalid", f"{path} has no text under: {', '.join(missing)}. It needs these four headings, "
+                                          f"each with text (the word none under the last two if there is nothing):\n{form}")
+    if len(got["result"]) > RESULT_MAX:
+        raise Refusal("response_invalid", f"the Result in {path} has {len(got['result'])} characters; the most is "
+                                          f"{RESULT_MAX}. Say the outcome there, put the detail in a file and name it under Evidence")
+    if n.get("check_cmd"):
+        limit = float(os.environ.get("AD_CHECK_TIMEOUT_S") or CHECK_TIMEOUT_S)
+        log_path = check_log(task, i, s["tries"] + 1)
+        code = run_check(n["check_cmd"], task.root, log_path, limit)
+        if code != 0:
+            s["tries"] += 1
+            how = f"ran past {limit:g} s and was stopped" if code is None else f"exited {code}"
+            last = s["tries"] >= TRIES
+            if last:
+                s["state"] = "failed"
+            task.save()
+            log(task.dir, "node_failed" if last else "check_failed", node=i, tries=s["tries"], exit=code)
+            then = (f"that was try {s['tries']} of {TRIES}: the plan has to change for this node. Run\n    {ad(task.dir, 'next')}"
+                    if last else f"that was try {s['tries']} of {TRIES}: correct the work and run `done {i}` again")
+            raise Refusal("check_failed", f"node {i}: the check {how}.\n    {n['check_cmd']}\n--- the end of {log_path}\n"
+                                          f"{tail(log_path)}\n---\nnext: {then}", 1)
+    reported = {h: True for h in HEADINGS[2:] if not NOTHING.match(got[h.lower()])}
+    s.update(state="done", done_at=now(), reported=reported)
+    task.save()
+    log(task.dir, "node_done", node=i, tries=s["tries"], reported=sorted(reported))
+    count = sum(1 for k in task.nodes if task.of(k)["state"] == "done")
+    print(f"DONE {i} ({count} of {len(task.nodes)} nodes done)")
+    if n.get("check"):
+        print("Its check points were taken on your word: " + " | ".join(n["check"]))
+    if reported:
+        print(f"This response reports something under {' and '.join(reported)}. Decide now whether the plan must change. "
+              f"If it must, edit {os.path.join(task.dir, 'plan.json')} and run `plan`; if the plan holds, go on.")
+    print(f"Now run:\n    {ad(task.dir, 'next')}")
+
+
+def cmd_status(a):
+    task = find_task(a.task)
+    blocked = task.blocked()
+    count = {}
+    for i in task.nodes:
+        state = "blocked" if i in blocked else task.of(i)["state"]
+        count[state] = count.get(state, 0) + 1
+    print(f"TASK {task.dir}\nQuestion: {task.plan['question']}\n{len(task.nodes)} nodes: "
+          + ", ".join(f"{v} {k.replace('_', ' ')}" for k, v in count.items()))
+    notes = []
+    for i, n in task.nodes.items():
+        s = task.of(i)
+        state, more = ("blocked" if i in blocked else s["state"]), ""
+        if state == "done":
+            got = sections(read(task.path("responses", i)))
+            more = " - " + first_line(got.get("result", ""))
+            notes += [f"  node {i}, {h.lower()}: {first_line(got.get(h.lower(), ''), 300)}" for h in HEADINGS[2:]
+                      if s.get("reported", {}).get(h)]
+        elif state == "running":
+            more = f" (handed out {s.get('handed_at')}, try {s['tries'] + 1} of {TRIES})"
+        elif state == "blocked":
+            more = f" (needs node {blocked[i]}, which was given up)"
+        elif n.get("depends"):
+            more = f" (after {', '.join(n['depends'])})"
+        print(f"  {i:<4} {state.replace('_', ' '):<8} {n['title']}{more}")
+    if notes:
+        print("Reported by nodes; decide whether the plan must change (`plan`), or say it holds (`plan --stands`):")
+        print("\n".join(notes))
+    print(f"Each result is in {os.path.join(task.dir, 'responses')}{os.sep}<id>.md. Now run:\n    {ad(task.dir, 'next')}")
+
+
+def cmd_plan(a):
+    task = find_task(a.task)
+    lines = []
+    if a.stands:
+        for i in task.nodes:
+            if task.of(i)["state"] == "failed":
+                task.of(i)["state"] = "given_up"
+                lines.append(f"node {i} is given up")
+    else:
+        new = load_plan(os.path.join(task.dir, "plan.json"))
+        fresh = {n["id"]: n for n in new["nodes"]}
+        kept = {}
+        for i, old in task.nodes.items():
+            s = task.of(i)
+            if i not in fresh:
+                if s["state"] == "done":
+                    raise Refusal("plan_invalid", f"node {i} is done and cannot be removed: put it back in plan.json. "
+                                                  "Its result stays; add a new node for work that has to be done again")
+                lines.append(f"node {i} removed")
+            elif fresh[i] == old:
+                kept[i] = s
+            elif s["state"] == "done":
+                if any(fresh[i].get(k) != old.get(k) for k in ("goal", "check_cmd", "check")):
+                    raise Refusal("plan_invalid", f"node {i} is done; its goal and check cannot change. Put them back, "
+                                                  "and add a new node for work that has to be done again")
+                kept[i] = s
+            else:
+                kept[i] = {"state": "pending", "tries": 0}
+                lines.append(f"node {i} changed and will be handed out again")
+                if any(fresh[i].get(k) != old.get(k) for k in ("check_cmd", "check")):
+                    task.state.setdefault("checks_changed", []).append(i)
+                    lines.append(f"node {i}: its check was changed; the report will say so")
+        for i in fresh:
+            if i not in task.nodes:
+                kept[i] = {"state": "pending", "tries": 0}
+                lines.append(f"node {i} added")
+        if not lines:
+            print("plan.json is the plan already in force; nothing was changed. If the plan holds as it is, run "
+                  f"`plan --stands`:\n    {ad(task.dir, 'plan', '--stands')}")
+            return
+        task.state["plan"], task.state["nodes"] = new, {i: kept[i] for i in fresh}
+    for s in task.state["nodes"].values():
+        s.pop("reported", None)  # the plan was looked at: what nodes reported is dealt with
+    task.save()
+    log(task.dir, "plan_stands" if a.stands else "plan_changed", changes=lines)
+    print("\n".join(["PLAN " + ("stands" if a.stands else "changed")] + lines + [f"Now run:\n    {ad(task.dir, 'next')}"]))
 
 
 def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    if hasattr(sys.stdout, "reconfigure"):  # a file name that is not UTF-8 is printed as its bytes, not a crash
-        sys.stdout.reconfigure(errors="surrogateescape")  # (stderr already escapes what it cannot encode)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="command", required=True)
+    s = sub.add_parser("start", help="check the plan and create the task")
+    s.add_argument("--root", required=True, help="the folder the work is done in; checks run there")
+    s.add_argument("--plan", required=True, help="the plan file (JSON)")
+    s.add_argument("--name", help="a name for the task folder (default: the date and time)")
+    s.set_defaults(fn=cmd_start)
+    for name, fn, text in (("next", cmd_next, "what to do now"), ("done", cmd_done, "finish a node"),
+                           ("status", cmd_status, "where things stand"), ("plan", cmd_plan, "apply the edited plan.json")):
+        s = sub.add_parser(name, help=text)
+        if name == "done":
+            s.add_argument("id", help="the node, as `next` named it")
+        if name == "plan":
+            s.add_argument("--stands", action="store_true", help="the plan holds as it is; failed nodes are given up")
+        s.add_argument("--task", help="the task folder `start` printed (default: the one task under ./.atomic-decompose/)")
+        s.set_defaults(fn=fn)
+    a = p.parse_args(argv)
     try:
-        out = run(argv)
-    except SystemExit as e:
-        return e.code if isinstance(e.code, int) else 0
-    except Fail as e:
-        nxt = e.nxt or "see --help"
-        if e.resolves == "needs_user" and "nobody to reply" not in nxt:  # the step is the user's, never the agent's
-            nxt += "; " + UNATTENDED
-        print(f"ERROR [{e.code}] {e.message}\nresolves: {e.resolves}\nnext: {nxt}", file=sys.stderr)
+        a.fn(a)
+    except Refusal as e:
+        print(f"ERROR [{e.code}] {e}", file=sys.stderr)
         return e.exit_code
-    print(json.dumps(out, ensure_ascii=False))
     return 0
 
 
