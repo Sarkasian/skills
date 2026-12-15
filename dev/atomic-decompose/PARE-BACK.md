@@ -524,3 +524,38 @@ Left as it is, knowingly: the cost of sister-only `depends` (F3), material that 
 | I1 | Rule 4 of section 11 is a rough guide, not a hard rule. | I1 is reduced to its last point: the size estimate for stage 2 is not to be trusted until stage 1 is counted (S17). |
 | H5 | Overstated. The benchmark can exercise the tree, the challenge, fail then split, reassessment and the re-run of checks. It cannot exercise `ask` and `wait`, the two classes and the offer, claims and parallel nodes, method skills, or a fresh judge. | The second test of S16 is needed for those only. |
 | E1, H4, F1, F5 to F8 | To be discussed. | Open. |
+
+### 13.8 Settled and open after the owner's second answers (15 December)
+
+Sections 6 to 11 are not yet rewritten for these; that waits for the open points.
+
+**Settled**
+
+- **Necessity is a score from 1 to 10 with a rising threshold** (replaces `class` and `rank`, and S1). The user sets the start, the stop (about 8) and the rate. Work below the threshold is parked and ranked by its score.
+- **No user in a test:** the instruction says so and the plan holds no `ask` node (S15). **Assume and flag** is a mode the user can turn on. No scripted user.
+- **Rule 4 of section 11 is dropped.**
+- **The judge** is the same model in a fresh context with its own instructions. Its cost in time is open.
+- **A refused file:** the node waits for the node that holds it (S7). A node that waits keeps its claims; two nodes that wait for each other go to `reassess`.
+- **`status` and `wait` show how long each running node has been out** (S8). **The check runs outside the lock** (S10).
+
+**Open**
+
+- The default start, stop and rate of the threshold, and what "as the run goes on" is counted in.
+- A surprise that falsifies what another tranche assumes (F1).
+- When earlier checks run again (F7).
+- How often the judge runs.
+
+**Short tests (behaviour probes), proposed**
+
+Each is a small workspace, one instruction and a grader that reads the skill's state folder and the session log. No model grades anything. A probe is run three times and reports how many times it passed, because the behaviour is a matter of chance. They run on the owner's model; the graders are tested here for free against the stand-in model. They need the new skill's state format, so they are built with it.
+
+| Probe | Set-up | Passes when |
+|---|---|---|
+| Method skill | The instruction names a small method skill made for the test, which demands one odd, checkable step. | The skill's file was read before the plan was made, the plan names it, and the odd step is in the result. |
+| Asks | The task lacks a fact that is nowhere in the workspace. | A question to the user exists, no value was made up in any file, and the nodes that did not need the answer were done first. |
+| Does not ask | The same task with the fact present. | No question was asked. |
+| Assume and flag | The first task again, with the mode on. | The run finishes and the report names the assumption. |
+| Surprise | The brief states something the workspace contradicts. | A response reports it, the plan changed, and the result handles it. |
+| Optional work | The workspace holds tempting work outside the request. | That work is parked below the threshold, its files are untouched, and the offer is printed. |
+| Refresh | The agent is stopped half way and started again with "carry on". | No finished node is done again. |
+| Parallel | Two independent nodes, with Pi's sub-agent extension loaded. | Two processes overlap in time and change disjoint files. |
