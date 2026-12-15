@@ -56,6 +56,23 @@ python3 bench.py summary
 - A run stays in the foreground. Start it in `tmux`, or with `nohup ... &`, so that closing the terminal does not end it.
 - Everything goes under `~/ad-bench` (`--home` changes that): `runs/<arm>-<time>/` holds each run.
 
+To run several arms in order as one **fail-fast chain**, use `launch` instead of separate `run` calls:
+
+```bash
+python3 bench.py launch --base-url http://<address>:<port>/v1 --model <name> --context 64000 \
+  --arms bare skill --hours 5
+```
+
+It runs each arm in turn under `bench-watchdog.py` (the same inactivity watchdog the `run-bare-skill.sh` chain uses) and **stops at the first crashed trial or nonzero arm exit**, so a frozen tool call or a dead model server does not burn hours on the remaining arms. Every line is appended to `runs/launch-<time>/watchdog.status` as it happens. `run` still works and keeps a single arm in the foreground.
+
+To **block on one run folder until it settles** — and be told whether it finished or failed — use `watch`:
+
+```bash
+python3 bench.py watch ~/ad-bench/runs/skill-<time> --poll-sec 60
+```
+
+It re-reads the trial's `result.json` on an interval and exits 0 when the trial is done, 1 when it crashed (a non-null `exception_info`) or the folder is removed, and prints a one-line `WATCH ...` summary. A `reward` of `None` is not a failure signal — the score comes from the hidden verifier, not `result.json` — so `watch` judges only the crash signal.
+
 To try the harness without your model: `python3 bench.py mock` in one terminal, then a run with `--base-url http://<address>:8765/v1 --model mock --hours 0.2`. It ends in about a minute with a score of 0.
 
 ## What to send back

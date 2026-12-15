@@ -18,6 +18,7 @@ README.md beside this file says what each arm is and what to send back.
 """
 import argparse
 import collections
+import copy
 import datetime
 import glob
 import hashlib
@@ -223,7 +224,9 @@ def watch(out, image, stop, snap_minutes):
                 f.write(f"{now()} {type(e).__name__}: {e}\n")
 
 
-def cmd_run(a):
+def _run_arm(a):
+    """Build the task, run one arm to its time limit with sensors, and save bench.json.
+    Returns (run_folder, exit_code). Used by `run` (one arm) and by `launch` (a chain)."""
     home = os.path.abspath(os.path.expanduser(a.home))
     os.makedirs(home, exist_ok=True)
     missing = lacking()
@@ -268,6 +271,11 @@ def cmd_run(a):
         record.update({"finished_at": now(), "exit_code": locals().get("code")})
         save()
     print(summary(out))
+    return out, code
+
+
+def cmd_run(a):
+    _run, code = _run_arm(a)
     return code
 
 
@@ -988,6 +996,156 @@ def cmd_mock(a):
     http.server.ThreadingHTTPServer(("0.0.0.0", a.port), Mock).serve_forever()
 
 
+# ---------------------------------------------------------------------------
+# launch / watch: run a chain of arms under the inactivity watchdog, fail-fast.
+#
+# `run` blocks for the whole time limit, so a frozen tool call burns the rest of a trial
+# silently (the failure behind bench-watchdog.py). `launch` runs arms in order, each under
+# bench-watchdog.py, and stops the chain the moment a trial crashes or an arm exits nonzero:
+# the failure is caught in minutes, not at the end of a multi-hour arm. `watch` blocks on one
+# run folder and returns when it finishes or fails, so the main agent can block on it and be
+# told about a failure without polling.
+# ---------------------------------------------------------------------------
+
+def trial_outcome(run_dir):
+    """('crashed', detail) when the trial ended on an error, ('done', None) when it produced a result,
+    ('unknown', None) while it is still running or nothing readable exists yet."""
+    trial = latest_trial(run_dir)
+    if not trial:
+        return "unknown", None
+    res = os.path.join(trial, "result.json")
+    if not os.path.isfile(res):
+        return "unknown", None
+    try:
+        d = json.load(open(res, encoding="utf-8"))
+    except (OSError, ValueError):
+        return "unknown", None
+    exc = d.get("exception_info")
+    if exc:
+        return "crashed", f"exit {exc.get('exit_code')} {exc.get('failed_operation') or 'agent error'}"
+    return "done", None
+
+
+def session_last_write(run_dir):
+    """Seconds since the agent last wrote a session log — its own liveness signal. A tool call that
+    blocks forever stops writing here while the trial is still 'running'. None if there is none."""
+    trial = latest_trial(run_dir)
+    if not trial:
+        return None
+    newest = None
+    for path in glob.glob(os.path.join(trial, "agent", "pi", "sessions", "*.jsonl")):
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            continue
+        if newest is None or mtime > newest:
+            newest = mtime
+    return None if newest is None else time.time() - newest
+
+
+def wait_for_outcome(run_dir, timeout=60.0):
+    """Poll trial_outcome until it is not 'unknown' (result.json settles a moment after the
+    trial process exits). Returns the outcome tuple; 'unknown' if it never settles."""
+    deadline = time.monotonic() + timeout
+    outcome = ("unknown", "no result.json yet")
+    while time.monotonic() < deadline:
+        outcome = trial_outcome(run_dir)
+        if outcome[0] != "unknown":
+            return outcome
+        time.sleep(2)
+    return outcome
+
+
+def cmd_watch(a):
+    """Block on one run folder until it finishes or fails; print a one-line status and exit.
+    Exit 0 when the trial is done, 1 when it crashed, 2 when the folder does not exist. The main
+    agent blocks on this to be told about a failure without polling."""
+    home = os.path.abspath(os.path.expanduser(a.home))
+    out = a.run if os.path.isdir(a.run) else os.path.join(home, "runs", a.run)
+    if not os.path.isdir(out):
+        print(f"WATCH {a.run}: no such run folder", flush=True)
+        return 2
+    name = os.path.basename(out)
+    while True:
+        state, detail = trial_outcome(out)
+        if state == "crashed":
+            print(f"WATCH {name}: FAILED {detail}", flush=True)
+            return 1
+        if state == "done":
+            print(f"WATCH {name}: done", flush=True)
+            return 0
+        age = session_last_write(out)
+        idle = f" (session idle {int(age)}s)" if age is not None else ""
+        print(f"WATCH {name}: running{idle}", flush=True)
+        time.sleep(a.poll_sec)
+
+
+def cmd_launch(a):
+    """Run arms in order under bench-watchdog.py, fail-fast. Stops the chain at the first crashed
+    trial or nonzero arm exit, leaving the trace under runs/launch-<ts>/watchdog.status."""
+    home = os.path.abspath(os.path.expanduser(a.home))
+    missing = lacking()
+    if missing:
+        sys.exit("cannot launch: " + "; ".join(missing))
+    out = os.path.join(home, "runs", f"launch-{datetime.datetime.now():%Y%m%d-%H%M%S}")
+    os.makedirs(out)
+    status_path = os.path.join(out, "watchdog.status")
+    lock = threading.Lock()
+
+    def log(line):
+        stamp = f"[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}]"
+        with lock:
+            print(line, flush=True)
+            try:
+                with open(status_path, "a", encoding="utf-8") as f:
+                    f.write(f"{stamp} {line}\n")
+            except OSError:
+                pass
+
+    def fail(detail):
+        log(f"FAIL {detail}")
+        raise SystemExit(1)
+
+    # The inactivity watchdog that catches a frozen tool call mid-arm: it watches the agent
+    # containers, captures diagnostics and kills a hung tool process, escalating to the container.
+    try:
+        watchdog = subprocess.Popen(
+            ["python3", os.path.join(HERE, "bench-watchdog.py"), "--stale-min", str(a.stale_min),
+             "--interval", str(max(15, int(a.stale_min * 3)))],
+            stdout=open(os.path.join(out, "watchdog.log"), "w", encoding="utf-8"),
+            stderr=subprocess.STDOUT)
+    except OSError as e:
+        log(f"WARNING: could not start bench-watchdog.py ({e!r}); no freeze detection this run")
+        watchdog = None
+
+    def stop_watchdog():
+        if watchdog is not None and watchdog.poll() is None:
+            watchdog.terminate()
+            try:
+                watchdog.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                watchdog.kill()
+
+    log(f"launch start: arms={'+'.join(a.arms)} hours={a.hours} watchdog stale-min={a.stale_min}")
+    try:
+        for arm in a.arms:
+            log(f"arm {arm}: starting")
+            arm_a = copy.copy(a)
+            arm_a.arm = arm
+            run_dir, arm_code = _run_arm(arm_a)
+            state, detail = wait_for_outcome(run_dir)
+            log(f"arm {arm}: finished (exit {arm_code}, trial {state}"
+                + (f": {detail}" if detail else "") + ")")
+            if state == "crashed":
+                fail(f"arm {arm} crashed: {detail}")
+            if arm_code != 0:
+                fail(f"arm {arm} exited {arm_code}")
+        log("launch done: all arms ok")
+        return 0
+    finally:
+        stop_watchdog()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--home", default="~/ad-bench", help="where Harbor, the benchmark and the runs go (default ~/ad-bench)")
@@ -1018,6 +1176,23 @@ def main():
     z = sub.add_parser("analyze", help="what the logs of each run show beyond its score, to copy back")
     z.add_argument("runs", nargs="*", help="run folders (default: every run)")
     z.set_defaults(fn=cmd_analyze)
+    l = sub.add_parser("launch", help="run a chain of arms under the watchdog, fail-fast")
+    l.add_argument("arms", nargs="+", choices=ARMS, help="arms to run in order (e.g. bare skill)")
+    l.add_argument("--base-url", required=True, help="the model's OpenAI-style endpoint, as a container reaches it")
+    l.add_argument("--model", required=True, help="the model name the endpoint expects")
+    l.add_argument("--context", type=int, required=True, help="the context window the model is loaded with, in tokens")
+    l.add_argument("--max-output", type=int, help="the most tokens of one reply, when the server sets a limit")
+    l.add_argument("--pi", default="latest", help="the Pi version to run (default latest); give yours to match it")
+    l.add_argument("--hours", type=float, default=5.0, help="time limit per arm (default 5, as in the benchmark)")
+    l.add_argument("--snap-minutes", type=float, default=10.0,
+                   help="how often a copy of the work is kept for `curve` (default 10; about 11 MB each)")
+    l.add_argument("--stale-min", type=float, default=20.0,
+                   help="inactivity that marks a trial stale for the watchdog (default 20 min)")
+    l.set_defaults(fn=cmd_launch)
+    w = sub.add_parser("watch", help="block on one run folder until it finishes or fails")
+    w.add_argument("run", help="a run folder name under runs/, or a path")
+    w.add_argument("--poll-sec", type=float, default=60.0, help="how often to re-check (default 60 s)")
+    w.set_defaults(fn=cmd_watch)
     a = p.parse_args()
     return a.fn(a)
 
