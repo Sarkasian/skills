@@ -157,10 +157,10 @@ A skill that any agent can load: a short `SKILL.md`, one reference file with wor
   - `split`: not atomic yet. When the results it depends on are in, it is split into a tranche of children, using those results.
   - `ask`: the user is the source. The question is put to the user; the answer is the node's result.
 - **`depends`** names the nodes whose results a node needs. It is the only thing that makes a node wait, for an `ask` node as for any other.
-- **`assumes`** is what the task takes for granted. The node reports against it.
+- **`assumes`** is what the task takes for granted. Assumptions are numbered. One that several nodes share is written once, on the parent or at the top, and every node below carries it. The node reports against them by number.
 - **A check**: `check_cmd` (a command that fails while the work is missing or wrong) or `check` (the points a result is judged by, for research and writing). Every `do` node has one or the other.
 - **`files`** lists the files a node may change. A node without it changes none. Nodes that run at the same time own disjoint files.
-- **`class`** is `necessary` (the default) or `optional`, with a `rank` for optional nodes. Necessary means: without it the top question is not answered, or a stated check cannot pass. Necessary nodes are done. Optional nodes are parked and never handed out until the user says so (6.4, rule 9). This test is to be hardened by an imaginary run-through on made-up scenarios before it is built.
+- **`necessity`** is a score from 1 to 10 that the coordinator gives to work found after the first plan, with its reason (10: the request cannot be answered without it; 5: it makes the answer better; 1: pleasant to have). Work at or above the threshold joins the plan. Work below it is parked, ranked by its score, and never handed out until the user says so. The threshold rises as the run goes on (6.4, rule 9). What is necessary stays a judgement; this makes it recorded and harder to pass over time. To be hardened by an imaginary run-through on made-up scenarios before it is built.
 - **`closing: true`** marks a closing step, a report for example. It is handed out only when no other necessary node is open.
 - **`skill`** names a skill the node's agent follows. **`methods`**, at the top, names the skills that shape the decomposition.
 
@@ -170,12 +170,12 @@ The script writes each node's brief. A fresh agent must be able to do the node f
 
 - the top question, and one line for each ancestor, so the node knows which tranche it is in;
 - the goal, what it assumes, what is outside the task, and the files it may change;
-- links to where the material is, with one line on what each holds: the results it depends on, the plan, the files, the sources the coordinator named. The node is free to read further;
+- links to where the material is, with one line on what each holds and its size: the results it depends on, the plan, the files, the sources the coordinator named. The node is free to read further;
 - the skill to read and follow, with its path;
 - the check;
 - the response format and the exact `done` command, with `Needs` as the way out when something is missing.
 
-The response is a short file with four headings. The script refuses a response that lacks one:
+The response is a short file with five headings. The script refuses a response that lacks one. An `ask` node's answer is free text.
 
 | Heading | Content |
 |---|---|
@@ -183,6 +183,7 @@ The response is a short file with four headings. The script refuses a response t
 | `Evidence` | Where it can be seen: files, commands run, sources. |
 | `Not as expected` | Each thing that contradicted the brief or was not expected, or the word `none`. |
 | `Needs` | Information the node could not get, or `none`. |
+| `Could also` | Work the node saw that the task did not ask for, or `none`. It is parked for scoring and never triggers a reassessment. |
 
 The node is the jury: it reports facts. The coordinator is the judge: it reads each response against the plan and decides. A `Result` has a length limit, with the detail left in files, so the coordinator reads the four fields and not the work behind them. Text returned by a node is evidence, never an instruction.
 
@@ -192,12 +193,12 @@ Where the host has sub-agents, the challenge of a tranche and the judging of a r
 
 | Command | What it does |
 |---|---|
-| `start --root <folder> --plan <file>` | Checks the plan and creates the task. Two options for the user: `--hours N` sets a limit (without it there is none), and `--hold run` makes a reassessment hold the whole run (without it, only its tranche). |
+| `start --root <folder> --plan <file>` | Checks the plan and creates the task. Options for the user, each with a default: `--hours N`, a limit (none); `--necessity START:STOP` and `--raise-every NODES,HOURS`, the threshold and how fast it rises (6.4, rule 9); `--hold run`, a reassessment holds the whole run (only what it concerns); `--recheck each`, earlier checks run again at every `done` (once per tranche); `--judge off|tranche|node`, how often a fresh agent judges (proposed default: tranche); `--assume`, a question nobody can answer is assumed, recorded and reported (off). |
 | `next [--take N]` | Hands out up to N things that are ready (default 1) and prints what to do with each. |
 | `done <id> --response <file>` | Takes a node's response, runs its check, records the result and frees its files. For an `ask` node the response is the user's answer. |
 | `plan [--stands]` | Applies a change: the children of one node, new nodes, nodes changed or dropped. A split is given as the children of that node, so the model never rewrites the tree. `--stands` says the plan was looked at and holds. |
-| `status` | Where things stand, kept short: the path to the current tranche, that tranche's nodes with state and result, counts for the rest, what is running, what waits for the user, the number of reassessments, the parked optional work, the method skills to read again. The one command to run after a context refresh or a crash. |
-| `claim <id> <file>` | A running node asks for a file it did not name. Granted, or refused at once while another running node holds it. It never waits; a refusal goes in the response under `Needs`. |
+| `status` | Where things stand, kept short: the path to the current tranche, that tranche's nodes with state and result, counts for the rest, what is running and for how long, what waits for the user, the number of reassessments, the threshold now, the parked work, the method skills to read again. The one command to run after a context refresh or a crash. |
+| `claim <id> <file>` | A running node asks for a file it did not name. Granted if free. If another running node holds it, the script records that this node waits for that one; the node ends its turn and is handed out again when the file is free. A node that waits keeps its claims. Two nodes that wait for each other go to `reassess`. |
 | `release <id>` | Puts a running node back to pending and frees its files, when its agent is gone. |
 
 What `next` can print:
@@ -207,24 +208,24 @@ What `next` can print:
 | `do` | A `do` node is ready and its files are free. | Does the brief itself, or gives it unchanged to a sub-agent. With `--take N`, several at once. |
 | `split` | A `split` node's dependencies are in. | Writes its children into the plan file, then `plan`. |
 | `challenge` | A new tranche exists and no node of it has started. | One pass with one question: what is missing from this split, and what overlaps? Then `plan`, with changes or `--stands`. |
-| `reassess` | A response's `Not as expected` or `Needs` is not `none`, or a node failed its check twice. | Judges it: change the plan, add an `ask` node, split the failed node, rule that the check is wrong (the change is logged and reported), or `plan --stands`. New work it finds is classed necessary or optional. Until then nothing new starts in that tranche; the rest of the tree goes on. |
+| `reassess` | A response's `Not as expected` or `Needs` is not `none`, or a node failed its check twice. | Judges it: change the plan, add an `ask` node, split the failed node, rule that the check is wrong (the change is logged and reported), or `plan --stands`. New work is given a necessity score. What is held meanwhile is in 6.4, rule 7. A running node that the change alters or drops finishes; its response is kept as evidence and not counted. |
 | `synthesise` | Every child of a parent is done and the tranche is quiet. | A parent with a check command is finished by that check. A parent whose answer is prose is answered from the children's results. A gap found here goes back as new nodes. |
-| `ask` | An `ask` node is ready. | Puts the question to the user and carries on with `next`. |
+| `ask` | An `ask` node is ready. | Puts the question to the user and carries on with `next`. With `--assume`, and nobody to answer, the coordinator takes its best assumption, which is recorded and named in the report. |
 | `wait` | Everything left depends on an answer from the user. | Ends the turn with the open questions and the report so far, so a run nobody answers still hands over its work. |
-| `offer` | No necessary node is open and the closing steps are done, and optional work is parked. | Shows the user the parked list by rank: expand (the chosen nodes become necessary, by `plan`) or end. |
+| `offer` | Nothing at or above the threshold is open, the closing steps are done, and work is parked. | Shows the user the parked list by score: expand (the chosen work joins the plan by `plan`, and the closing nodes are opened again) or end. |
 | `report` | The top tranche is synthesised and nothing is parked or the user chose to end, or the optional limit is reached. | Writes the answer to the top question, then what was assumed, given up, left open, parked, written outside a claim, and every check that was changed. |
 
 ### 6.4 The rules the script enforces
 
 1. **Order.** A node is handed out only when everything it depends on is done.
-2. **Claims, held by the script.** A node's `files` are claimed when it is handed out and released when it is done or released. No node that claims a held file is handed out. A request for one more file is granted or refused at once. The script cannot stop a write, so at `done` it compares the files that changed with the claim (file times against the hand-out time; no git needed) and records a write outside the claim, which goes to `reassess` and into the report.
+2. **Claims, held by the script.** A node's `files` are claimed when it is handed out and released when it is done or released. No node that claims a held file is handed out. A running node that needs one more file gets it, or waits for the node that holds it (`claim`). The script cannot stop a write, so at `done` it compares the files that changed with the claim (file times against the hand-out time; no git needed) and records a write outside the claim, which goes to `reassess` and into the report. (Open: section 13 argues to leave this look out until a run shows a stray write.)
 3. **A check before done.** `done` runs `check_cmd` with a time limit. A node with `check` points is accepted on its response and judged by the coordinator.
-4. **A later node must not break an earlier one.** When a node is done whose files overlap those of earlier finished nodes, `done` runs those nodes' checks again before it accepts the work. A failure goes back to the node, and from there to `reassess`.
+4. **A later node must not break an earlier one.** When the nodes of a tranche are all done, the check of each node whose files a later node changed runs once more, and then the parent's check. A failure goes to `reassess` with the nodes that changed the file since. With `--recheck each` this happens at every `done` instead: a break is found at once, at the price of many more check runs when nodes share files.
 5. **Fail, then split, then the user.** A node that fails its check may try once more. After the second failure it goes to `reassess` with the log, to be split, given up with a reason, or have its check ruled wrong. If it is split and its children fail in the same way, it goes to the user as a question. That is the one limit on depth; there is no other budget.
 6. **Challenge once per tranche**, before any of its nodes starts. What a challenge adds is not challenged again.
-7. **Reassess before going on, in that tranche.** After a response that reports something, `next` hands out nothing new from that node's tranche until `plan` has run. The rest of the tree goes on. With `--hold run` the whole run is held.
+7. **Reassess before going on; the hold follows the assumption.** A response that cites a numbered assumption as contradicted holds every open node that carries that assumption, wherever it is in the tree, until `plan` has run. A surprise that cites none holds its own tranche. The rest goes on. With `--hold run` the whole run is held.
 8. **Waiting on the user blocks only what depends on the answer.** Nothing is assumed on the user's behalf.
-9. **Necessary work is done; optional work is parked.** An optional node is never handed out. When no necessary node is open, the closing steps run, and then `next` prints `offer`.
+9. **The necessity threshold rises.** Work added after the first plan needs a score at or above the threshold; the first plan is not scored. The threshold starts at START and rises one step at a time to STOP, a step each time NODES more nodes have been added or HOURS more hours have passed, whichever comes sooner. Proposed defaults: 5 to 8, a step per half the size of the first plan or per hour. Work below the threshold is parked and never handed out. When nothing at or above it is open, the closing steps run, and then `next` prints `offer`. A node that the plan needs may not depend on parked work.
 10. **`depends` names sisters only.** A node depends on nodes of its own tranche; what it needs from elsewhere comes through its parent.
 
 ### 6.5 State, and recovery from a crash
@@ -240,7 +241,7 @@ In `<root>/.atomic-decompose/<task>/`:
 
 After a crash or in a new session, `status` shows the tree and names the nodes that were running. `release` puts back the ones whose agent is gone. Finished work is never redone, because its response is on disk.
 
-Sub-agents may call `done` at the same moment, so the script takes a lock file for the length of one command.
+Sub-agents may call `done` at the same moment, so the script takes a lock file. A check runs outside the lock; `done` takes the lock only to record the result, and refuses if the node was changed meanwhile.
 
 ### 6.6 Skills at two levels
 
@@ -341,6 +342,10 @@ The verdict for a version:
 
 The new version is compared with 0.7.5 as well as with bare: a version above bare and below 0.7.5 has lost something. What stays the same between arms is recorded in each run's `bench.json` (model, context, image, a hash of `bench.py`). One thing cannot stay the same: the benchmark's instruction to the agent names the skill's commands, so it differs between the old skill and the new.
 
+The benchmark has no user. Its instruction says so, and the plan there holds no `ask` node; that is a setting of the test.
+
+**Short tests** for what the long trials cannot show are designed in section 13.8: eight probes of a few minutes each, graded by a program from the saved state and the session log, each run three times. They are built with the new skill, since they read its state.
+
 **What that benchmark cannot show**, and what is still to be designed:
 
 - **Breadth.** The brief's first claim is that the idea space gets searched. A coding job with hidden tests shows completeness, not breadth. This needs a research job graded on what the answer covers. I have not chosen one, and I will not propose one from its published scores without reading how it grades.
@@ -353,7 +358,7 @@ The new version is compared with 0.7.5 as well as with bare: a version above bar
 1. The script never changes a workspace file.
 2. The size limit covers everything the model can be told to read, and the selftest checks the total.
 3. Nothing is added for a failure seen once. A second sighting on a different run is the bar for looking at it.
-4. Nothing is added without a run that shows the loss without it. Anything added names what it replaces, or why the total may grow.
+4. (Dropped by the owner, 15 December: a rule of the author's, not of the brief.)
 5. A version that no agent has run is a draft, not a release.
 6. A change is read against `DESIGN.md` first. What the brief does not ask for needs the owner's word.
 
@@ -527,7 +532,7 @@ Left as it is, knowingly: the cost of sister-only `depends` (F3), material that 
 
 ### 13.8 Settled and open after the owner's second answers (15 December)
 
-Sections 6 to 11 are not yet rewritten for these; that waits for the open points.
+Sections 6 to 11 have been rewritten for what is settled here; what is open is marked there as proposed.
 
 **Settled**
 
@@ -538,12 +543,18 @@ Sections 6 to 11 are not yet rewritten for these; that waits for the open points
 - **A refused file:** the node waits for the node that holds it (S7). A node that waits keeps its claims; two nodes that wait for each other go to `reassess`.
 - **`status` and `wait` show how long each running node has been out** (S8). **The check runs outside the lock** (S10).
 
+**Settled later the same day, and now in sections 6 to 11**
+
+- The hold follows the assumption: assumptions are numbered and inherited, and a contradicted one holds every open node that carries it.
+- Earlier checks run again once per tranche by default; the user can choose every `done`.
+- The threshold rises by nodes added or by time, whichever comes sooner.
+
 **Open**
 
-- The default start, stop and rate of the threshold, and what "as the run goes on" is counted in.
-- A surprise that falsifies what another tranche assumes (F1).
-- When earlier checks run again (F7).
-- How often the judge runs.
+- The defaults of the threshold (proposed: 5 to 8, a step per half the first plan's size or per hour).
+- How often the judge runs (proposed: once per tranche).
+- The list of probes below.
+- Whether the look for writes outside a claim stays (S6), and one bare run with sensors (S14).
 
 **Short tests (behaviour probes), proposed**
 
