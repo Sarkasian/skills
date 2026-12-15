@@ -438,7 +438,7 @@ Left as it is, knowingly: no rollback (C6), a harder plan format for weak models
 
 ## 13. Second red team (14 December, evening)
 
-An attack on sections 6 to 11 as they stand after the owner's answers, again by the author, so not independent. It looks mainly at what was added since section 12. Nothing above has been changed for it.
+An attack on sections 6 to 11 as they stand after the owner's answers, again by the author, so not independent. It looks mainly at what was added since section 12. Nothing above has been changed for it. Section 13.7 holds the owner's answers of 15 December, which correct some of it.
 
 ### 13.1 Nothing bounds the run any more
 
@@ -513,3 +513,14 @@ An attack on sections 6 to 11 as they stand after the owner's answers, again by 
 | S17 | **Count the lines of stage 1 when it is built** and re-estimate stage 2 from that, not from this table. | I1, I2 |
 
 Left as it is, knowingly: the cost of sister-only `depends` (F3), material that steers a node (G4), and the one-in-nine false pass (H1), which reading 1 exists to catch.
+
+### 13.7 The owner's answers (15 December)
+
+| Finding | Answer | What follows |
+|---|---|---|
+| H2, S13 | The 112 was not the skill. The harness lacked a time limit on a test run, which other harnesses have. The run is not counted and the matter is closed. | H2 and S13 are withdrawn. `bench.py` has had a per-test limit since `8e9a951`. |
+| G1 | Wrong as written: Pi has sub-agents. Its README says it ships without them, and it ships an extension (`examples/extensions/subagent`) that runs each sub-agent as a separate `pi` process with its own instructions. A judge on a different model is not to be required: swapping local models in and out of memory costs too much time. A judge with its own instructions is open for discussion. | G1 stands only for a host with no way to start a second agent. The benchmark runs so far did not load the extension. |
+| G2, S11 | A quote and a source per fact belongs in a deep research skill, not in atomic-decompose. | Removed from S11. The size beside each link stays. |
+| I1 | Rule 4 of section 11 is a rough guide, not a hard rule. | I1 is reduced to its last point: the size estimate for stage 2 is not to be trusted until stage 1 is counted (S17). |
+| H5 | Overstated. The benchmark can exercise the tree, the challenge, fail then split, reassessment and the re-run of checks. It cannot exercise `ask` and `wait`, the two classes and the offer, claims and parallel nodes, method skills, or a fresh judge. | The second test of S16 is needed for those only. |
+| E1, H4, F1, F5 to F8 | To be discussed. | Open. |
