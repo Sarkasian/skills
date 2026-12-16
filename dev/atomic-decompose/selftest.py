@@ -396,7 +396,7 @@ def test_a_follow_up_is_added_or_parked_before_the_plan_stands():
         f.write("# w1\n")
     respond(task, "1", follow="- The second file was never read.\n2. A nicer name for mod.py.\n")
     code, out, _ = ad("done", "1", "--task", task)
-    check("2 follow-up(s) recorded (F1, F2)" in out and "it ends when `next` prints `report`" in out,
+    check("2 follow-up(s) recorded (F1, F2)" in out and "the task ends when `next` prints `report`" in out,
           f"done records each line under Follow up, and says the task is not over: {out}")
     code, out, _ = ad("next", "--task", task)
     check(action(out) == "ACTION review (1" and "F1 (node 1): The second file was never read." in out
@@ -434,6 +434,25 @@ def test_a_follow_up_is_added_or_parked_before_the_plan_stands():
     refused("score_high", 2, "park", "F7", "--score", "6", "--why", "x", "--task", task)
     code, out, _ = ad("park", "F7", "F8", "--score", "5", "--why", "x", "--task", task)
     check(code == 0, f"after five additions the threshold is 6, and a 5 is parked: {out}")
+
+
+def test_the_deliverable_is_finished_at_the_report():
+    root = workspace("deliver")
+    refused("plan_invalid", 2, "start", "--root", root, "--name", "x", "--plan", plan_file(root, [node("1")], "bad.json", deliverable=""))
+    code, out, _ = ad("start", "--root", root, "--name", "none", "--plan", plan_file(root, [node("1")], "none.json"))
+    check("names no `deliverable`" in out, f"start says when the plan names no deliverable: {out}")
+    task = start(root, [node("1")], deliverable="out/report.md")
+    code, out, _ = ad("next", "--task", task)
+    check("`out/report.md` is finished last" in out, f"the brief says when the deliverable is finished: {out}")
+    write(os.path.join(root, "out", "report.md"), "a draft")
+    code, out, _ = do(root, task, "1")
+    check("which is when `out/report.md` is finished" in out, f"done on the last node names the deliverable: {out}")
+    code, out, _ = ad("next", "--task", task)
+    check("`out/report.md` has 7 characters now. That is a draft" in out, f"the review says the file is a draft: {out}")
+    ad("plan", "--stands", "--task", task)
+    code, out, _ = ad("next", "--task", task)
+    check(action(out) == "ACTION report" and "Last step: write the final `out/report.md` now" in out
+          and "the draft in it has 7 characters" in out, f"the report hands out the deliverable as the last step: {out[:400]}")
 
 
 # ------------------------------------------------------------------ the skill's text

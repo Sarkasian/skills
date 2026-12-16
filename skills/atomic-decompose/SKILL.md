@@ -21,6 +21,7 @@ Read only what the plan needs. Then write a JSON file:
 
 ```json
 {"question": "Does the invoice service send reminders, with tests?",
+ "deliverable": "docs/reminders.md",
  "nodes": [
   {"id": "1", "title": "Reminder: the due-date rule",
    "goal": "In billing/reminder.py write due(invoice, today): true when the invoice is unpaid and 7 or more days late.",
@@ -34,6 +35,7 @@ Read only what the plan needs. Then write a JSON file:
 ```
 
 - **`question`**: the one question the finished work answers.
+- **`deliverable`**: the one file the job asks for at the end (a report, a document), where there is one. No node finishes it: nodes may put their part into it as a draft, and `report` is the step that finishes it, after the review.
 - **Split so that nothing is missing and nothing overlaps.** Lay out the whole breadth of the request first: every part it names, and every part it needs but does not name. Then split each part until every node is atomic: one outcome, small enough for one sitting, with a `goal` that can be read alone (write in the facts you looked up, or name what to read).
 - **A node is smaller than a deliverable.** "Implement the library" or "write the report" is a part, not a node: split it by module, class, group of functions or section. A plan with one node per deliverable gives you nothing you would not have done without it.
 - **Every node has a check.** `check_cmd` is one command that fails while the work is missing or wrong, and that ends by itself: give a test run a timeout. It runs in the workspace, with a limit of 600 seconds. For research and writing, `check` is a list of points the result is judged by.
@@ -68,6 +70,6 @@ The plan is expected to change: a result may show that work is missing, wrong or
 ## Rules
 
 - Do the node `next` gave you, not another one. Work outside the plan is not checked and is forgotten after a context refresh: put it in the plan first.
-- The task ends when `next` prints `report`, not when the last node is done. Write the final answer or deliverable then, from all the results.
+- The task ends when `next` prints `report`, not when the last node is done. Finish the answer or the deliverable then, from all the results.
 - Never write to `state.json` or `log.jsonl`.
 - On `ERROR [code]`, do what the message says.

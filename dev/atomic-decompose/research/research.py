@@ -219,9 +219,14 @@ def run_case(a, arm, case, query, image, net, out):
         text = open(report, encoding="utf-8", errors="replace").read().strip() if os.path.isfile(report) else ""
         sessions = [bench.read_jsonl(p) for p in sorted(glob.glob(os.path.join(out, "agent", "sessions", "*.jsonl")))]
         tasks = probes.read_tasks(os.path.join(out, "work"))
+        if os.path.isfile(report):  # against `report_at` of a plan: was the report touched after the script's last step?
+            record["report_written"] = datetime.datetime.fromtimestamp(
+                os.path.getmtime(report), datetime.timezone.utc).isoformat(timespec="seconds")
         record.update(report_chars=len(text), tool_calls=sum(len(bench.session_steps(s)) for s in sessions),
                       wiki=wiki_counts(os.path.join(out, "agent", "wiki.jsonl")),
                       plans=[{"nodes": len(state.get("nodes") or {}),
+                              "deliverable": (state.get("plan") or {}).get("deliverable"),
+                              "report_at": max((x.get("ts", "") for x in log if x.get("event") == "report"), default=None),
                               "followups": len(state.get("followups") or []),
                               "parked": sum(1 for f in state.get("followups") or [] if f.get("parked")),
                               "events": {e: sum(x.get("event") == e for x in log) for e in sorted({x.get("event") for x in log})}}

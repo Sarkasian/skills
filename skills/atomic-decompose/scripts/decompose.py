@@ -98,7 +98,11 @@ def plan_problems(plan):
     """Every reason the plan cannot be run, each with what to write instead. Ids are made strings in place."""
     if not isinstance(plan, dict):
         return ['the plan is not a JSON object: write {"question": "...", "nodes": [...]}']
-    out = [f"unknown key `{k}` at the top (known: question, nodes)" for k in plan if k not in ("question", "nodes")]
+    out = [f"unknown key `{k}` at the top (known: question, deliverable, nodes)" for k in plan
+           if k not in ("question", "deliverable", "nodes")]
+    if "deliverable" in plan and not (isinstance(plan["deliverable"], str) and plan["deliverable"].strip()):
+        out.append("`deliverable` must be the path of the file the finished work hands over, like \"report.md\"; "
+                   "leave it out when there is no such file")
     if not (isinstance(plan.get("question"), str) and plan["question"].strip()):
         out.append("`question` is missing: the one question the finished work answers")
     nodes = plan.get("nodes")
@@ -205,6 +209,14 @@ class Task:
                     out[i], changed = cause, True
         return out
 
+    def deliverable(self):
+        """(name, path, characters in it now) of the file the finished work hands over, or None."""
+        name = self.plan.get("deliverable")
+        if not name:
+            return None
+        path = os.path.join(self.root, name)
+        return name, path, os.path.getsize(path) if os.path.isfile(path) else 0
+
     def followups(self):
         """(undecided, added, parked). A follow-up is added when a node of the plan names it under `from`."""
         named = {f for n in self.nodes.values() for f in n.get("from") or []}
@@ -291,6 +303,9 @@ def brief(task, i):
             size = f"{os.path.getsize(path)} characters" if os.path.isfile(path) else "not written"
             lines.append(f"- {path} ({size}): node {d}, {task.nodes[d]['title']}")
         lines.append("")
+    if task.deliverable():
+        lines += ["## The deliverable", "", f"`{task.deliverable()[0]}` is finished last, when `next` prints `report`, from "
+                  "every result. This node may put its part into it as a draft; it does not finish it.", ""]
     if n.get("skill"):
         lines += ["## Skill to follow", "", f"Read the skill `{n['skill']}` first and do this task its way.", ""]
     lines += ["## Check", ""]
@@ -393,8 +408,12 @@ def cmd_start(a):
     write(os.path.join(folder, "state.json"), json.dumps(state, indent=1))
     os.makedirs(os.path.join(folder, "responses"))  # so that a shell redirect into it works
     log(folder, "started", nodes=len(plan["nodes"]))
+    note = ""
+    if not plan.get("deliverable"):
+        note = ("\nThe plan names no `deliverable`. If the job asks for one file at the end (a report, a document), add "
+                f"\"deliverable\": \"<path>\" to {os.path.join(folder, 'plan.json')} and run `plan`.")
     print(f"STARTED {folder}\n{len(plan['nodes'])} nodes. To change the plan later, edit {os.path.join(folder, 'plan.json')} "
-          f"and run `plan`.\nNow run:\n    {ad(folder, 'next')}")
+          f"and run `plan`.{note}\nNow run:\n    {ad(folder, 'next')}")
 
 
 def cmd_next(a):
@@ -446,8 +465,13 @@ def review(task):
     blocked, last = task.blocked(), st["reviews"] >= REVIEWS
     lines = [f"ACTION review ({st['reviews']} of {max(st['reviews'], REVIEWS)})", "",
              "No node is left, and that is not yet the end. Judge the whole result against the question, not node by node:",
-             "", f"    {task.plan['question']}", "",
-             "1. Hold the result against what the job was given: its tests, gate, specification or the request itself, "
+             "", f"    {task.plan['question']}", ""]
+    d = task.deliverable()
+    if d:
+        lines += [f"`{d[0]}` " + (f"has {d[2]} characters now. That is a draft" if d[2] else "is not written yet")
+                  + ": it is finished after this review, when `next` prints `report`, and what this review adds has to "
+                  "reach it. Do not end the task here.", ""]
+    lines += ["1. Hold the result against what the job was given: its tests, gate, specification or the request itself, "
              "not the checks you wrote. If that can be run, run it now and read what fails.",
              "2. Read what the nodes reported:"]
     for i in reported:
@@ -482,7 +506,14 @@ def final_report(task):
     text = report(task)
     write(os.path.join(task.dir, "report.md"), text)
     log(task.dir, "report")
-    print("ACTION report\n\nNo node is left to do. Give the user the answer to the question from the results below, "
+    d = task.deliverable()
+    print("ACTION report\n")
+    if d:
+        print(f"Last step: write the final `{d[0]}` now ({d[1]}"
+              + (f"; the draft in it has {d[2]} characters" if d[2] else "; it is not written yet") + "). Go through "
+              "every result below and the response files behind them, and put in what the draft lacks: nodes that "
+              "were added later are not in it. The task is finished when that file is.\n")
+    print("No node is left to do. Give the user the answer to the question from the results below, "
           "and say plainly what is under `Not finished`, `Reported by nodes` and `Follow-ups that were not taken up`. If something is still missing, "
           f"add nodes to {os.path.join(task.dir, 'plan.json')} and run `plan`.\n")
     print(text)
@@ -542,7 +573,9 @@ def cmd_done(a):
         print(f"{len(new)} follow-up(s) recorded ({', '.join(f['id'] for f in new)}). At the review each one becomes a node "
               "or is parked with a score.")
     if count == len(task.nodes):
-        print("Every node is done and the task is not: it ends when `next` prints `report`.")
+        d = task.deliverable()
+        print("Every node is done and the task is not: the review comes now, and the task ends when `next` prints `report`"
+              + (f", which is when `{d[0]}` is finished." if d else "."))
     print(f"Now run:\n    {ad(task.dir, 'next')}")
 
 
@@ -628,6 +661,8 @@ def cmd_plan(a):
             if i not in task.nodes:
                 kept[i] = {"state": "pending", "tries": 0}
                 lines.append(f"node {i} added")
+        if new.get("deliverable") != task.plan.get("deliverable"):
+            lines.append(f"the deliverable is {new.get('deliverable') or 'none'}")
         if not lines:
             print("plan.json is the plan already in force; nothing was changed. If the plan holds as it is, run "
                   f"`plan --stands`:\n    {ad(task.dir, 'plan', '--stands')}")
