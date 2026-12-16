@@ -37,7 +37,8 @@ import bench  # noqa: E402  the image and the stand-in model
 import probes  # noqa: E402  one Pi session in a container, and the readers of what it leaves
 import wiki  # noqa: E402
 
-DRBP_COMMIT = "951f187"
+DRBP = ("https://github.com/ZJU-REAL/DRBenchPro.git", "951f187b7e7120b63973926928865294d25d3629")
+DRBP_COMMIT = DRBP[1][:7]
 # The cases, fixed before any run: the first case of every fourth subject area, from the second. The first area
 # is left out because its first question is about an erotic novel, and a refusal would be noise.
 CASES = ("d02_art_design__r01_black_mountain_college__s01", "d06_fashion_beauty__r02_beauty_pageant__s01",
@@ -109,11 +110,24 @@ def host_port(url, default):
     return f"{u.hostname}:{u.port or default}"
 
 
+def drbp_of(a, fetch=True):
+    """The folder of DRBench Pro: --drbp when given, else a clone under the home, fetched at the pinned commit."""
+    if a.drbp:
+        return os.path.abspath(os.path.expanduser(a.drbp))
+    home = os.path.abspath(os.path.expanduser(a.home))
+    if fetch:
+        os.makedirs(home, exist_ok=True)
+        try:
+            bench.fetch(home, {"DRBenchPro": DRBP})
+        except (subprocess.CalledProcessError, OSError) as e:
+            sys.exit(f"DRBench Pro could not be fetched from {DRBP[0]} ({e}); give --drbp <a clone at {DRBP_COMMIT}>")
+    return os.path.join(home, "DRBenchPro")
+
+
 def load_cases(drbp, name="queries.jsonl"):
-    path = os.path.join(os.path.expanduser(drbp), "data", "benchmark", name)
+    path = os.path.join(drbp, "data", "benchmark", name)
     if not os.path.isfile(path):
-        sys.exit(f"{path} is missing: clone https://github.com/ZJU-REAL/DRBenchPro there (commit {DRBP_COMMIT}), "
-                 "or give --drbp")
+        sys.exit(f"{path} is missing: is {drbp} a clone of {DRBP[0]} at {DRBP_COMMIT}?")
     return {row["case_id"]: row for row in bench.read_jsonl(path)}
 
 
@@ -199,7 +213,7 @@ def cmd_run(a):
     missing = [m for m in bench.lacking() if "uvx" not in m]
     if missing:
         sys.exit("cannot run: " + "; ".join(missing))
-    queries = load_cases(a.drbp)
+    queries = load_cases(drbp_of(a))
     cases = a.cases or list(CASES)
     unknown = [c for c in cases if c not in queries]
     if unknown:
@@ -239,7 +253,7 @@ def run_folders(a):
 
 
 def cmd_judge(a):
-    drbp = os.path.abspath(os.path.expanduser(a.drbp))
+    drbp = drbp_of(a)
     hidden = load_cases(drbp, "cases.jsonl")
     tool = ["uv", "run", "--no-project", "--with-editable", drbp, "drbenchpro"]
     env = dict(os.environ, JUDGE_BASE_URL=a.judge_url, JUDGE_MODEL=a.judge_model)
@@ -396,9 +410,10 @@ def cmd_check(a):
     assert mock.say({"tools": [1], "messages": []}) == "mock: finished"
     compile(FORWARD, "forward", "exec"), compile(SEALED, "sealed", "exec")
     assert len(set(CASES)) == 6 and len({c[:3] for c in CASES}) == 6
-    queries = os.path.join(os.path.expanduser(a.drbp), "data", "benchmark", "queries.jsonl")
+    drbp = drbp_of(a, fetch=False)  # check fetches nothing
+    queries = os.path.join(drbp, "data", "benchmark", "queries.jsonl")
     if os.path.isfile(queries):
-        assert set(CASES) <= set(load_cases(a.drbp)), "a fixed case is not in DRBench Pro"
+        assert set(CASES) <= set(load_cases(drbp)), "a fixed case is not in DRBench Pro"
     print("check: the page reader, the parts, the search reader, the spread, the stand-in judge"
           + (" and the six cases hold" if os.path.isfile(queries) else f" hold; the cases were not checked ({queries} is missing)"))
     return 0
@@ -407,7 +422,7 @@ def cmd_check(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--home", default="~/ad-bench", help="where the runs go, under research/ (default ~/ad-bench)")
-    p.add_argument("--drbp", default="~/bench/DRBenchPro", help="a clone of DRBench Pro (default ~/bench/DRBenchPro)")
+    p.add_argument("--drbp", help="a clone of DRBench Pro to use; without it `run` and `judge` fetch it under the home")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check", help="test the parts; no model, no Docker").set_defaults(fn=cmd_check)
     sub.add_parser("summary", help="scores per run and case").set_defaults(fn=cmd_summary)

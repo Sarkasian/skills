@@ -94,9 +94,9 @@ def sh(*cmd, cwd=None):
     subprocess.run(cmd, cwd=cwd, check=True)
 
 
-def fetch(home):
-    """Harbor and LHTB at their pinned commits, under `home`."""
-    for name, (url, sha) in PINS.items():
+def fetch(home, pins=None):
+    """Harbor and LHTB (or the repositories in `pins`) at their pinned commits, under `home`."""
+    for name, (url, sha) in (pins or PINS).items():
         dest = os.path.join(home, name)
         if not os.path.isdir(os.path.join(dest, ".git")):
             sh("git", "clone", "--quiet", url, dest)

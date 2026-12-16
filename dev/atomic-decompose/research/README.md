@@ -33,16 +33,11 @@ It does not test asking the user, checks on code, or resuming. It rewards stated
 
    The last line prints page titles when the copy is served.
 
-2. **DRBench Pro**, for the questions, the hidden facts and the scoring (17 MB of data; `uv` runs it):
+2. `python3 research.py check` tests the parts without a model or Docker.
 
-   ```bash
-   git clone https://github.com/ZJU-REAL/DRBenchPro ~/bench/DRBenchPro
-   git -C ~/bench/DRBenchPro checkout 951f187
-   ```
-
-   Another place: give `--drbp <folder>` before the command name.
-
-3. `python3 research.py check` tests the parts without a model or Docker.
+DRBench Pro itself (the questions, the hidden facts and the scoring; about 20 MB) needs no step: `run` and
+`judge` fetch it from GitHub at a pinned commit into `~/ad-bench/DRBenchPro`, once. `judge` runs it with `uv`.
+To use a clone of your own, give `--drbp <folder>` before the command name.
 
 ## Run
 
