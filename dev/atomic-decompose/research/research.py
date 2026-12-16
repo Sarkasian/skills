@@ -83,17 +83,94 @@ def link(c, host, port):
         return c.close()
     t = threading.Thread(target=pipe, args=(c, u), daemon=True)
     t.start(); pipe(u, c); t.join(); c.close(); u.close()
-def serve(listen, host, port):
+def httplink(c, host, port, rewrite):
+    # The model server rejects Hosts that are not its own address, so the request's Host is
+    # rewritten to the upstream before forwarding. Bodies and responses pass through untouched.
+    try:
+        up = socket.create_connection((host, port), timeout=30)
+        up.settimeout(None)
+    except OSError:
+        return c.close()
+    buf = b""
+    while b"\\r\\n\\r\\n" not in buf:
+        d = c.recv(65536)
+        if not d:
+            return c.close()
+        buf += d
+    head, _, rest = buf.partition(b"\\r\\n\\r\\n")
+    out, cl, chunked = [], 0, False
+    for ln in head.split(b"\\r\\n"):
+        name, sep, val = ln.partition(b":")
+        if not sep:
+            out.append(ln)
+            continue
+        k = name.strip().lower()
+        if k == b"host":
+            out.append(b"Host: " + rewrite)
+        elif k == b"connection":
+            pass
+        else:
+            if k == b"content-length":
+                cl = int(val.strip() or 0)
+            elif k == b"transfer-encoding" and b"chunked" in val.lower():
+                chunked = True
+            out.append(ln)
+    out.append(b"Connection: close")
+    try:
+        up.sendall(b"\\r\\n".join(out) + b"\\r\\n\\r\\n" + rest)
+        if chunked:
+            tail = b""
+            while True:
+                d = c.recv(65536)
+                if not d:
+                    break
+                up.sendall(d)
+                tail = (tail + d)[-16:]
+                if b"\\r\\n0\\r\\n\\r\\n" in tail:
+                    break
+        elif cl:
+            left = cl - len(rest)
+            while left > 0:
+                d = c.recv(min(65536, left))
+                if not d:
+                    break
+                up.sendall(d)
+                left -= len(d)
+    except OSError:
+        pass
+    t = threading.Thread(target=pipe, args=(up, c), daemon=True)
+    t.start(); pipe(c, up); t.join()
+    for s in (c, up):
+        try:
+            s.close()
+        except OSError:
+            pass
+def serve(listen, host, port, rewrite):
     s = socket.create_server(("0.0.0.0", listen))
     while True:
-        threading.Thread(target=link, args=(s.accept()[0], host, port), daemon=True).start()
+        c = s.accept()[0]
+        if rewrite:
+            threading.Thread(target=httplink, args=(c, host, port, rewrite), daemon=True).start()
+        else:
+            threading.Thread(target=link, args=(c, host, port), daemon=True).start()
 for spec in sys.argv[1:]:
     listen, to = spec.split("=")
+    rewrite = None
+    if to.endswith("!h"):
+        to, rewrite = to[:-2], to[:-2].encode()
     host, port = to.rsplit(":", 1)
-    threading.Thread(target=serve, args=(int(listen), host, int(port))).start()
+    threading.Thread(target=serve, args=(int(listen), host, int(port), rewrite)).start()
 """
 SEALED = ("import socket,urllib.request as u\n"
-          "u.urlopen('http://gate:8002/', timeout=20).read(1)\n"
+          "def check(url, auth):\n"
+          " try:\n"
+          "  req = u.Request(url, headers={'Authorization': 'Bearer none'}) if auth else u.Request(url)\n"
+          "  u.urlopen(req, timeout=20).read(1)\n"
+          " except Exception as e:\n"
+          "  print('FAIL ' + url + ': ' + str(e)[:200])\n"
+          "  raise SystemExit(1)\n"
+          "check('http://gate:8002/', False)\n"
+          "check('http://gate:8001/v1/models', True)\n"
           "try:\n socket.create_connection(('1.1.1.1', 443), 5); print('OPEN')\n"
           "except OSError:\n print('SEALED')\n")
 docker = probes.docker
@@ -139,7 +216,7 @@ def seal(a, image, tag):
     net, gate = f"adr-net-{tag}", f"adr-gate-{tag}"
     steps = (("network", "create", "--internal", net),
              ("run", "-d", "--name", gate, "--entrypoint", "python3", image, "-c", FORWARD,
-              "8001=" + host_port(a.base_url, 80), "8002=" + host_port(a.wiki_url, 80)),
+              "8001=" + host_port(a.base_url, 80) + "!h", "8002=" + host_port(a.wiki_url, 80)),
              ("network", "connect", "--alias", "gate", net, gate))
     for step in steps:
         r = docker(*step)
@@ -149,8 +226,8 @@ def seal(a, image, tag):
     r = docker("run", "--rm", "--network", net, "--entrypoint", "python3", image, "-c", SEALED)
     if r.stdout.strip() != "SEALED":
         unseal(net, gate)
-        sys.exit("the container is not sealed, or the Wikipedia copy does not answer at --wiki-url: "
-                 + (r.stdout + r.stderr).strip()[-300:])
+        sys.exit("the container is not sealed, or the gate does not answer for the model or for the "
+                 "Wikipedia copy: " + (r.stdout + r.stderr).strip()[-300:])
     return net, gate
 
 
