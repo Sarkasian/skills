@@ -41,6 +41,8 @@ To use a clone of your own, give `--drbp <folder>` before the command name.
 
 ## Run
 
+To run the comparison of 0.8.2 unattended, follow [`RUN-0.8.2.md`](RUN-0.8.2.md).
+
 ```bash
 python3 research.py run bare  --base-url http://<address>:<port>/v1 --model <name> --context <tokens> \
     --pi <version> --wiki-url http://<address>:8090 --times 2

@@ -372,6 +372,13 @@ def spread(runs):
     return max(means) - min(means), statistics.mean(max(r[c] for r in runs) - min(r[c] for r in runs) for c in shared)
 
 
+def plan_words(p):
+    """What the skill's saved task of one case shows, for `summary`: did the plan grow, was the loop followed to its end."""
+    e = p.get("events") or {}
+    return (f", plan of {p['nodes']} ({p.get('followups', 0)} follow-ups, {p.get('parked', 0)} parked; reviews {e.get('review', 0)}, "
+            f"plan changed {e.get('plan_changed', 0)}, report {'reached' if e.get('report') else 'not reached'})")
+
+
 def cmd_summary(a):
     groups = {}
     for folder in run_folders(a):
@@ -389,7 +396,8 @@ def cmd_summary(a):
             print(f"   {case.split('__')[1][4:][:28]:28} "
                   + (f"breadth {s[0]:5.1f}  depth {s[1]:5.1f}  overall {s[2]:5.1f}" if s else "not judged".ljust(46))
                   + (f"   {c.get('ended')}, {c.get('minutes')} min, {c['wiki']['searches']} searches, {c['wiki']['pages']} pages, "
-                     f"report {c['report_chars']}" + "".join(f", plan of {p['nodes']}" for p in c.get("plans") or []) if c else ""))
+                     f"report {c['report_chars']}" + (f", {c['sessions']} sessions" if c.get("sessions", 1) > 1 else "")
+                     + "".join(plan_words(p) for p in c.get("plans") or []) if c else ""))
         if got and "finished_at" in run:
             print("   mean" + " " * 25 + "breadth {:5.1f}  depth {:5.1f}  overall {:5.1f}".format(
                 *(statistics.mean(v[k] for v in got.values()) for k in range(3))))
