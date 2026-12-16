@@ -2,6 +2,22 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.8.2 (2026-12-17)
+
+Not tagged. What the first research runs showed (`PARE-BACK.md` section 19): the skill split a question and did not follow up what a node found; the review said "stands" six times of seven; in ten tasks of twelve the agent left the script's loop before `report`. This is the first piece of stage 2: the fifth heading and the necessity score, for follow-ups only.
+
+Tested: the selftest (1 new test) on Linux with Python 3.12, and the linter. No model has run 0.8.2. The prediction for its first run is in `PARE-BACK.md` section 20.
+
+### Changed
+
+- **A fifth heading, `Follow up`** (called `Could also` in the plan): what a node's result shows is worth looking into or doing that no node covers, one per line, or `none`. `done` records each line as a follow-up `F1`, `F2`, ...
+- **Every follow-up is decided before the plan can stand.** The review lists them with the threshold. A node that names one under `from` takes it up; `park <id>... --score N --why <text>` sets it aside. `park` refuses a score at or above the threshold, and `plan --stands` is refused at the review while one is undecided. An undecided follow-up keeps the review open beyond the two rounds.
+- **The threshold rises** from 5 to 8, a step per five follow-ups taken up. Not built yet: the step per hour, and scoring the first plan.
+- **The report lists what was parked**, with score and reason.
+- **`done` says the task is not over** when the last node is done, and `SKILL.md` says the task ends when `next` prints `report`. This is guidance: nothing can make an agent call the script.
+- `SKILL.md` has 6,420 characters (limit for all the skill's reading: 10,000).
+- The research benchmark records follow-ups and parked follow-ups per task in `case.json`.
+
 ## 0.8.1 (2026-12-16)
 
 Not tagged. What the first run of 0.8.0 on a model showed (`PARE-BACK.md` section 16): a plan of one node per library, checks that passed at the first try with 237 of 784 hidden tests failing, two responses that reported something and were not acted on, and the run ended with 2 h 50 min of 5 h unused.

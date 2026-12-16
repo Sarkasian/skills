@@ -222,6 +222,8 @@ def run_case(a, arm, case, query, image, net, out):
         record.update(report_chars=len(text), tool_calls=sum(len(bench.session_steps(s)) for s in sessions),
                       wiki=wiki_counts(os.path.join(out, "agent", "wiki.jsonl")),
                       plans=[{"nodes": len(state.get("nodes") or {}),
+                              "followups": len(state.get("followups") or []),
+                              "parked": sum(1 for f in state.get("followups") or [] if f.get("parked")),
                               "events": {e: sum(x.get("event") == e for x in log) for e in sorted({x.get("event") for x in log})}}
                              for state, log in tasks])
         with open(os.path.join(out, "case.json"), "w", encoding="utf-8") as f:

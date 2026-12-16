@@ -750,3 +750,21 @@ The owner ran bare twice and skill 0.8.1 twice over the six cases on Qwen3.8-Fla
 - Research nodes carry check points, which the script takes on the agent's word, so `done` tests nothing.
 - In five tasks the agent stopped calling the script after the last node: it wrote the report itself and ended. In five more it left after the review.
 - The review asks one question, whether the plan stands, and the answer was yes six times of seven. The one task whose plan changed (beauty pageants, run 1) wrote the longest report and that case's best score.
+
+## 20. Follow-ups (0.8.2), and the prediction for its first run (17 December)
+
+**Built.** The part of stage 2 that section 19 calls for: a node lists what it found and did not follow (heading `Follow up`; `Could also` in sections 6 to 14, renamed at the owner's word), and at the review each one is taken up by a node or parked with a necessity score and a reason (changes N1, N2 in part, N5, N6 and N8 of section 14). The plan cannot stand while one is undecided. The other machine's fix for the `Host` header (pushed as `0e225ed`) was merged; this side's version of the helper is the one kept, because the helper is a raw string here and the other version would not run in it.
+
+**What it cannot do.** Check points of a research node are still taken on the agent's word. An agent that stops calling the script is not stopped by anything: five tasks of twelve ended that way, and against it there is one printed line and one sentence in `SKILL.md`. An agent can write `none` under `Follow up`, or park everything with a 2.
+
+**Prediction, written before any run.** Two runs of the skill arm, six cases each, the same model and settings as section 19.
+
+| Measure, of 12 tasks | 0.8.1 | Predicted for 0.8.2 | The change failed if |
+|---|---|---|---|
+| A node reported a follow-up | not asked | 10 or more | fewer than 6 |
+| The plan grew after the start | 1 | 6 or more | 3 or fewer |
+| `report` reached | 2 | 8 or more | 4 or fewer |
+| Pages opened per case (median) | 3 to 20 | at least double that of 0.8.1 | no more than 0.8.1 |
+| Overall, mean of two runs | 53.7 (bare 55.4) | 60 or more | within the spread of the runs |
+
+The first four rows cost no judging and are read first. The last row is the claim that matters and the one least likely to hold: the two runs of 0.8.1 were 7.4 apart, so a gain below that is not a result. If the plans grow and the score does not move, the follow-ups were not the missing part, and the next suspect is that nothing tests what a research node found.

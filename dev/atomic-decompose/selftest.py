@@ -94,9 +94,9 @@ def action(out):
     return " ".join(out.splitlines()[0].split()[:3]) if out else ""
 
 
-def respond(task, i, result="Done.", unexpected="none", needs="none"):
+def respond(task, i, result="Done.", unexpected="none", needs="none", follow="none"):
     write(os.path.join(task, "responses", f"{i}.md"),
-          f"## Result\n{result}\n## Evidence\nmod.py\n## Not as expected\n{unexpected}\n## Needs\n{needs}\n")
+          f"## Result\n{result}\n## Evidence\nmod.py\n## Not as expected\n{unexpected}\n## Needs\n{needs}\n## Follow up\n{follow}\n")
 
 
 def do(root, task, i, word=None):
@@ -191,7 +191,7 @@ def test_a_flat_plan_runs_to_the_report():
     code, out, _ = ad("next", "--task", task)
     check(action(out) == "ACTION do 2" and "reading-skill" in out and "- names the word" in out,
           "a node with check points gets them, and its skill, in the brief")
-    write(os.path.join(task, "responses", "2.md"), "**Result**\nThe word is w2.\nEvidence:\nmod.py\n### Not as expected\nNone.\n## Needs\nnone\n")
+    write(os.path.join(task, "responses", "2.md"), "**Result**\nThe word is w2.\nEvidence:\nmod.py\n### Not as expected\nNone.\n## Needs\nnone\n**Follow-ups**\nNone\n")
     code, out, _ = ad("done", "2", "--task", task)
     check(code == 0 and "taken on your word" in out, f"headings in bold or with a colon are taken, and points are not run: {out}")
     code, out, _ = ad("next", "--task", task)
@@ -332,7 +332,7 @@ def test_the_plan_can_change_but_done_work_stays():
     plan["nodes"] = [dict(node("1"), goal="Something else.")] + plan["nodes"]
     write(path, json.dumps(plan))
     err = refused("plan_invalid", 2, "plan", "--task", task)
-    check("its goal and check cannot change" in err, "a done node's goal cannot change")
+    check("its goal, check and `from` cannot change" in err, "a done node's goal cannot change")
     plan["nodes"] = [node("1"), dict(node("2"), check_cmd=has("start")), node("4", depends=["1"])]
     write(path, json.dumps(plan))
     code, out, _ = ad("plan", "--task", task)
@@ -386,6 +386,56 @@ def test_the_whole_is_reviewed_before_the_report():
     check(events.count("review") == 2, f"the plan grows by two reviews at most: {events}")
 
 
+def test_a_follow_up_is_added_or_parked_before_the_plan_stands():
+    root = workspace("follow")
+    task = start(root, [node("1")])
+    path = os.path.join(task, "plan.json")
+    refused("plan_invalid", 2, "start", "--root", root, "--name", "x", "--plan", plan_file(root, [node("1", **{"from": ["F1"]})], "from.json"))
+    ad("next", "--task", task)
+    with open(os.path.join(root, "mod.py"), "a", encoding="utf-8") as f:
+        f.write("# w1\n")
+    respond(task, "1", follow="- The second file was never read.\n2. A nicer name for mod.py.\n")
+    code, out, _ = ad("done", "1", "--task", task)
+    check("2 follow-up(s) recorded (F1, F2)" in out and "it ends when `next` prints `report`" in out,
+          f"done records each line under Follow up, and says the task is not over: {out}")
+    code, out, _ = ad("next", "--task", task)
+    check(action(out) == "ACTION review (1" and "F1 (node 1): The second file was never read." in out
+          and "F2 (node 1): A nicer name" in out and "5 or more" in out, f"the review lists the follow-ups and the threshold: {out}")
+    err = refused("undecided", 2, "plan", "--stands", "--task", task)
+    check("F1 (node 1)" in err and "park" in err, f"the plan cannot stand while a follow-up is undecided: {err}")
+    refused("score_high", 2, "park", "F2", "--score", "5", "--why", "x", "--task", task)
+    refused("usage", 2, "park", "F9", "--score", "2", "--why", "x", "--task", task)
+    code, out, _ = ad("park", "F2", "--score", "2", "--why", "The name is fine.", "--task", task)
+    check(code == 0 and "1 follow-up(s) left" in out, f"a follow-up below the threshold is parked: {out}")
+    plan = json.load(open(path))
+    plan["nodes"].append(node("2", **{"from": ["F7"]}))
+    write(path, json.dumps(plan))
+    refused("plan_invalid", 2, "plan", "--task", task)
+    plan["nodes"][-1]["from"] = ["F1"]
+    write(path, json.dumps(plan))
+    code, out, _ = ad("plan", "--task", task)
+    check(code == 0 and "node 2 added" in out, f"a node that names the follow-up takes it up: {out}")
+    refused("usage", 2, "park", "F1", "--score", "2", "--why", "x", "--task", task)
+    ad("next", "--task", task)
+    do(root, task, "2")
+    code, out, _ = ad("next", "--task", task)
+    check(action(out) == "ACTION review (2" and "nobody has decided" not in out, f"with every follow-up decided the review asks for none: {out}")
+    code, out, _ = ad("plan", "--stands", "--task", task)
+    check(code == 0, "and the plan can stand")
+    code, out, _ = ad("next", "--task", task)
+    check(action(out) == "ACTION report" and "F2 (node 1): A nicer name for mod.py. Parked with score 2: The name is fine." in out
+          and "F1" not in out.split("## Follow-ups that were not taken up")[1], f"the report lists what was parked, not what was added: {out}")
+    # the threshold rises a step with every five follow-ups added
+    state_path = os.path.join(task, "state.json")
+    state = json.load(open(state_path))
+    state["followups"] += [{"id": f"F{k}", "node": "2", "text": "x"} for k in range(3, 9)]
+    state["plan"]["nodes"][1]["from"] = [f"F{k}" for k in (1, 3, 4, 5, 6)]
+    write(state_path, json.dumps(state))
+    refused("score_high", 2, "park", "F7", "--score", "6", "--why", "x", "--task", task)
+    code, out, _ = ad("park", "F7", "F8", "--score", "5", "--why", "x", "--task", task)
+    check(code == 0, f"after five additions the threshold is 6, and a 5 is parked: {out}")
+
+
 # ------------------------------------------------------------------ the skill's text
 
 def test_skill_md():
@@ -395,7 +445,7 @@ def test_skill_md():
     check(re.search(rf"^  version: {re.escape(version)}$", skill, re.M), "SKILL.md and the script carry the same version")
     names = set(re.findall(r'^  decompose\.py (\w+)', script, re.M))
     used = set(re.findall(r"\bad (\w+)", skill))
-    check(names == {"start", "next", "done", "status", "plan"} and used == names,
+    check(names == {"start", "next", "done", "status", "plan", "park"} and used == names,
           f"SKILL.md names every command of the script and no other: {sorted(used ^ names)}")
     code, out, _ = ad("--help")
     check(code == 0 and all(n in out for n in names), "--help lists the commands")
