@@ -685,3 +685,21 @@ Taken from the other machine's `bench-tooling` branch as ideas, written new here
 Proposed, not yet agreed: the eight short probes of section 13.8 are built next and become the main instrument, before stage 2 and before more five-hour runs; the long benchmark is kept as an occasional end-to-end check.
 
 **Prediction for 0.8.1, written before any run.** The saved task shows at least one `review` and a plan that is larger at the end than at the start; the first plan has more than one node per library; minutes unused fall well below the 173 of this run. Against the mechanism: `plan --stands` at the first review with tests still failing in the agent's own gate, or a first plan of one node per library again. On the score I predict nothing.
+
+## 17. Probes built, and how a test earns its place (16 December)
+
+**Built** (`dev/atomic-decompose/probes/`, one script): five probes with 18 graded points, `breakdown`, `surprise`, `method`, `refresh` and `small`. The table is in that folder's `README.md`. The four probes of section 13.8 that test what stage 2 adds (asks, assume and flag, optional work, parallel) are not built; `does not ask` is dropped until there is asking.
+
+Tested: `probes.py check` holds every point against a made-up good outcome and a made-up bad one. Two probes were run end to end on the stand-in model: the container, Pi, the copied skill, the session log and the grading work. Not tested: any probe on a real model, and the stop and restart of `refresh`.
+
+**Three of the points come from last night's run** and would have failed on it: the first plan is finer than one node per module, every check runs the given tests, the whole was reviewed before the report.
+
+**How a test earns its place.** A test is worth its time when all five hold:
+
+1. **It names the behaviour it tests, and that behaviour is in `DESIGN.md`.** A score with no named behaviour behind it cannot tell us what to change.
+2. **A version of the skill could fail it and another pass it.** Before a test is used, it is shown to fail on a made-up bad outcome and to pass on a good one. Where we can, also on a real one: 0.8.0 should fail the three points above and 0.8.1 pass them. A test that every version passes, or none can, is dropped.
+3. **Its noise is known before its result is read.** It is run on one version several times first. The long benchmark's bare runs differ by 28; a probe point's spread is its passes out of three.
+4. **A program grades it.** No model's opinion, and no reading by me, decides a pass.
+5. **Its cost fits what it can show.** A reading that costs five hours has to be able to change a decision. If both outcomes would lead to the same next step, the run is not made.
+
+By these, the long benchmark is kept for one question only: does a version finish a long job at least as well as bare. It is run when a version has passed its probes, not to find out what is wrong with one.
