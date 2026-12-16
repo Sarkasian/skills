@@ -703,3 +703,15 @@ Tested: `probes.py check` holds every point against a made-up good outcome and a
 5. **Its cost fits what it can show.** A reading that costs five hours has to be able to change a decision. If both outcomes would lead to the same next step, the run is not made.
 
 By these, the long benchmark is kept for one question only: does a version finish a long job at least as well as bare. It is run when a version has passed its probes, not to find out what is wrong with one.
+
+## 18. A research benchmark (16 December)
+
+**Why.** The owner's point: neither the long coding benchmark nor the probes test what the skill is for. In the coding task the job is already split (three named libraries) and nothing found on the way changes the plan. What is wanted is a task where what matters is not in the request and is found only by searching well.
+
+**Found: DRBench Pro** (arXiv 2611.34852). The agent gets a one-paragraph question. Each question has about 300 hidden facts on Wikipedia pages one, two and three links from the topic. A report is scored on Breadth (directions covered) and Depth (chains followed). In the paper a Qwen model scores 36.5 searching on its own and 47.9 under a plan, research, gap-check, write workflow, so the benchmark is known to respond to this kind of method.
+
+**Built** (`dev/atomic-decompose/research/`): `wiki.py`, the agent's search and open commands over a fixed text-only Wikipedia file served by kiwix-serve (52.7 GB; DRBench Pro's own search image is 172 GB, which the owner has no room for); `research.py`, which runs an arm over six fixed cases in sealed containers, hands the reports to DRBench Pro's judge and prints the scores and how far like runs are apart. Tested end to end on the stand-in model and a small Wikipedia file: the seal, both arms, the judge and the scores. Not run on a real model.
+
+**Against the five rules of section 17.** 1 and 2 hold: Breadth is covering the whole, Depth is following what a result turns up, and the paper shows a method moves the score. 3: bare is run twice before any skill run is read. 4 does not hold: a judge model marks each fact. It is the same judge at temperature 0 for both arms, and a program does the arithmetic, but a mark is a model's reading. 5: one skill version costs one night (six cases twice, about 35 minutes a case, estimated and not measured).
+
+**Open.** The time a case and its judging take on the owner's model; whether 30 minutes a case is enough; the noise. One bare case answers the first two. The skill may also fit research badly as it stands: 0.8.1 wants a runnable check for every node, which suits code. If so, that is a finding about the skill and not about the benchmark.

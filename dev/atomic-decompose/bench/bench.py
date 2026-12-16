@@ -1111,6 +1111,12 @@ class Mock(http.server.BaseHTTPRequestHandler):
     """An OpenAI-style chat endpoint that plays one fixed script: a first shell call that tries the executor
     script and lists the skill folder, then a closing line. It proves the harness, not a model."""
 
+    SCRIPT = None  # another harness (research.py) gives its own first shell call
+
+    def say(self, req):
+        """The closing line; another harness may answer a request of its own here."""
+        return "mock: finished"
+
     def log_message(self, *args):
         pass
 
@@ -1132,11 +1138,11 @@ class Mock(http.server.BaseHTTPRequestHandler):
         last_user = next((json.dumps(m.get("content")) for m in reversed(msgs) if m.get("role") == "user"), "")
         shell = next((t["function"]["name"] for t in req.get("tools") or []
                       if t.get("function", {}).get("name") in ("bash", "shell")), None)
-        delta, why = {"role": "assistant", "content": "mock: finished"}, "stop"
+        delta, why = {"role": "assistant", "content": self.say(req)}, "stop"
         if "BENCH-PING" in last_user:
             delta["content"] = "mock executor: pong"
         elif shell and not any(m.get("role") == "tool" for m in msgs):
-            command = (f"ls {SKILL_HOME}; if [ -f {SKILL_HOME}/bench-exec.sh ]; then sh {SKILL_HOME}/bench-exec.sh "
+            command = self.SCRIPT or (f"ls {SKILL_HOME}; if [ -f {SKILL_HOME}/bench-exec.sh ]; then sh {SKILL_HOME}/bench-exec.sh "
                        f"BENCH-PING; else python3 {SKILL_HOME}/scripts/decompose.py --help; fi; sleep 8; echo BENCH-SLEPT")
             delta, why = {"role": "assistant", "content": None, "tool_calls": [{
                 "index": 0, "id": "call_1", "type": "function",
