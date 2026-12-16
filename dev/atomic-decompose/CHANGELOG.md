@@ -4,7 +4,7 @@ SemVer. Major: rename, trigger-scope change, removed script/flag, config schema 
 
 ## 0.8.2 (2026-12-17)
 
-Not tagged. What the first research runs showed (`PARE-BACK.md` section 19): the skill split a question and did not follow up what a node found; the review said "stands" six times of seven; in ten tasks of twelve the agent left the script's loop before `report`. This is the first piece of stage 2: the fifth heading and the necessity score, for follow-ups only.
+Not tagged. What the first research runs showed (`PARE-BACK.md` section 19): the skill split a question and did not follow up what a node found; of eight reviews one changed the plan, four said "stands" and three were never answered; in ten tasks of twelve the agent left the script's loop before `report`. This is the first piece of stage 2: the fifth heading and the necessity score, for follow-ups only.
 
 Tested: the selftest (1 new test) on Linux with Python 3.12, and the linter. No model has run 0.8.2. The prediction for its first run is in `PARE-BACK.md` section 20.
 

@@ -743,19 +743,21 @@ The owner ran bare twice and skill 0.8.1 twice over the six cases on Qwen3.8-Fla
 |---|---|
 | Every node done | 12 |
 | A check failed at least once | 1 (two failures in all) |
-| The review was reached | 7 |
+| The review was reached | 8 |
 | The review, or a node's report, changed the plan | 1 |
 | The script's `report` was reached | 2 |
 
 - Research nodes carry check points, which the script takes on the agent's word, so `done` tests nothing.
-- In five tasks the agent stopped calling the script after the last node: it wrote the report itself and ended. In five more it left after the review.
-- The review asks one question, whether the plan stands, and the answer was yes six times of seven. The one task whose plan changed (beauty pageants, run 1) wrote the longest report and that case's best score.
+- In four tasks the agent stopped calling the script after the last node: it wrote the report itself and ended. In six more it left at or after the review.
+- The review asks one question, whether the plan stands, and of eight reviews one changed the plan, four were answered yes and three were never answered. The one task whose plan changed (beauty pageants, run 1) wrote the longest report and that case's best score.
+- The two tasks that reached `report` (Xerox Alto run 1, 50.9; beauty pageants run 2, 52.1) both scored below both bare runs of their case (62.5 and 51.3; 53.8 and 54.0). Neither changed its plan. A skill run beat both bare runs of its case three times: Black Mountain College run 1 (53.9 against 42.8 and 45.2), beauty pageants run 1 (59.9 against 53.8 and 54.0) and Birmingham Small Arms run 1 (52.2 against 51.2 and 44.3). The same case fell below both bare runs in the other skill run each time.
+- Corrected 17 December: this list first said 7 reviews, five and five tasks, and yes six times of seven, a miscount of the pasted logs.
 
 ## 20. Follow-ups (0.8.2), and the prediction for its first run (17 December)
 
 **Built.** The part of stage 2 that section 19 calls for: a node lists what it found and did not follow (heading `Follow up`; `Could also` in sections 6 to 14, renamed at the owner's word), and at the review each one is taken up by a node or parked with a necessity score and a reason (changes N1, N2 in part, N5, N6 and N8 of section 14). The plan cannot stand while one is undecided. The other machine's fix for the `Host` header (pushed as `0e225ed`) was merged; this side's version of the helper is the one kept, because the helper is a raw string here and the other version would not run in it.
 
-**What it cannot do.** Check points of a research node are still taken on the agent's word. An agent that stops calling the script is not stopped by anything: five tasks of twelve ended that way, and against it there is one printed line and one sentence in `SKILL.md`. An agent can write `none` under `Follow up`, or park everything with a 2.
+**What it cannot do.** Check points of a research node are still taken on the agent's word. An agent that stops calling the script is not stopped by anything: four tasks of twelve ended at the last node and six more at the review, and against it there is one printed line and one sentence in `SKILL.md`. An agent can write `none` under `Follow up`, or park everything with a 2.
 
 **Prediction, written before any run.** Two runs of the skill arm, six cases each, the same model and settings as section 19.
 
