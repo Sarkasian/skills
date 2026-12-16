@@ -770,3 +770,27 @@ The owner ran bare twice and skill 0.8.1 twice over the six cases on Qwen3.8-Fla
 | Overall, mean of two runs | 53.7 (bare 55.4) | 60 or more | within the spread of the runs |
 
 The first four rows cost no judging and are read first. The last row is the claim that matters and the one least likely to hold: the two runs of 0.8.1 were 7.4 apart, so a gain below that is not a result. If the plans grow and the score does not move, the follow-ups were not the missing part, and the next suspect is that nothing tests what a research node found.
+
+## 21. Red team of 0.8.2 (17 December)
+
+Two reviewers with fresh context: one ran about 90 scenarios against the script, one attacked the design.
+
+**Also built before it: the deliverable.** The plan may name the one file the job asks for. It is not held back: the benchmark's brief tells the agent to keep a whole draft in `report.md` from early on, because the file is graded as it stands when the time is up. So nodes may draft into it, and `report` is the step that finishes it.
+
+**Faults in the script, corrected.** A follow-up named by a node that was never done counted as taken up and left the report. A follow-up could be put on a node that was to run anyway, and one node could take up all of them. The `park` command was printed ready to run with a score of 2. `plan --stands` ignored an edited `plan.json`. The review ended with a command it refused. A heading word inside a section replaced that section. The rest is in the changelog.
+
+**What the design reviewer holds, not corrected.**
+
+| Finding | Standing |
+|---|---|
+| The agent ends its turn after 2 to 11 of 30 minutes, in both arms. Pi runs one prompt; nothing in a skill acts after the model stops. | Supported by section 19. The cause most likely to hide any effect. |
+| The necessity score is a brake. No research follow-up is named by the request, so each is a 5 or a 2; honest scoring takes up five. | Inference. The benchmark pays for depth: 250 of 300 facts are three links from the topic. |
+| The threshold is checked in `park` only. Adding has no limit: 20 follow-ups were taken up in a row. | Verified. |
+| Two runs cannot show the predicted gain of 4.6 against a spread of 7.4. | Arithmetic. Section 20's last row will not decide anything on two runs. |
+| The bare runs of section 19 had no working time limit. | True; bare has to be run again under the corrected harness. |
+| Of the four free measures, only pages opened cannot be met by the laziest path. | Agreed. Pages opened is the one to read. |
+| The brief gives bare the skill's mechanism: `report.md` as state on disk. | Agreed; it is the same for both arms. |
+
+**Pi 1.10.0, looked up in the image's own documents.** Pi has no sub-agents built in (its README says so). It ships an example extension, `subagent`, that starts a separate `pi` process per task, with its own context. An extension can also act when the agent is about to stop: the event `agent_before_settle` may add a message and ask for a continuation. Neither is used by the skill or the benchmark yet.
+
+**Open, for the owner.** A stop hook for Pi (the extension above) that sends the agent back while the task has not reached `report`; and nodes done by sub-agents, where the harness has them.

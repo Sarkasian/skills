@@ -403,9 +403,16 @@ def test_a_follow_up_is_added_or_parked_before_the_plan_stands():
           and "F2 (node 1): A nicer name" in out and "5 or more" in out, f"the review lists the follow-ups and the threshold: {out}")
     err = refused("undecided", 2, "plan", "--stands", "--task", task)
     check("F1 (node 1)" in err and "park" in err, f"the plan cannot stand while a follow-up is undecided: {err}")
-    refused("score_high", 2, "park", "F2", "--score", "5", "--why", "x", "--task", task)
-    refused("usage", 2, "park", "F9", "--score", "2", "--why", "x", "--task", task)
-    code, out, _ = ad("park", "F2", "--score", "2", "--why", "The name is fine.", "--task", task)
+    refused("usage", 2, "park", "F2", "--score", "2", "--why", "no", "--task", task)
+    code, out, _ = ad("next", "--task", task)
+    check('--score N --why "<why' in out and "plan --stands" not in out,
+          f"the review prints the park command with score and reason left open, and not the command it would refuse: {out}")
+    code, _, err = ad("park", "F2", "--score", "N", "--why", "<why the answer does not need it>", "--task", task)
+    check(code == 2 and "invalid int value" in err, f"the park command as printed is not accepted: {err}")
+    refused("usage", 2, "park", "F2", "--score", "2", "--why", "<why the answer does not need it>", "--task", task)
+    refused("score_high", 2, "park", "F2", "--score", "5", "--why", "The answer does not need it.", "--task", task)
+    refused("usage", 2, "park", "F9", "--score", "2", "--why", "The answer does not need it.", "--task", task)
+    code, out, _ = ad("park", "F2", "--score", "2", "--why", "The name is fine as it is.", "--task", task)
     check(code == 0 and "1 follow-up(s) left" in out, f"a follow-up below the threshold is parked: {out}")
     plan = json.load(open(path))
     plan["nodes"].append(node("2", **{"from": ["F7"]}))
@@ -413,9 +420,10 @@ def test_a_follow_up_is_added_or_parked_before_the_plan_stands():
     refused("plan_invalid", 2, "plan", "--task", task)
     plan["nodes"][-1]["from"] = ["F1"]
     write(path, json.dumps(plan))
+    err = refused("plan_edited", 2, "plan", "--stands", "--task", task)
     code, out, _ = ad("plan", "--task", task)
     check(code == 0 and "node 2 added" in out, f"a node that names the follow-up takes it up: {out}")
-    refused("usage", 2, "park", "F1", "--score", "2", "--why", "x", "--task", task)
+    refused("usage", 2, "park", "F1", "--score", "2", "--why", "The answer does not need it.", "--task", task)
     ad("next", "--task", task)
     do(root, task, "2")
     code, out, _ = ad("next", "--task", task)
@@ -423,7 +431,7 @@ def test_a_follow_up_is_added_or_parked_before_the_plan_stands():
     code, out, _ = ad("plan", "--stands", "--task", task)
     check(code == 0, "and the plan can stand")
     code, out, _ = ad("next", "--task", task)
-    check(action(out) == "ACTION report" and "F2 (node 1): A nicer name for mod.py. Parked with score 2: The name is fine." in out
+    check(action(out) == "ACTION report" and "F2 (node 1): A nicer name for mod.py. [parked, score 2: The name is fine as it is.]" in out
           and "F1" not in out.split("## Follow-ups that were not taken up")[1], f"the report lists what was parked, not what was added: {out}")
     # the threshold rises a step with every five follow-ups added
     state_path = os.path.join(task, "state.json")
@@ -431,8 +439,9 @@ def test_a_follow_up_is_added_or_parked_before_the_plan_stands():
     state["followups"] += [{"id": f"F{k}", "node": "2", "text": "x"} for k in range(3, 9)]
     state["plan"]["nodes"][1]["from"] = [f"F{k}" for k in (1, 3, 4, 5, 6)]
     write(state_path, json.dumps(state))
-    refused("score_high", 2, "park", "F7", "--score", "6", "--why", "x", "--task", task)
-    code, out, _ = ad("park", "F7", "F8", "--score", "5", "--why", "x", "--task", task)
+    write(path, json.dumps(state["plan"]))
+    refused("score_high", 2, "park", "F7", "--score", "6", "--why", "The answer does not need it.", "--task", task)
+    code, out, _ = ad("park", "F7", "F8", "--score", "5", "--why", "The answer does not need it.", "--task", task)
     check(code == 0, f"after five additions the threshold is 6, and a 5 is parked: {out}")
 
 
@@ -448,11 +457,66 @@ def test_the_deliverable_is_finished_at_the_report():
     code, out, _ = do(root, task, "1")
     check("which is when `out/report.md` is finished" in out, f"done on the last node names the deliverable: {out}")
     code, out, _ = ad("next", "--task", task)
-    check("`out/report.md` has 7 characters now. That is a draft" in out, f"the review says the file is a draft: {out}")
+    check("`out/report.md` has 7 bytes now. That is a draft" in out, f"the review says the file is a draft: {out}")
     ad("plan", "--stands", "--task", task)
     code, out, _ = ad("next", "--task", task)
     check(action(out) == "ACTION report" and "Last step: write the final `out/report.md` now" in out
-          and "the draft in it has 7 characters" in out, f"the report hands out the deliverable as the last step: {out[:400]}")
+          and "The draft in it has 7 bytes" in out, f"the report hands out the deliverable as the last step: {out[:400]}")
+    code, out, _ = ad("next", "--task", task)
+    check("Last step" in out and "FINISHED" not in out, "asked again with the file untouched, the report still asks for it")
+    write(os.path.join(root, "out", "report.md"), "the final report")
+    code, out, _ = ad("next", "--task", task)
+    check("the task is FINISHED" in out, f"once the file was written after the report, the task is finished: {out[:200]}")
+    refused("plan_invalid", 2, "start", "--root", root, "--name", "y", "--plan",
+            plan_file(root, [node("1")], "own.json", deliverable=".atomic-decompose/x/report.md"))
+
+
+def test_a_follow_up_counts_only_while_its_node_can_finish():
+    root = workspace("lost")
+    task = start(root, [node("1")])
+    path = os.path.join(task, "plan.json")
+    ad("next", "--task", task)
+    with open(os.path.join(root, "mod.py"), "a", encoding="utf-8") as f:
+        f.write("# w1\n")
+    respond(task, "1", follow="Look at the other file.")
+    ad("done", "1", "--task", task)
+    plan = json.load(open(path))
+    plan["nodes"][0]["from"] = ["F1"]
+    write(path, json.dumps(plan))
+    err = refused("plan_invalid", 2, "plan", "--task", task)
+    check("was in the plan before" in err, f"a node of the first plan cannot take a follow-up up: {err}")
+    plan["nodes"][0].pop("from")
+    plan["nodes"].append(node("2", **{"from": ["F1"]}))
+    write(path, json.dumps(plan))
+    ad("plan", "--task", task)
+    ad("next", "--task", task)
+    for _ in range(2):  # node 2 fails its check twice
+        respond(task, "2")
+        ad("done", "2", "--task", task)
+    ad("plan", "--stands", "--task", task)
+    code, out, _ = ad("next", "--task", task)
+    check(action(out) == "ACTION review (1" and "F1 (node 1): Look at the other file." in out,
+          f"a follow-up whose node was given up is undecided again: {out}")
+    ad("park", "F1", "--score", "3", "--why", "Node 2 could not be done.", "--task", task)
+    ad("plan", "--stands", "--task", task)
+    code, out, _ = ad("next", "--task", task)
+    check("F1 (node 1): Look at the other file. [parked, score 3" in out, f"and the report lists it: {out}")
+
+
+def test_what_models_write_under_the_headings():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("decompose", SCRIPT)
+    d = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(d)
+    got = d.sections("## Result\nreal\n## Evidence\nCommand: x\nResult:\n3 passed\n**Not as expected:**\nnone\n"
+                     "Needs: none\n## 5. Follow up\n- a\n### Needs\n- b\n")
+    check(got["result"] == "real" and "3 passed" in got["evidence"] and got["needs"] == "none"
+          and got["not as expected"] == "none" and d.items(got["follow up"]) == ["a", "### Needs", "b"],
+          f"the first heading of a name counts, and the forms models write are read: {got}")
+    text = "- none\n- look at x\n  and at y too\n```\npytest -q\n```\n+ z\nNo follow-ups.\n1. No test covers the parser\n"
+    check(d.items(text) == ["look at x and at y too", "z", "No test covers the parser"], f"follow-up lines: {d.items(text)}")
+    check(d.items("None at this time.") == [] and d.says_nothing("- none\n- none") and not d.says_nothing("-")
+          and not d.says_nothing("<!-- -->"), "a section that says none has no follow-up; an empty bullet says nothing")
 
 
 # ------------------------------------------------------------------ the skill's text

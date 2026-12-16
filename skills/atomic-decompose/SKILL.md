@@ -55,8 +55,8 @@ ad start --root <workspace> --plan <file>
 2. **`do`**: do what the brief says, no more. Write the response file it names, with five headings: `Result`, `Evidence`, `Not as expected`, `Needs`, `Follow up`. Be honest in the last three: write what contradicted the brief or surprised you, what you could not find out, and under `Follow up`, one per line, what the result shows is worth looking into or doing that no node covers; or `none`.
 3. Run the check command yourself while you work, and call `ad done <id>` when it passes: a node has two tries at `done`. If `done` fails, read the end of the log it prints, correct the work and run it again. Never change a check so that it passes.
 4. **`reassess`**: a node failed its check twice. Do not try a third time. Change the plan as the action says: split the node into smaller ones, or correct its goal.
-5. **`review`**: no node is left, and that is not yet the end. Hold the whole result against the question and against what the job was given, and read what nodes reported. If anything is missing or wrong, add nodes and go on; an empty plan with time left is not a reason to stop. The review lists every follow-up (`F1`, `F2`, ...), and each has to be decided before the plan can stand. Score how much the answer needs it: 10 the request names it, 8 a check stated in the request cannot pass without it, 5 the answer is better with it, 2 pleasant to have. At the threshold the review prints or above, add a node for it with `"from": ["F1"]`; below it, run `ad park F1 --score 2 --why "..."`. Score honestly: a parked follow-up is work not done, and the report lists it.
-6. **`report`**: the review found nothing more to do. Answer the user's question from the results, and say plainly what was not finished and what the nodes reported.
+5. **`review`**: no node is left, and that is not yet the end. Hold the whole result against the question and against what the job was given, and read what nodes reported. If anything is missing or wrong, add nodes and go on; an empty plan with time left is not a reason to stop. The review lists every follow-up (`F1`, `F2`, ...), and each has to be decided before the plan can stand. Score how much the answer needs it: 10 the request names it, 8 a check stated in the request cannot pass without it, 5 the answer is better with it, 2 pleasant to have. At the threshold the review prints or above, add a new node for it with `"from": ["F1"]` (three follow-ups a node at most); below it, run `ad park F1 --score N --why "<your reason>"`. Score honestly: a parked follow-up is work not done, and the report lists it.
+6. **`report`**: the review found nothing more to do. Finish the deliverable now where the plan names one, from every result. Then answer the user's question from the results, and say plainly what was not finished and what the nodes reported.
 
 ## 3. When the plan has to change
 
@@ -64,7 +64,7 @@ The plan is expected to change: a result may show that work is missing, wrong or
 
 - After each `done`, ask: does this result change what is left to do? `done` and `status` show what nodes reported.
 - To change the plan, edit `plan.json` in the task folder (add nodes, change or remove nodes that are not done), then run `ad plan`.
-- If you looked and the plan holds, go on; `ad plan --stands` records that.
+- If you looked and the plan holds, go on; `ad plan --stands` records that. At the review it is refused while a follow-up is undecided.
 - A done node stays. For work that must be done again, add a new node.
 
 ## Rules

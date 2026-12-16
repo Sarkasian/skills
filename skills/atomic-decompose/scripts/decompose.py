@@ -38,6 +38,8 @@ REVIEWS = 2
 # ponytail: the threshold rises one step per EVERY follow-ups added, from START to STOP. The settled design
 # (PARE-BACK.md section 14) also steps it per hour of running time and scores the first plan; add both with stage 2.
 START, STOP, EVERY = 5, 8, 5
+FROM_MAX = 3     # follow-ups one node may take up, so that one node cannot clear the list
+WHY_MIN = 15     # characters of a reason for parking
 ANCHORS = ("10 the request names it; 8 a check stated in the request cannot pass without it; "
            "5 the answer is better with it; 2 pleasant to have")
 RESULT_MAX = 1500  # characters of a response's Result; the detail belongs in files
@@ -103,6 +105,11 @@ def plan_problems(plan):
     if "deliverable" in plan and not (isinstance(plan["deliverable"], str) and plan["deliverable"].strip()):
         out.append("`deliverable` must be the path of the file the finished work hands over, like \"report.md\"; "
                    "leave it out when there is no such file")
+    elif isinstance(plan.get("deliverable"), str):
+        plan["deliverable"] = d = plan["deliverable"].strip()
+        if "`" in d or "\n" in d or ".atomic-decompose" in re.split(r"[\\/]", d):
+            out.append("`deliverable` is a file of the workspace, not one in .atomic-decompose (the script writes its own "
+                       "report there), and its name has no backtick or line break")
     if not (isinstance(plan.get("question"), str) and plan["question"].strip()):
         out.append("`question` is missing: the one question the finished work answers")
     nodes = plan.get("nodes")
@@ -131,6 +138,9 @@ def plan_problems(plan):
         for key in ("assumes", "depends", "files", "from"):
             if key in n and not (strings(n[key]) or n[key] == []):
                 out.append(f"node {i}: `{key}` must be a list of strings")
+        if strings(n.get("from")) and len(n["from"]) > FROM_MAX:
+            out.append(f"node {i}: `from` names {len(n['from'])} follow-ups; a node takes up {FROM_MAX} at most. "
+                       "Give each piece of work its own node")
         if "skill" in n and not (isinstance(n["skill"], str) and n["skill"].strip()):
             out.append(f"node {i}: `skill` must be the name or path of a skill")
         cmd, points = n.get("check_cmd"), n.get("check")
@@ -217,9 +227,19 @@ class Task:
         path = os.path.join(self.root, name)
         return name, path, os.path.getsize(path) if os.path.isfile(path) else 0
 
+    def response(self, i):
+        """The sections of a node's response; none when the file is gone."""
+        try:
+            return sections(read(self.path("responses", i)))
+        except OSError:
+            return {}
+
     def followups(self):
-        """(undecided, added, parked). A follow-up is added when a node of the plan names it under `from`."""
-        named = {f for n in self.nodes.values() for f in n.get("from") or []}
+        """(undecided, added, parked). A follow-up is added when a node names it under `from` and that node is done
+        or can still be done: one that failed, was given up or waits for such a node takes nothing up."""
+        blocked = self.blocked()
+        named = {f for i, n in self.nodes.items() if self.of(i)["state"] in ("done", "pending", "running")
+                 and i not in blocked for f in n.get("from") or []}
         out = ([], [], [])
         for f in self.state.get("followups", []):
             out[1 if f["id"] in named else 2 if f.get("parked") else 0].append(f)
@@ -253,28 +273,57 @@ def check_log(task, i, attempt):
     return os.path.join(task.dir, "logs", f"{i}-{attempt}.log")
 
 
-HEADING = re.compile(r"\s*(?:#{1,6}\s*|\*\*)?(%s)(?:\*\*)?\s*:?\s*$" % "|".join(HEADINGS).replace("Follow up", "Follow[ -]?ups?"), re.I)
+NAMES = "|".join(HEADINGS).replace("Follow up", "Follow[ -]?ups?")
+HEADING = re.compile(r"\s*(?:#{1,6}\s*)?(?:\d+[.)]\s*)?(?:\*\*|__)?(%s)\s*:?\s*(?:\*\*|__)?\s*:?[\s#]*$" % NAMES, re.I)
+# `Needs: none` on one line, for the headings that may say none
+INLINE = re.compile(r"\s*(?:#{1,6}\s*)?(?:\*\*|__)?(%s)\s*(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*(\S.*)$" % NAMES.split("|", 2)[2], re.I)
 
 
 def sections(text):
     """{heading in lower case: body} of a response file. A heading is `## Result`; `**Result**` and `Result:` on
-    a line of their own are taken too, since models write them."""
+    a line of their own are taken too, since models write them, and so is `Needs: none` on one line."""
     out, name = {}, None
     for line in text.splitlines():
         m = HEADING.match(line)
-        if m:
-            name = "follow up" if m.group(1).lower().startswith("follow") else m.group(1).lower()
-            out[name] = ""
+        if not m:
+            m = INLINE.match(line)
+            m = m if m and NOTHING.match(m.group(2)) else None
+        key = m and ("follow up" if m.group(1).lower().startswith("follow") else m.group(1).lower())
+        if m and key not in out:  # the first one counts: `Result:` inside the evidence is text, not a new Result
+            name = key
+            out[name] = (m.group(2) + "\n") if m.re is INLINE else ""
         elif name:
             out[name] += line + "\n"
     return {k: v.strip() for k, v in out.items()}
 
 
 def items(text):
-    """The lines of a `Follow up` section without their bullets; none when it says none."""
-    if NOTHING.match(text):
-        return []
-    return [t for t in (re.sub(r"^\s*(?:[-*]|\d+[.)])\s*", "", line).strip() for line in text.splitlines()) if t]
+    """The follow-ups of a `Follow up` section, one per bullet or line. A line that says none, a code fence and
+    what is in it are left out; an indented line without a bullet belongs to the line before it."""
+    out, fenced = [], False
+    for line in text.splitlines():
+        if line.strip().startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced or not line.strip():
+            continue
+        t, n = BULLET.subn("", line)
+        t = t.strip()
+        if not t or NONE_LINE.match(t):
+            continue
+        if out and not n and line[:1] in " \t":
+            out[-1] += " " + t
+        else:
+            out.append(t)
+    return out
+
+
+BULLET = re.compile(r"^\s*(?:[-*+\u2022]|\d+[.)])\s+")
+NONE_LINE = re.compile(r"\W*(?:(?:none|nothing|n/a)\b.{0,40}|no(?:\s+(?:follow|further|more|other)\b.{0,40})?)\W*$", re.I)
+
+
+def says_nothing(text):
+    return all(NONE_LINE.match(BULLET.sub("", line).strip()) for line in text.splitlines() if line.strip())
 
 
 def follow_line(f):
@@ -295,7 +344,9 @@ def brief(task, i):
     if n.get("assumes"):
         lines += ["## This task assumes", ""] + [f"{k}. {a}" for k, a in enumerate(n["assumes"], 1)] + [""]
     if n.get("files"):
-        lines += ["## Files you may change", ""] + [f"- {f}" for f in n["files"]] + [""]
+        lines += ["## Files you may change", ""] + [f"- {f}" for f in n["files"]]
+        lines += [f"- {task.deliverable()[0]} (your part of it, as a draft)"] if task.deliverable() else []
+        lines.append("")
     if n.get("depends"):
         lines += ["## Results this builds on (read what you need)", ""]
         for d in n["depends"]:
@@ -333,7 +384,7 @@ def report(task):
     for i, n in task.nodes.items():
         s = task.of(i)
         if s["state"] == "done":
-            got = sections(read(task.path("responses", i)))
+            got = task.response(i)
             lines += [f"### {i} {n['title']}", "", got.get("result", ""), ""]
             flagged += [f"- node {i}, {h.lower()}: {got[h.lower()]}" for h in REPORTS
                         if not NOTHING.match(got.get(h.lower(), "none"))]  # all of it, looked at or not
@@ -346,8 +397,8 @@ def report(task):
     lines += ["## Reported by nodes", ""] + (flagged or ["Nothing."]) + [""]
     undecided, _, parked = task.followups()
     lines += ["## Follow-ups that were not taken up", ""] + ([
-        f"- {follow_line(f)} Parked with score {f['parked']['score']}: {f['parked']['why']}" for f in parked]
-        + [f"- {follow_line(f)} Not decided." for f in undecided] or ["None."]) + [""]
+        f"- {follow_line(f)} [parked, score {f['parked']['score']}: {f['parked']['why']}]" for f in parked]
+        + [f"- {follow_line(f)} [not decided]" for f in undecided] or ["None."]) + [""]
     changed = task.state.get("checks_changed") or []
     lines += ["## Checks that were changed during the run", ""] + ([f"- node {i}" for i in changed] or ["None."]) + [""]
     return "\n".join(lines)
@@ -463,19 +514,19 @@ def review(task):
         task.save()
         log(task.dir, "review", round=st["reviews"], reported=reported)
     blocked, last = task.blocked(), st["reviews"] >= REVIEWS
-    lines = [f"ACTION review ({st['reviews']} of {max(st['reviews'], REVIEWS)})", "",
+    lines = [f"ACTION review ({st['reviews']}" + (f" of {REVIEWS})" if st["reviews"] <= REVIEWS else ")"), "",
              "No node is left, and that is not yet the end. Judge the whole result against the question, not node by node:",
              "", f"    {task.plan['question']}", ""]
     d = task.deliverable()
     if d:
-        lines += [f"`{d[0]}` " + (f"has {d[2]} characters now. That is a draft" if d[2] else "is not written yet")
+        lines += [f"`{d[0]}` " + (f"has {d[2]} bytes now. That is a draft" if d[2] else "is not written yet")
                   + ": it is finished after this review, when `next` prints `report`, and what this review adds has to "
                   "reach it. Do not end the task here.", ""]
     lines += ["1. Hold the result against what the job was given: its tests, gate, specification or the request itself, "
              "not the checks you wrote. If that can be run, run it now and read what fails.",
              "2. Read what the nodes reported:"]
     for i in reported:
-        got = sections(read(task.path("responses", i)))
+        got = task.response(i)
         lines += [f"   - node {i}, {h.lower()}: {first_line(got.get(h.lower(), ''), 300)}" for h in REPORTS
                   if task.of(i)["reported"].get(h)]
     lines += [] if reported else ["   - nothing."]
@@ -486,20 +537,26 @@ def review(task):
         lines += ["4. Follow-ups that nodes reported and nobody has decided:"] + [f"   - {follow_line(f)}" for f in undecided]
         lines += [f"   Decide every one; the plan cannot stand before that. Score how much the answer to the question "
                   f"needs it, from 1 to 10: {ANCHORS}.",
-                  f"   - {t} or more: add a node for it to plan.json with \"from\": [\"{undecided[0]['id']}\"] (one node may "
-                  "cover several), small, with a check, and run `plan`.",
-                  f"   - less than {t}: set it aside, several at once where score and reason are the same:",
-                  f"         {ad(task.dir, 'park', undecided[0]['id'], '--score', '2', '--why', quote('the reason'))}"]
+                  f"   - {t} or more: add a new node for it to plan.json with \"from\": [\"{undecided[0]['id']}\"], small, "
+                  f"with a check, and run `plan`. A node takes up {FROM_MAX} follow-ups at most.",
+                  f"   - less than {t}: set it aside with your score and your reason:",
+                  f"         {park_form(task, undecided[0]['id'])}"]
     lines.append("")
     lines += ["If something is missing, wrong or unfinished" + (
-        ": this is the last review, so add nodes only for what is broken or what a node reported, and say the rest "
-        "in the report." if last else " and can still be done: the work goes on.")
+        f": the whole has been reviewed {st['reviews']} times, so add nodes only for what is broken, what a node reported "
+        "or a follow-up, and say the rest in the report." if last else " and can still be done: the work goes on.")
         + f" Add a node for each such part to {os.path.join(task.dir, 'plan.json')}, small, with a check that fails now, "
-        "and run", "", f"    {ad(task.dir, 'plan')}", "",
+        "and run", "", f"    {ad(task.dir, 'plan')}", ""]
+    lines += ["When every follow-up above is decided, run", "", f"    {ad(task.dir, 'next')}"] if undecided else [
         "If the result answers the question in full, or nothing more can be done, say so:", "",
         f"    {ad(task.dir, 'plan', '--stands')}"]
     print("\n".join(lines))
     return True
+
+
+def park_form(task, i):
+    """The park command with its score and reason left open: it cannot be run as printed."""
+    return ad(task.dir, "park", i).replace(" --task", ' --score N --why "<why the answer does not need it>" --task')
 
 
 def final_report(task):
@@ -509,10 +566,18 @@ def final_report(task):
     d = task.deliverable()
     print("ACTION report\n")
     if d:
-        print(f"Last step: write the final `{d[0]}` now ({d[1]}"
-              + (f"; the draft in it has {d[2]} characters" if d[2] else "; it is not written yet") + "). Go through "
-              "every result below and the response files behind them, and put in what the draft lacks: nodes that "
-              "were added later are not in it. The task is finished when that file is.\n")
+        stamp = [d[2], os.path.getmtime(d[1]) if d[2] else 0]
+        seen = task.state.setdefault("deliverable_at_report", stamp)
+        task.save()
+        if seen != stamp:
+            print(f"`{d[0]}` was written after the report was first printed. If it holds every result below, the task "
+                  "is FINISHED.\n")
+        else:
+            print(f"Last step: write the final `{d[0]}` now ({d[1]}). "
+                  + (f"The draft in it has {d[2]} bytes: go through every result below and the response files behind "
+                     "them, and put in what the draft lacks." if d[2] else
+                     "It is not written yet: write it from every result below and the response files behind them.")
+                  + " The task is not finished until that file is.\n")
     print("No node is left to do. Give the user the answer to the question from the results below, "
           "and say plainly what is under `Not finished`, `Reported by nodes` and `Follow-ups that were not taken up`. If something is still missing, "
           f"add nodes to {os.path.join(task.dir, 'plan.json')} and run `plan`.\n")
@@ -536,6 +601,9 @@ def cmd_done(a):
     if missing:
         raise Refusal("response_invalid", f"{path} has no text under: {', '.join(missing)}. It needs these five headings, "
                                           f"each with text (the word none under the last three if there is nothing):\n{form}")
+    if not items(got["follow up"]) and not says_nothing(got["follow up"]):
+        raise Refusal("response_invalid", f"under `Follow up` in {path} there is no follow-up and not the word none. "
+                                          "Write one follow-up per line, or none")
     if len(got["result"]) > RESULT_MAX:
         raise Refusal("response_invalid", f"the Result in {path} has {len(got['result'])} characters; the most is "
                                           f"{RESULT_MAX}. Say the outcome there, put the detail in a file and name it under Evidence")
@@ -570,11 +638,10 @@ def cmd_done(a):
         print(f"This response reports something under {' and '.join(reported)}. Decide now whether the plan must change. "
               f"If it must, edit {os.path.join(task.dir, 'plan.json')} and run `plan`; if the plan holds, go on.")
     if new:
-        print(f"{len(new)} follow-up(s) recorded ({', '.join(f['id'] for f in new)}). At the review each one becomes a node "
-              "or is parked with a score.")
-    if count == len(task.nodes):
+        print(f"{len(new)} follow-up(s) recorded ({', '.join(f['id'] for f in new)}). The review looks at them.")
+    if not task.ready() and not any(task.of(k)["state"] in ("running", "failed") for k in task.nodes):
         d = task.deliverable()
-        print("Every node is done and the task is not: the review comes now, and the task ends when `next` prints `report`"
+        print("No node is left and the task is not over: the review comes now, and the task ends when `next` prints `report`"
               + (f", which is when `{d[0]}` is finished." if d else "."))
     print(f"Now run:\n    {ad(task.dir, 'next')}")
 
@@ -593,7 +660,7 @@ def cmd_status(a):
         s = task.of(i)
         state, more = ("blocked" if i in blocked else s["state"]), ""
         if state == "done":
-            got = sections(read(task.path("responses", i)))
+            got = task.response(i)
             more = " - " + first_line(got.get("result", ""))
             notes += [f"  node {i}, {h.lower()}: {first_line(got.get(h.lower(), ''), 300)}" for h in REPORTS
                       if s.get("reported", {}).get(h)]
@@ -617,12 +684,21 @@ def cmd_status(a):
 def cmd_plan(a):
     task = find_task(a.task)
     lines = []
+    if a.stands:
+        try:
+            edited = json.loads(read(os.path.join(task.dir, "plan.json")))
+            plan_problems(edited)
+        except (OSError, ValueError):
+            edited = None
+        if edited != task.plan:
+            raise Refusal("plan_edited", "plan.json is not the plan in force: it was edited. Run `plan` to apply it, or put "
+                                         f"it back and run `plan --stands` again:\n    {ad(task.dir, 'plan')}")
     undecided = task.followups()[0]
     if a.stands and task.state.get("review_open") and undecided:
         raise Refusal("undecided", f"{len(undecided)} follow-up(s) are not decided, so the plan cannot stand yet:\n  "
                       + "\n  ".join(follow_line(f) for f in undecided) + f"\nScore each ({ANCHORS}). At {task.threshold()} or "
-                      f"more add a node with \"from\": [\"<id>\"] and run `plan`; below that run\n    "
-                      + ad(task.dir, "park", undecided[0]["id"], "--score", "2", "--why", quote("the reason")))
+                      f"more add a new node with \"from\": [\"<id>\"] and run `plan`; below that run, with your score "
+                      f"and reason\n    " + park_form(task, undecided[0]["id"]))
     if a.stands:
         for i in task.nodes:
             if task.of(i)["state"] == "failed":
@@ -646,11 +722,15 @@ def cmd_plan(a):
                 lines.append(f"node {i} removed")
             elif fresh[i] == old:
                 kept[i] = s
+            elif set(fresh[i].get("from") or []) - set(old.get("from") or []):
+                raise Refusal("plan_invalid", f"node {i} was in the plan before; it cannot take a follow-up up. Take `from` "
+                                              "out of it and add a new node for the follow-up")
             elif s["state"] == "done":
-                if any(fresh[i].get(k) != old.get(k) for k in ("goal", "check_cmd", "check", "from")):
+                if any((fresh[i].get(k) or None) != (old.get(k) or None) for k in ("goal", "check_cmd", "check", "from")):
                     raise Refusal("plan_invalid", f"node {i} is done; its goal, check and `from` cannot change. Put them back, "
                                                   "and add a new node for work that has to be done again")
                 kept[i] = s
+                lines.append(f"node {i}: its description was changed; its result stays")
             else:
                 kept[i] = {"state": "pending", "tries": 0}
                 lines.append(f"node {i} changed and will be handed out again")
@@ -668,6 +748,7 @@ def cmd_plan(a):
                   f"`plan --stands`:\n    {ad(task.dir, 'plan', '--stands')}")
             return
         task.state["plan"], task.state["nodes"] = new, {i: kept[i] for i in fresh}
+        task.state.pop("deliverable_at_report", None)
     for s in task.state["nodes"].values():
         s.pop("reported", None)  # the plan was looked at: what nodes reported is dealt with
     task.state.update(reviewed=bool(a.stands and task.state.get("review_open")), review_open=False)
@@ -680,13 +761,15 @@ def cmd_park(a):
     task = find_task(a.task)
     known = {f["id"]: f for f in task.state.get("followups", [])}
     added, t = {f["id"] for f in task.followups()[1]}, task.threshold()
+    a.ids = list(dict.fromkeys(a.ids))
     for i in a.ids:
         if i not in known:
             raise Refusal("usage", f"there is no follow-up {i!r}. The follow-ups are: {', '.join(known) or 'none'}")
         if i in added:
             raise Refusal("usage", f"follow-up {i} is covered by a node of the plan and cannot be parked")
-    if not 1 <= a.score <= 10 or not a.why.strip():
-        raise Refusal("usage", "give --score from 1 to 10 and the reason under --why")
+    if not 1 <= a.score <= 10 or len(a.why.strip()) < WHY_MIN or "<" in a.why:
+        raise Refusal("usage", f"give --score from 1 to 10 and under --why your reason in a sentence ({WHY_MIN} "
+                               "characters or more): why the answer does not need this")
     if a.score >= t:
         raise Refusal("score_high", f"a score of {a.score} is at or above the threshold of {t} ({ANCHORS}): the answer needs "
                                     f"this. Add a node for it to {os.path.join(task.dir, 'plan.json')} with "
@@ -696,8 +779,12 @@ def cmd_park(a):
     task.save()
     log(task.dir, "parked", followups=a.ids, score=a.score)
     left = task.followups()[0]
-    print(f"PARKED {', '.join(a.ids)} (score {a.score}); the report will list them. {len(left)} follow-up(s) left to decide."
-          f"\nNow run:\n    {ad(task.dir, 'next')}")
+    print(f"PARKED {', '.join(a.ids)} (score {a.score}); the report will list them. {len(left)} follow-up(s) left to decide.")
+    if not left and task.state.get("review_open"):
+        print(f"Every follow-up is decided. If the plan in plan.json changed, apply it:\n    {ad(task.dir, 'plan')}\n"
+              f"If the result answers the question in full, say so:\n    {ad(task.dir, 'plan', '--stands')}")
+    else:
+        print(f"Now run:\n    {ad(task.dir, 'next')}")
 
 
 def main(argv=None):
