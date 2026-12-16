@@ -737,4 +737,16 @@ The owner ran bare twice and skill 0.8.1 twice over the six cases on Qwen3.8-Fla
 
 **Faults found in the harness, fixed.** The time limit was never enforced: the stop called `pkill`, which the image does not have (the `refresh` probe's stop had the same fault). The 42.5-minute case had 12 minutes it should not have had. The owner's model server refuses requests whose `Host` is not its own address, so the first attempt produced twelve empty reports in silence; the helper now sets the header, the model is asked for its models before the first case, and a case without a tool call stops the run. The other machine's own fix for the header was not seen and is replaced by this one.
 
-**Not known yet:** whether the review of 0.8.1 ran in these tasks and whether any plan grew. The saved tasks are on the other machine.
+**What the twelve saved tasks of the skill arm recorded** (their event logs, pasted by the owner):
+
+| | Tasks of 12 |
+|---|---|
+| Every node done | 12 |
+| A check failed at least once | 1 (two failures in all) |
+| The review was reached | 7 |
+| The review, or a node's report, changed the plan | 1 |
+| The script's `report` was reached | 2 |
+
+- Research nodes carry check points, which the script takes on the agent's word, so `done` tests nothing.
+- In five tasks the agent stopped calling the script after the last node: it wrote the report itself and ended. In five more it left after the review.
+- The review asks one question, whether the plan stands, and the answer was yes six times of seven. The one task whose plan changed (beauty pageants, run 1) wrote the longest report and that case's best score.
