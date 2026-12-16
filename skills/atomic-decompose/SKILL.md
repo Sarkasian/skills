@@ -40,6 +40,7 @@ Read only what the plan needs. Then write a JSON file:
 - **A node is smaller than a deliverable.** "Implement the library" or "write the report" is a part, not a node: split it by module, class, group of functions or section. A plan with one node per deliverable gives you nothing you would not have done without it.
 - **Every node has a check.** `check_cmd` is one command that fails while the work is missing or wrong, and that ends by itself: give a test run a timeout. It runs in the workspace, with a limit of 600 seconds. For research and writing, `check` is a list of points the result is judged by.
 - **A check covers the node's whole goal, not only what you wrote.** Where the job comes with tests, a gate or a specification, the check runs or cites those for the node's part. Tests you write yourself must cover every behaviour the goal names: a check that passes at the first try on a few cases proves little.
+- **`context`**: what every node has to know about the job and cannot guess: the tools to use, limits, where things are. Every brief carries it.
 - **`depends`** lists the nodes whose results a node needs. Leave it out where there is none.
 - Optional: `files` (the files the node may change), `assumes` (what the node takes for granted), `skill` (a skill the node follows).
 
@@ -57,6 +58,10 @@ ad start --root <workspace> --plan <file>
 4. **`reassess`**: a node failed its check twice. Do not try a third time. Change the plan as the action says: split the node into smaller ones, or correct its goal.
 5. **`review`**: no node is left, and that is not yet the end. Hold the whole result against the question and against what the job was given, and read what nodes reported. If anything is missing or wrong, add nodes and go on; an empty plan with time left is not a reason to stop. The review lists every follow-up (`F1`, `F2`, ...), and each has to be decided before the plan can stand. Score how much the answer needs it: 10 the request names it, 8 a check stated in the request cannot pass without it, 5 the answer is better with it, 2 pleasant to have. At the threshold the review prints or above, add a new node for it with `"from": ["F1"]` (three follow-ups a node at most); below it, run `ad park F1 --score N --why "<your reason>"`. Score honestly: a parked follow-up is work not done, and the report lists it.
 6. **`report`**: the review found nothing more to do. Finish the deliverable now where the plan names one, from every result. Then answer the user's question from the results, and say plainly what was not finished and what the nodes reported.
+
+## Sub-agents
+
+If your harness can start sub-agents (a tool or command that runs a task in a fresh context), use them for the nodes: run `ad next --many 3` wherever this file says `ad next`. It hands out up to that many nodes that do not need each other, with the sentence to give each sub-agent. A sub-agent sees only its brief, so the plan's `context` and each `goal` must hold all it needs. It runs `done` itself. You keep the plan, the review and the report.
 
 ## 3. When the plan has to change
 

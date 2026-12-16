@@ -794,3 +794,20 @@ Two reviewers with fresh context: one ran about 90 scenarios against the script,
 **Pi 1.10.0, looked up in the image's own documents.** Pi has no sub-agents built in (its README says so). It ships an example extension, `subagent`, that starts a separate `pi` process per task, with its own context. An extension can also act when the agent is about to stop: the event `agent_before_settle` may add a message and ask for a continuation. Neither is used by the skill or the benchmark yet.
 
 **Open, for the owner.** A stop hook for Pi (the extension above) that sends the agent back while the task has not reached `report`; and nodes done by sub-agents, where the harness has them.
+
+## 22. Sub-agents, and what the next runs are for (17 December)
+
+**Built** at the owner's word, harness agnostic: the script hands out several nodes at once (`next --many N`) with a brief each, and whatever sub-agent the harness has does one node and runs `done`. The script starts no agent. The owner's harness (Pi web) has sub-agents; the benchmark's Pi 1.10.0 has none, so the `skill-sub` arm puts a `subagent` command into the container that starts a second Pi session. Tried with the stand-in model: the second session ran, its result came back to the first, and both were recorded.
+
+**What sub-agents can and cannot change.** A sub-agent cannot leave the loop, because it never holds it, and it works in a fresh context on one node. The main agent still holds the loop and can still stop before the review; a stop hook (section 21) is the only thing that prevents that, and it is not built. The owner's model server may serve one request at a time, in which case sub-agents run one after another and save no time.
+
+**The runs.** Four arms of two runs each on the same six cases, all under the corrected harness: bare again (section 21: the old bare runs had no working time limit), skill 0.8.2, and skill-sub 0.8.2. Section 20's table stands for skill 0.8.2. For skill-sub, written before any run:
+
+| Measure, of 12 tasks | Predicted for skill-sub | The change failed if |
+|---|---|---|
+| The main agent used `next --many` and `subagent` | 9 or more | fewer than 6 |
+| Pages opened per case, against skill 0.8.2 | more: each node searches in its own context | no more |
+| A sub-agent's node ended without `done` | 2 or fewer of all nodes in ten | more than that |
+| Overall, against skill 0.8.2 | no claim | n/a |
+
+No claim on the score: section 21 holds that two runs cannot show a gain of the size hoped for. The measure to read in both skill arms is pages opened, the only one the laziest path cannot meet.

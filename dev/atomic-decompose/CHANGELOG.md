@@ -6,7 +6,7 @@ SemVer. Major: rename, trigger-scope change, removed script/flag, config schema 
 
 Not tagged. What the first research runs showed (`PARE-BACK.md` section 19): the skill split a question and did not follow up what a node found; of eight reviews one changed the plan, four said "stands" and three were never answered; in ten tasks of twelve the agent left the script's loop before `report`. This is the first piece of stage 2: the fifth heading and the necessity score, for follow-ups only.
 
-Tested: the selftest (4 new tests) on Linux with Python 3.12, and the linter; two reviewers attacked it (`PARE-BACK.md` section 21) and the faults they found in the script are corrected. No model has run 0.8.2. The prediction for its first run is in `PARE-BACK.md` section 20.
+Tested: the selftest (5 new tests) on Linux with Python 3.12, and the linter; two reviewers attacked it (`PARE-BACK.md` section 21) and the faults they found in the script are corrected. No model has run 0.8.2. The prediction for its first run is in `PARE-BACK.md` section 20.
 
 ### Changed
 
@@ -17,7 +17,9 @@ Tested: the selftest (4 new tests) on Linux with Python 3.12, and the linter; tw
 - **`done` says the task is not over** when the last node is done, and `SKILL.md` says the task ends when `next` prints `report`. This is guidance: nothing can make an agent call the script.
 - **The plan may name its `deliverable`**, the one file the job asks for at the end. Nodes may put their part into it as a draft; `report` is the step that finishes it, and `next` says FINISHED once the file was written after the report was first printed.
 - **After the red team:** a follow-up counts as taken up only while its node is done or can still be done; a node of the earlier plan cannot take one up, and a node takes up three at most; the `park` command is printed with score and reason left open and a reason has 15 characters or more; `plan --stands` is refused when `plan.json` was edited; the review no longer ends with a command it would refuse; the first heading of a name counts, so `Result:` inside the evidence no longer replaces the result; `**Follow up:**`, `## 5. Follow up` and `Needs: none` are read; a line that says none, a code block and a wrapped line are not follow-ups; a missing response file no longer ends in a traceback.
-- `SKILL.md` has 6,874 characters (limit for all the skill's reading: 10,000).
+- **Sub-agents.** `next --many N` hands out up to N nodes that need no open node and share no file, each with a brief for one sub-agent; the sub-agent runs `done` itself and is told to stop there. The plan's new `context` is carried by every brief, since a sub-agent sees nothing else. One command at a time works on a task (a lock), so results that arrive together are all kept. Any harness with a sub-agent tool or command can use it; the script starts no agent itself.
+- The research benchmark has a third arm, `skill-sub`: the same skill with a `subagent` command in the container (a second Pi session).
+- `SKILL.md` has 7,483 characters (limit for all the skill's reading: 10,000).
 - The research benchmark records follow-ups and parked follow-ups per task in `case.json`.
 
 ## 0.8.1 (2026-12-16)

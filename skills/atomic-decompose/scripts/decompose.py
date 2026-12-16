@@ -3,6 +3,7 @@
 
   decompose.py start --root <workspace> --plan <file>   check the plan and create the task
   decompose.py next   [--task <folder>]                 what to do now: a node's brief, a failed node, the review or the report
+  decompose.py next --many N                            the same for sub-agents: up to N nodes at once, each for one sub-agent
   decompose.py done <id> [--task <folder>]              take the node's response, run its check, record the result
   decompose.py status [--task <folder>]                 where things stand; the command to run after a context refresh
   decompose.py plan [--stands] [--task <folder>]        apply the edited plan.json, or say the plan holds as it is
@@ -18,6 +19,7 @@ AD_CHECK_TIMEOUT_S overrides the time limit of a check, for tests.
 """
 # lint: no-dry-run: it writes only its own task folder, never a file of the workspace
 import argparse
+import atexit
 import datetime
 import json
 import os
@@ -100,8 +102,10 @@ def plan_problems(plan):
     """Every reason the plan cannot be run, each with what to write instead. Ids are made strings in place."""
     if not isinstance(plan, dict):
         return ['the plan is not a JSON object: write {"question": "...", "nodes": [...]}']
-    out = [f"unknown key `{k}` at the top (known: question, deliverable, nodes)" for k in plan
-           if k not in ("question", "deliverable", "nodes")]
+    out = [f"unknown key `{k}` at the top (known: question, deliverable, context, nodes)" for k in plan
+           if k not in ("question", "deliverable", "context", "nodes")]
+    if "context" in plan and not (isinstance(plan["context"], str) and plan["context"].strip()):
+        out.append("`context` must be text: what every node has to know about the job (tools, limits, where things are)")
     if "deliverable" in plan and not (isinstance(plan["deliverable"], str) and plan["deliverable"].strip()):
         out.append("`deliverable` must be the path of the file the finished work hands over, like \"report.md\"; "
                    "leave it out when there is no such file")
@@ -254,19 +258,62 @@ class Task:
                 and all(self.of(d)["state"] == "done" for d in self.nodes[i].get("depends") or [])]
 
 
+def lock(folder):
+    """One command at a time per task: sub-agents call `done` at the same moment, and each reads and writes state.json.
+    ponytail: one lock for the whole task, held while a check runs, so checks run one after another. If checks have
+    to run side by side, hold the lock only around reading and writing the state."""
+    path, mine = os.path.join(folder, "lock"), str(os.getpid())
+    end = time.monotonic() + CHECK_TIMEOUT_S + 60
+    while True:
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, mine.encode())
+            os.close(fd)
+            break
+        except FileExistsError:
+            try:
+                if os.name == "posix":
+                    os.kill(int(read(path) or 0), 0)  # raises when the command that held the lock is gone
+            except (ProcessLookupError, ValueError):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+                continue
+            except OSError:
+                pass
+            if time.monotonic() > end:
+                raise Refusal("busy", f"another command has held this task for a long time. If none is running, delete {path}")
+            time.sleep(0.2)
+
+    def unlock():
+        try:
+            if read(path) == mine:
+                os.remove(path)
+        except OSError:
+            pass
+    atexit.register(unlock)
+
+
 def find_task(given):
+    task = find_folder(given)
+    lock(task)
+    return Task(task)
+
+
+def find_folder(given):
     if given:
         folder = os.path.abspath(given)
         if not os.path.isfile(os.path.join(folder, "state.json")):
             raise Refusal("no_task", f"{folder} is not a task folder (it has no state.json). `start` prints the folder")
-        return Task(folder)
+        return folder
     home = os.path.join(os.getcwd(), ".atomic-decompose")
     found = sorted(os.path.join(home, d) for d in (os.listdir(home) if os.path.isdir(home) else [])
                    if os.path.isfile(os.path.join(home, d, "state.json")))
     if len(found) != 1:
         raise Refusal("no_task", (f"there is no task under {home}: run `start`, or give --task <folder>" if not found else
                                   "there are several tasks here; give one with --task:\n  " + "\n  ".join(found)))
-    return Task(found[0])
+    return found[0]
 
 
 def check_log(task, i, attempt):
@@ -341,6 +388,8 @@ def brief(task, i):
     lines = [f"# Node {i}: {n['title']}", "",
              f"Node {order.index(i) + 1} of {len(order)}, try {s['tries'] + 1} of {TRIES}. The whole task answers: "
              f"{task.plan['question']}", "", "## Goal", "", n["goal"], ""]
+    if task.plan.get("context"):
+        lines += ["## About the whole job", "", task.plan["context"], ""]
     if n.get("assumes"):
         lines += ["## This task assumes", ""] + [f"{k}. {a}" for k, a in enumerate(n["assumes"], 1)] + [""]
     if n.get("files"):
@@ -374,6 +423,9 @@ def brief(task, i):
               "    ## Follow up", "    What this result shows is worth looking into or doing and no node of the plan covers: a name, "
               "event, cause or part that came up and was not followed. One per line, each readable alone. Or the word none.", "",
               "Then run:", "", f"    {ad(task.dir, 'done', i)}", ""]
+    if s.get("sub"):
+        lines += ["That ends your work. Say in a sentence what `done` printed and stop: run no other command of that "
+                  "script, and do no other node.", ""]
     return "\n".join(lines)
 
 
@@ -467,12 +519,54 @@ def cmd_start(a):
           f"and run `plan`.{note}\nNow run:\n    {ad(folder, 'next')}")
 
 
+def delegate(task, many):
+    """Hands out ready nodes until `many` are out, each for one sub-agent. False when there is none to hand out
+    and none out. Two nodes that name the same file are not out at the same time."""
+    out = [i for i in task.nodes if task.of(i)["state"] == "running"]
+    before = list(out)
+    taken = {f for i in out for f in task.nodes[i].get("files") or []}
+    for i in task.ready():
+        files = set(task.nodes[i].get("files") or [])
+        if len(out) >= many:
+            break
+        if files & taken:
+            continue
+        taken |= files
+        out.append(i)
+    if not out:
+        return False
+    for i in out:
+        if i not in before:
+            task.of(i).update(state="running", handed_at=now())
+            log(task.dir, "node_handed", node=i, tries=task.of(i)["tries"], sub=True)
+        task.of(i)["sub"] = True
+        write(task.path("briefs", i), brief(task, i))
+    task.save()
+    lines = [f"ACTION delegate ({len(out)} node" + ("s)" if len(out) > 1 else ")"), "",
+             "Give each node below to a sub-agent of its own" + (", all at once where your harness allows" if len(out) > 1 else "")
+             + ". Tell a sub-agent only this, with the file of its node:", "",
+             "    Read the file <brief> and do exactly what it says.", ""]
+    lines += [f"  {i:<4} {task.nodes[i]['title']}" + (" (handed out before and not finished)" if i in before else "")
+              + f"\n       brief: {task.path('briefs', i)}" for i in out]
+    lines += ["", "A sub-agent knows nothing but its brief, and it runs `done` for its node itself. Do not do these nodes "
+              "yourself. When every sub-agent has come back, run `status` to read what they found, then:", "",
+              f"    {ad(task.dir, 'next', '--many', str(many))}"]
+    print("\n".join(lines))
+    return True
+
+
 def cmd_next(a):
     task = find_task(a.task)
     running = [i for i in task.nodes if task.of(i)["state"] == "running"]
     failed = [i for i in task.nodes if task.of(i)["state"] == "failed"]
-    if running:
+    if a.many and not failed:
+        if a.many < 1:
+            raise Refusal("usage", "--many takes the number of sub-agents to use at once, 1 or more")
+        delegate(task, a.many) or review(task) or final_report(task)
+    elif running:
         i = running[0]
+        if task.of(i).pop("sub", None):
+            task.save()
         print(f"ACTION do {i} (handed out before and not finished: carry on with it)\n")
         print(brief(task, i))
     elif failed:
@@ -619,7 +713,9 @@ def cmd_done(a):
                 s["state"] = "failed"
             task.save()
             log(task.dir, "node_failed" if last else "check_failed", node=i, tries=s["tries"], exit=code)
-            then = (f"that was try {s['tries']} of {TRIES}: the plan has to change for this node. Run\n    {ad(task.dir, 'next')}"
+            then = ((f"that was try {s['tries']} of {TRIES}: the node cannot be finished as it is. Say so to whoever gave you "
+                     "this node, with the reason, and stop" if s.get("sub") else
+                     f"that was try {s['tries']} of {TRIES}: the plan has to change for this node. Run\n    {ad(task.dir, 'next')}")
                     if last else f"that was try {s['tries']} of {TRIES}: correct the work and run `done {i}` again")
             raise Refusal("check_failed", f"node {i}: the check {how}.\n    {n['check_cmd']}\n--- the end of {log_path}\n"
                                           f"{tail(log_path)}\n---\nnext: {then}", 1)
@@ -634,6 +730,9 @@ def cmd_done(a):
     print(f"DONE {i} ({count} of {len(task.nodes)} nodes done)")
     if n.get("check"):
         print("Its check points were taken on your word: " + " | ".join(n["check"]))
+    if s.get("sub"):
+        print("This node is finished, and so is your work: say that it is done and stop. Run no other command of this script.")
+        return
     if reported:
         print(f"This response reports something under {' and '.join(reported)}. Decide now whether the plan must change. "
               f"If it must, edit {os.path.join(task.dir, 'plan.json')} and run `plan`; if the plan holds, go on.")
@@ -805,6 +904,9 @@ def main(argv=None):
             s.add_argument("id", help="the node, as `next` named it")
         if name == "plan":
             s.add_argument("--stands", action="store_true", help="the plan holds as it is; failed nodes are given up")
+        if name == "next":
+            s.add_argument("--many", type=int, default=0, metavar="N",
+                           help="for sub-agents: hand out up to N nodes at once, each to be given to one sub-agent")
         s.add_argument("--task", help="the task folder `start` printed (default: the one task under ./.atomic-decompose/)")
         s.set_defaults(fn=fn)
     s = sub.add_parser("park", help="set follow-ups aside that the answer does not need")

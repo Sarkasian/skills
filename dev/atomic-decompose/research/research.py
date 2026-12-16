@@ -44,7 +44,22 @@ DRBP_COMMIT = DRBP[1][:7]
 CASES = ("d02_art_design__r01_black_mountain_college__s01", "d06_fashion_beauty__r02_beauty_pageant__s01",
          "d10_hardware__r02_xerox_alto__s01", "d14_industrial__r05_birmingham_small_arms_company__s01",
          "d18_science_technology__r02_international_geophysical_year__s01", "d22_sports_fitness__r07_kabaddi__s01")
-ARMS = ("bare", "skill")
+ARMS = ("bare", "skill", "skill-sub")  # skill-sub: the skill in a harness that has sub-agents
+# The sub-agent of the skill-sub arm: a second Pi session with its own context, told to read one file. Pi 1.10.0 has
+# no sub-agents of its own; this stands in for a harness that has. Its sessions and its `wiki` calls are recorded
+# with the others.
+SUBAGENT = """#!/bin/bash
+[ -f "$1" ] || { echo "usage: subagent <file that holds the task>"; exit 2; }
+. ~/.nvm/nvm.sh >/dev/null
+export PI_CODING_AGENT_DIR=/tmp/harbor-pi-agent
+cd /work
+echo "Read the file $1 and do exactly what it says." | pi --print --session-dir /probe/sessions \\
+  --provider harbor-endpoint --model "$SUBAGENT_MODEL" 2>&1 | tail -c 3000
+"""
+HAS_SUB = """This harness has sub-agents. The shell command `subagent <file>` starts a fresh agent that knows nothing of
+this conversation, reads the file and does what it says; the command returns when it is done and prints its last
+words. One call can take minutes, and a shell call is cut off after {seconds} seconds. To run several at once, start
+them in one shell call with `&` and end it with `wait`."""
 BRIEF = """Research the question below and write a report that answers it.
 
 {query}
@@ -192,10 +207,11 @@ def run_case(a, arm, case, query, image, net, out):
     probes.put(stage, {"models.json": json.dumps({"providers": {"harbor-endpoint": {
         "baseUrl": "http://gate:8001" + base.path, "apiKey": "$OPENAI_API_KEY", "api": "openai-completions",
         "models": [{"id": a.model, "contextWindow": a.context}]}}})})
-    prompt = BRIEF.format(query=query, minutes=a.minutes, alone=probes.ALONE) + ("\n" + probes.USE + "\n" if arm == "skill" else "")
+    prompt = BRIEF.format(query=query, minutes=a.minutes, alone=probes.ALONE) + ("" if arm == "bare" else "\n" + probes.USE + "\n")
+    prompt += "\n" + HAS_SUB.format(seconds=a.bash_timeout) + "\n" if arm == "skill-sub" else ""
     env = dict(os.environ)
     env.setdefault("OPENAI_API_KEY", "none")
-    cid = docker("run", "-d", "--network", net, "-e", "OPENAI_API_KEY", "-e", "WIKI_URL=http://gate:8002",
+    cid = docker("run", "-d", "--network", net, "-e", "OPENAI_API_KEY", "-e", "WIKI_URL=http://gate:8002", "-e", f"SUBAGENT_MODEL={a.model}",
                  "--entrypoint", "sleep", image, "infinity", env=env).stdout.strip()
     if not cid:
         sys.exit("the container did not start: is Docker running?")
@@ -205,7 +221,11 @@ def run_case(a, arm, case, query, image, net, out):
         docker("cp", os.path.join(HERE, "wiki.py"), f"{cid}:/usr/local/bin/wiki")
         docker("exec", cid, "chmod", "+x", "/usr/local/bin/wiki")
         docker("cp", os.path.join(stage, "models.json"), f"{cid}:/tmp/harbor-pi-agent/models.json")
-        if arm == "skill":
+        if arm == "skill-sub":
+            probes.put(stage, {"subagent": SUBAGENT})
+            docker("cp", os.path.join(stage, "subagent"), f"{cid}:/usr/local/bin/subagent")
+            docker("exec", cid, "chmod", "+x", "/usr/local/bin/subagent")
+        if arm != "bare":
             docker("exec", cid, "mkdir", "-p", f"{probes.AD_HOME}/atomic-decompose")
             docker("cp", os.path.join(bench.SKILL, "."), f"{cid}:{probes.AD_HOME}/atomic-decompose")
         t = time.monotonic()
@@ -222,7 +242,7 @@ def run_case(a, arm, case, query, image, net, out):
         if os.path.isfile(report):  # against `report_at` of a plan: was the report touched after the script's last step?
             record["report_written"] = datetime.datetime.fromtimestamp(
                 os.path.getmtime(report), datetime.timezone.utc).isoformat(timespec="seconds")
-        record.update(report_chars=len(text), tool_calls=sum(len(bench.session_steps(s)) for s in sessions),
+        record.update(report_chars=len(text), sessions=len(sessions), tool_calls=sum(len(bench.session_steps(s)) for s in sessions),
                       wiki=wiki_counts(os.path.join(out, "agent", "wiki.jsonl")),
                       plans=[{"nodes": len(state.get("nodes") or {}),
                               "deliverable": (state.get("plan") or {}).get("deliverable"),
@@ -251,7 +271,7 @@ def cmd_run(a):
         for k in range(1, a.times + 1):
             folder = os.path.join(home_of(a), f"{a.arm}-{datetime.datetime.now():%Y%m%d-%H%M%S}")
             os.makedirs(folder)
-            run = {"arm": a.arm, "skill_version": bench.skill_version() if a.arm == "skill" else None, "model": a.model,
+            run = {"arm": a.arm, "skill_version": bench.skill_version() if a.arm != "bare" else None, "model": a.model,
                    "context": a.context, "pi": a.pi, "minutes": a.minutes, "cases": cases, "image": image,
                    "wiki_url": a.wiki_url, "drbp_commit": DRBP_COMMIT, "started_at": bench.now()}
 
@@ -359,7 +379,7 @@ def cmd_summary(a):
         got = scores(folder)
         judge = os.path.join(folder, "judge", "judge.json")
         by = json.load(open(judge, encoding="utf-8"))["model"] if os.path.isfile(judge) else None
-        label = "bare" if run["arm"] == "bare" else f"skill {run['skill_version']}"
+        label = "bare" if run["arm"] == "bare" else f"{run['arm']} {run['skill_version']}"
         print(f"\n{os.path.basename(folder)}: {label}, model {run['model']}, Pi {run['pi']}, {run['minutes']:.0f} min a case"
               + (f", judge {by}" if by else "") + ("" if "finished_at" in run else "  NOT FINISHED"))
         for case in run["cases"]:
@@ -391,7 +411,9 @@ def cmd_summary(a):
 
 class Mock(bench.Mock):
     """Plays the agent (one shell call that uses `wiki` and writes a report) and the judge (every second fact)."""
-    SCRIPT = ('wiki search "sea level rise" -n 2; wiki open "Global warming" | head -5; '
+    SCRIPT = ('if command -v subagent >/dev/null && [ -z "$IN_SUB" ]; then echo "Say hello." > /work/task.md; '
+              'IN_SUB=1 subagent /work/task.md; fi; '
+              'wiki search "sea level rise" -n 2; wiki open "Global warming" | head -5; '
               '(wiki open "Sea level rise" | head -40) > /work/report.md; wc -c /work/report.md')
 
     def say(self, req):

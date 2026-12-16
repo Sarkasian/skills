@@ -519,6 +519,40 @@ def test_what_models_write_under_the_headings():
           and not d.says_nothing("<!-- -->"), "a section that says none has no follow-up; an empty bullet says nothing")
 
 
+def test_nodes_are_handed_to_sub_agents():
+    root = workspace("many")
+    nodes = [node("1", files=["mod.py"]), node("2", files=["mod.py"]), node("3"), node("4", depends=["3"]), node("5")]
+    task = start(root, nodes, context="Use has.py to look into files.")
+    code, out, _ = ad("next", "--many", "3", "--task", task)
+    check(action(out) == "ACTION delegate (3" and all(os.path.join(task, "briefs", f"{i}.md") in out for i in "135")
+          and "briefs/2.md" not in out.replace(os.sep, "/") and "next --many 3" in out,
+          f"up to three nodes that share no file and need no open node are handed out: {out}")
+    text = read(os.path.join(task, "briefs", "3.md"))
+    check("Use has.py to look into files." in text and "That ends your work." in text, f"a sub-agent's brief carries the context and its end: {text}")
+    code, out, _ = ad("next", "--many", "3", "--task", task)
+    check(out.count("handed out before and not finished") == 3, "asked again, the same three are out")
+    import concurrent.futures
+    with open(os.path.join(root, "mod.py"), "a", encoding="utf-8") as f:
+        f.write("# w1 w3 w5\n")
+    for i in "135":
+        respond(task, i, follow=f"A thing node {i} saw.")
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:  # three sub-agents finish at the same moment
+        got = list(pool.map(lambda i: ad("done", i, "--task", task), "135"))
+    check(all(code == 0 and "say that it is done and stop" in out and "Now run" not in out for code, out, _ in got),
+          f"done in a sub-agent ends its work and sends it nowhere: {got}")
+    state = json.load(open(os.path.join(task, "state.json")))
+    check(sorted(f["id"] for f in state["followups"]) == ["F1", "F2", "F3"] and not os.path.exists(os.path.join(task, "lock"))
+          and all(state["nodes"][i]["state"] == "done" for i in "135"), f"three results at once are all kept: {state['followups']}")
+    code, out, _ = ad("next", "--many", "3", "--task", task)
+    check(action(out) == "ACTION delegate (2" and "briefs/2.md" in out.replace(os.sep, "/") and "briefs/4.md" in out.replace(os.sep, "/"),
+          f"then the nodes that waited: {out}")
+    for i in "24":
+        do(root, task, i)
+    code, out, _ = ad("next", "--many", "3", "--task", task)
+    check(action(out) == "ACTION review (1", f"with no node left, --many gives the review: {out[:80]}")
+    refused("usage", 2, "next", "--many", "-1", "--task", task)
+
+
 # ------------------------------------------------------------------ the skill's text
 
 def test_skill_md():

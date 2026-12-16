@@ -45,6 +45,7 @@ To use a clone of your own, give `--drbp <folder>` before the command name.
 python3 research.py run bare  --base-url http://<address>:<port>/v1 --model <name> --context <tokens> \
     --pi <version> --wiki-url http://<address>:8090 --times 2
 python3 research.py run skill ...the same... --times 2
+python3 research.py run skill-sub ...the same... --times 2   # the skill in a harness that has sub-agents
 python3 research.py judge --judge-url http://<address>:<port>/v1 --judge-model <name>
 python3 research.py summary
 ```
@@ -90,3 +91,11 @@ the agent made no tool call: such a run stays unfinished and is not judged.
   ran 42.5 minutes. Since then a case is stopped at its limit, with everything it left running.
 - The Wikipedia file is from June 2026 and the facts from a July 2026 copy: a few facts may not be in the file.
   It is the same for both arms.
+
+## The `skill-sub` arm
+
+The skill with sub-agents. Pi 1.10.0 has none of its own, so the container gets a command, `subagent <file>`, that
+starts a second Pi session with its own context and tells it to read the file; the prompt says the harness has it.
+The skill then hands nodes out with `next --many` and each sub-agent does one node and runs `done` for it. A
+sub-agent's sessions and `wiki` calls are recorded with the main agent's; `case.json` counts the sessions. The time
+limit covers everything: when it is reached, every process in the container is stopped.
