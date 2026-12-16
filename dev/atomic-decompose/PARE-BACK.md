@@ -645,3 +645,43 @@ Where it differs from sections 6 and 9, and why:
 | Edits by place after the last compaction (`analyze`) | The work goes on in the library the open node names | The agent goes back to a library whose nodes are done |
 
 How far: I have no figure for the bare arm's sensors yet, so the directions are the prediction and the sizes are not. On the score I predict nothing better than "between bare (539, 548) and 0.7.5 (584)": stage 1 has less in it than 0.7.5, and one run of each is below the noise floor whatever it shows.
+
+## 16. The first run of stage 1, and what follows (16 December)
+
+**The run.** One run of each arm on the owner's machine, Qwen3.8-Flash-Next at 131,072, commit `99ee681`.
+
+| Arm | Score | Minutes | Counts? |
+|---|---|---|---|
+| bare | 172 | 76 | No. One `grep -rl / ` never returned; the run was stopped from outside after 20 silent minutes. |
+| skill 0.8.0 | 547 (tinydb 159, sortedcontainers 213, cachetools 175) | 127 of 300 | Yes |
+
+For comparison: bare 520, 539 and 548 (without the sensors and without a shell time limit), 0.7.5 584 once.
+
+**Against the prediction of section 15.**
+
+| Sensor | Predicted | Found |
+|---|---|---|
+| The saved task | 6 nodes or more, `done` called to the end | 4 nodes: one per library and a gate. This was named beforehand as counting against the mechanism. |
+| Passed and then lost | No more than bare | 0. No bare run to compare with. |
+| Stubs left; edits after a compaction | Fewer than bare; the open node's library | Not read yet. |
+
+**Verdict by the table of section 10:** the sensor did not move as predicted and 547 is inside the bare range. Noise; no claim.
+
+**What the saved task shows.**
+
+1. The work was not broken down. A node "tinydb implementation" is the unit a bare agent picks for itself.
+2. The checks did not catch unfinished work. All four passed at the first try with 237 hidden tests failing. The agent wrote them.
+3. Nodes 3 and 4 reported under `Not as expected` and `Needs`, and stage 1 only showed that.
+4. With every node done the script printed the report, and the agent stopped with 2 h 50 min unused. The skill told the agent when to stop, and told it too early.
+
+**What was changed (0.8.1).** In the skill: a review before the report, which a reported response keeps open; guidance that a node is smaller than a deliverable and that a check covers the whole goal. In the harness: a time limit on every shell call, a stall guard that keeps the state first, runs that do not count are marked and left out, several arms in one command, the Pi version recorded. The list is in `CHANGELOG.md`.
+
+Taken from the other machine's `bench-tooling` branch as ideas, written new here: stopping a silent run, keeping its state before the stop, and a chain that ends at the first failed arm. Not taken: the dashboard and the port forwarder, which serve that machine and not the measurement.
+
+**The baseline has to be run again.** The shell time limit and the stall guard change the harness for every arm, so by the rule of section 10 one bare run under them becomes the fixed baseline. The earlier bare runs stay as a rough guide.
+
+**What this benchmark can show** (the owner's question, 16 December). It exercises two things the skill is for: keeping a long job on track across compactions, and covering the whole job. It barely exercises breaking an unclear request down (the job is three named libraries) or a result changing the plan, and it does not exercise questions to the user, parallel nodes or method skills at all. The bare agent already reaches about 540 by working through the stubs, the bare runs differ by 28, and a reading costs up to five hours. So it can say that the skill does no harm on a long job and helps it finish; it cannot say that the skill decomposes, reassesses or asks well.
+
+Proposed, not yet agreed: the eight short probes of section 13.8 are built next and become the main instrument, before stage 2 and before more five-hour runs; the long benchmark is kept as an occasional end-to-end check.
+
+**Prediction for 0.8.1, written before any run.** The saved task shows at least one `review` and a plan that is larger at the end than at the start; the first plan has more than one node per library; minutes unused fall well below the 173 of this run. Against the mechanism: `plan --stands` at the first review with tests still failing in the agent's own gate, or a first plan of one node per library again. On the score I predict nothing.

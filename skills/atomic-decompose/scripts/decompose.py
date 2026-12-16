@@ -2,7 +2,7 @@
 """atomic-decompose: keeps a plan of small checked nodes on disk, hands them out and takes their results.
 
   decompose.py start --root <workspace> --plan <file>   check the plan and create the task
-  decompose.py next   [--task <folder>]                 what to do now: a node's brief, a failed node, or the report
+  decompose.py next   [--task <folder>]                 what to do now: a node's brief, a failed node, the review or the report
   decompose.py done <id> [--task <folder>]              take the node's response, run its check, record the result
   decompose.py status [--task <folder>]                 where things stand; the command to run after a context refresh
   decompose.py plan [--stands] [--task <folder>]        apply the edited plan.json, or say the plan holds as it is
@@ -27,9 +27,12 @@ import subprocess
 import sys
 import time
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 CHECK_TIMEOUT_S = 600
 TRIES = 2          # checks a node may fail before the plan has to change
+# ponytail: the whole result is looked at twice at most before the report, so a plan grows by two rounds and
+# then stops. Nothing else limits growth yet; the necessity score of stage 2 replaces this number.
+REVIEWS = 2
 RESULT_MAX = 1500  # characters of a response's Result; the detail belongs in files
 TAIL_LINES, TAIL_CHARS = 30, 4000
 HEADINGS = ("Result", "Evidence", "Not as expected", "Needs")
@@ -285,14 +288,15 @@ def report(task):
         if s["state"] == "done":
             got = sections(read(task.path("responses", i)))
             lines += [f"### {i} {n['title']}", "", got.get("result", ""), ""]
-            flagged += [f"- node {i}, {h.lower()}: {got[h.lower()]}" for h in HEADINGS[2:] if s.get("reported", {}).get(h)]
+            flagged += [f"- node {i}, {h.lower()}: {got[h.lower()]}" for h in HEADINGS[2:]
+                        if not NOTHING.match(got.get(h.lower(), "none"))]  # all of it, looked at or not
         elif s["state"] == "given_up":
             unfinished.append(f"- {i} {n['title']}: given up after {s['tries']} failed checks "
                               f"(log: {check_log(task, i, s['tries'])})")
         else:
             unfinished.append(f"- {i} {n['title']}: not done, because it needs node {blocked.get(i, '?')}")
     lines += ["## Not finished", ""] + (unfinished or ["Nothing."]) + [""]
-    lines += ["## Reported by nodes and still standing", ""] + (flagged or ["Nothing."]) + [""]
+    lines += ["## Reported by nodes", ""] + (flagged or ["Nothing."]) + [""]
     changed = task.state.get("checks_changed") or []
     lines += ["## Checks that were changed during the run", ""] + ([f"- node {i}" for i in changed] or ["None."]) + [""]
     return "\n".join(lines)
@@ -386,13 +390,53 @@ def cmd_next(a):
             print(f"ACTION do {i}\n")
             print(brief(task, i))
         else:
-            text = report(task)
-            write(os.path.join(task.dir, "report.md"), text)
-            log(task.dir, "report")
-            print("ACTION report\n\nNo node is left to do. Give the user the answer to the question from the results below, "
-                  "and say plainly what is under `Not finished` and `Reported by nodes`. If something is still missing, "
-                  f"add nodes to {os.path.join(task.dir, 'plan.json')} and run `plan`.\n")
-            print(text)
+            review(task) or final_report(task)
+
+
+def review(task):
+    """Before the report the whole result is held against the question. True when the review was printed: it is
+    asked while a node's report is unanswered, and otherwise REVIEWS times at most. `plan` answers it."""
+    st = task.state
+    reported = [i for i in task.nodes if task.of(i).get("reported")]
+    if not (st.get("review_open") or reported or (not st.get("reviewed") and st.get("reviews", 0) < REVIEWS)):
+        return False
+    if not st.get("review_open"):
+        st.update(review_open=True, reviews=st.get("reviews", 0) + 1)
+        task.save()
+        log(task.dir, "review", round=st["reviews"], reported=reported)
+    blocked, last = task.blocked(), st["reviews"] >= REVIEWS
+    lines = [f"ACTION review ({st['reviews']} of {REVIEWS})", "",
+             "No node is left, and that is not yet the end. Judge the whole result against the question, not node by node:",
+             "", f"    {task.plan['question']}", "",
+             "1. Hold the result against what the job was given: its tests, gate, specification or the request itself, "
+             "not the checks you wrote. If that can be run, run it now and read what fails.",
+             "2. Read what the nodes reported:"]
+    for i in reported:
+        got = sections(read(task.path("responses", i)))
+        lines += [f"   - node {i}, {h.lower()}: {first_line(got.get(h.lower(), ''), 300)}" for h in HEADINGS[2:]
+                  if task.of(i)["reported"].get(h)]
+    lines += [] if reported else ["   - nothing."]
+    open_nodes = [f"   - {i} {task.nodes[i]['title']}" for i in task.nodes if task.of(i)["state"] != "done" or i in blocked]
+    lines += ["3. Nodes that were not finished:"] + (open_nodes or ["   - none."]) + [""]
+    lines += ["If something is missing, wrong or unfinished" + (
+        ": this is the last review, so add nodes only for what is broken or what a node reported, and say the rest "
+        "in the report." if last else " and can still be done: the work goes on.")
+        + f" Add a node for each such part to {os.path.join(task.dir, 'plan.json')}, small, with a check that fails now, "
+        "and run", "", f"    {ad(task.dir, 'plan')}", "",
+        "If the result answers the question in full, or nothing more can be done, say so:", "",
+        f"    {ad(task.dir, 'plan', '--stands')}"]
+    print("\n".join(lines))
+    return True
+
+
+def final_report(task):
+    text = report(task)
+    write(os.path.join(task.dir, "report.md"), text)
+    log(task.dir, "report")
+    print("ACTION report\n\nNo node is left to do. Give the user the answer to the question from the results below, "
+          "and say plainly what is under `Not finished` and `Reported by nodes`. If something is still missing, "
+          f"add nodes to {os.path.join(task.dir, 'plan.json')} and run `plan`.\n")
+    print(text)
 
 
 def cmd_done(a):
@@ -519,6 +563,7 @@ def cmd_plan(a):
         task.state["plan"], task.state["nodes"] = new, {i: kept[i] for i in fresh}
     for s in task.state["nodes"].values():
         s.pop("reported", None)  # the plan was looked at: what nodes reported is dealt with
+    task.state.update(reviewed=bool(a.stands and task.state.get("review_open")), review_open=False)
     task.save()
     log(task.dir, "plan_stands" if a.stands else "plan_changed", changes=lines)
     print("\n".join(["PLAN " + ("stands" if a.stands else "changed")] + lines + [f"Now run:\n    {ad(task.dir, 'next')}"]))

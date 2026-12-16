@@ -107,6 +107,14 @@ def do(root, task, i, word=None):
     return ad("done", i, "--task", task)
 
 
+def finish(task):
+    """`next` when no node is left: the review, the word that the plan stands, then the report."""
+    code, out, _ = ad("next", "--task", task)
+    check(action(out) == "ACTION review (1", f"with no node left, next asks for a review before the report: {out[:120]}")
+    ad("plan", "--stands", "--task", task)
+    return ad("next", "--task", task)
+
+
 def tree(root):
     """A hash of every file of the workspace outside the script's own folder."""
     digest = hashlib.sha256()
@@ -190,7 +198,7 @@ def test_a_flat_plan_runs_to_the_report():
     check(action(out) == "ACTION do 3" and os.path.join(task, "responses", "2.md") in out and "characters)" in out,
           "a node is handed out after what it depends on, with links to those results and their size")
     do(root, task, "3")
-    code, out, _ = ad("next", "--task", task)
+    code, out, _ = finish(task)
     check(action(out) == "ACTION report" and "The word is w2." in out and "Nothing." in out,
           f"with no node left, next prints the report with every result: {out[:200]}")
     check(read(os.path.join(task, "report.md")).strip() in out, "the report is kept in the task folder")
@@ -277,7 +285,7 @@ def test_a_failed_node_can_be_given_up():
     code, out, _ = ad("status", "--task", task)
     check("2 blocked" in out and "needs node 1, which was given up" in out, f"status names the nodes behind it: {out}")
     do(root, task, "4")
-    code, out, _ = ad("next", "--task", task)
+    code, out, _ = finish(task)
     check(action(out) == "ACTION report" and "given up after 2 failed checks" in out and "needs node 2" in out,
           f"the report names what was not finished and why: {out}")
 
@@ -338,7 +346,7 @@ def test_the_plan_can_change_but_done_work_stays():
     for i in ("2", "4"):
         ad("next", "--task", task)
         do(root, task, i, word="start" if i == "2" else None)
-    code, out, _ = ad("next", "--task", task)
+    code, out, _ = finish(task)
     check(action(out) == "ACTION report" and "- node 2" in out.split("Checks that were changed")[1],
           "the report names the node whose check was changed")
     plan["nodes"].append(node("5"))
@@ -346,6 +354,36 @@ def test_the_plan_can_change_but_done_work_stays():
     ad("plan", "--task", task)
     code, out, _ = ad("next", "--task", task)
     check(action(out) == "ACTION do 5", "after the report, new nodes carry the task on")
+
+
+def test_the_whole_is_reviewed_before_the_report():
+    root = workspace("review")
+    task = start(root, [node("1")], question="Is every part there?")
+    path = os.path.join(task, "plan.json")
+    ad("next", "--task", task)
+    with open(os.path.join(root, "mod.py"), "a", encoding="utf-8") as f:
+        f.write("# w1\n")
+    respond(task, "1", needs="Part two was never planned.")
+    ad("done", "1", "--task", task)
+    code, out, _ = ad("next", "--task", task)
+    check(action(out) == "ACTION review (1" and "Is every part there?" in out and "node 1, needs: Part two" in out,
+          f"with no node left, the review shows the question and what nodes reported: {out}")
+    code, out, _ = ad("next", "--task", task)
+    check(action(out) == "ACTION review (1" and not os.path.isfile(os.path.join(task, "report.md")),
+          "asking again gives the review again, not the report")
+    for i, later in (("2", "ACTION review (2"), ("3", "ACTION report")):
+        plan = json.load(open(path))
+        plan["nodes"].append(node(i))
+        write(path, json.dumps(plan))
+        ad("plan", "--task", task)
+        code, out, _ = ad("next", "--task", task)
+        check(action(out) == f"ACTION do {i}", f"work added at the review is handed out: {out[:80]}")
+        do(root, task, i)
+        code, out, _ = ad("next", "--task", task)
+        check(action(out) == later, f"after the added node {i}: {later} ({out[:60]})")
+    check("node 1, needs: Part two was never planned." in out, "the report keeps what a node reported, looked at or not")
+    events = [json.loads(line)["event"] for line in read(os.path.join(task, "log.jsonl")).splitlines()]
+    check(events.count("review") == 2, f"the plan grows by two reviews at most: {events}")
 
 
 # ------------------------------------------------------------------ the skill's text

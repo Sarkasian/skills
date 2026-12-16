@@ -2,6 +2,19 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.8.1 (2026-12-16)
+
+Not tagged. What the first run of 0.8.0 on a model showed (`PARE-BACK.md` section 16): a plan of one node per library, checks that passed at the first try with 237 of 784 hidden tests failing, two responses that reported something and were not acted on, and the run ended with 2 h 50 min of 5 h unused.
+
+Tested: the selftest (1 new test) on Linux with Python 3.12 and 3.9, and the linter. The benchmark's changes were tried with its stand-in model: a shell call is cut off at the limit, and a stalled run is stopped, kept and marked. No model has run 0.8.1.
+
+### Changed
+
+- **A review before the report.** When no node is left, `next` prints the action `review`, not the report: the whole result is held against the question and against what the job was given, with what the nodes reported. `plan` adds the work that is missing; `plan --stands` says there is none, and only then does `next` print the report. A response that reports something keeps the review open until the plan has been looked at. The review is asked twice at most, so a plan grows by two rounds; the necessity score of stage 2 replaces that number.
+- **The report lists everything nodes reported**, looked at or not.
+- `SKILL.md`: a node is smaller than a deliverable; a check covers the node's whole goal and uses the job's own tests, gate or specification where there are any. It has 5,666 characters, above the target of 5,000.
+- **Benchmark:** a time limit on every shell call of the agent (`--bash-timeout`, in the image); a run whose agent writes nothing for `--stale-minutes` is stopped after its state is kept; a run that stalled, crashed or was stopped is marked `NOT COUNTED` and left out of comparisons; `run` takes several arms; `bench.json` records the Pi version that ran and no skill version for `bare`; `summary`, `curve` and `analyze` skip folders that are not runs; `analyze` prints the figures a verdict rests on in one line.
+
 ## 0.8.0 (2026-12-16)
 
 Not tagged. The skill written new against `DESIGN.md`: stage 1 of the plan in `PARE-BACK.md` section 9, the flat core. 0.7.5 is kept under the local tag `atomic-decompose-v0.7.5`.

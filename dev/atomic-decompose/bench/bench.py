@@ -29,6 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -50,11 +51,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf 
 # not hang the run (2026-12-13: one pytest deadlock used 4 h 18 min of a 5 h run). A --timeout flag still
 # wins (gate.py passes --timeout=30).
 RUN printf '[pytest]\\ntimeout = 120\\ntimeout_method = signal\\n' > /app/pytest.ini
+# Every shell call of the agent has a time limit when the model gives none: Pi's default is none, and one
+# `grep -r /` or one hung command then uses up the run (2026-12-16). Harbor points Pi at this folder.
+COPY bash-default-timeout.js /tmp/harbor-pi-agent/extensions/bash-default-timeout.js
 SHELL ["/bin/bash", "-c"]
 RUN curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.2/install.sh | env -u NODE_VERSION bash \\
     && . "$HOME/.nvm/nvm.sh" && nvm install 22 && nvm alias default 22 \\
     && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@{pi} && pi --version
 """
+BASH_TIMEOUT_JS = """// Written by bench.py. A shell call without a time limit gets one.
+export default function (pi) {{
+  pi.on("tool_call", (event) => {{
+    if (event.toolName === "bash" && event.input && !(event.input.timeout > 0)) event.input.timeout = {seconds};
+  }});
+}}
+"""
+SESSIONS = "/logs/agent/pi/sessions"  # where Harbor has Pi write its session log, inside the container
 SKILL_HOME = "~/.agents/skills/atomic-decompose"  # where Harbor puts a skill for Pi
 EXEC_SESSIONS = "/logs/agent/pi/exec-sessions"
 
@@ -93,15 +105,18 @@ def fetch(home):
             sh("git", "checkout", "--quiet", sha, cwd=dest)
 
 
-def build_image(home, pi):
-    """The task's image with Pi in it; built once per Pi version."""
+def build_image(home, pi, bash_timeout):
+    """The task's image with Pi in it; built once per Pi version and shell time limit."""
     text = DOCKERFILE.format(base=BASE_IMAGE, pi=pi)
-    tag = f"ad-bench-commit0-pi:{re.sub(r'[^A-Za-z0-9_.-]', '-', pi)}-{hashlib.sha256(text.encode()).hexdigest()[:8]}"
+    extension = BASH_TIMEOUT_JS.format(seconds=int(bash_timeout))
+    tag = (f"ad-bench-commit0-pi:{re.sub(r'[^A-Za-z0-9_.-]', '-', pi)}-"
+           f"{hashlib.sha256((text + extension).encode()).hexdigest()[:8]}")
     if subprocess.run(["docker", "image", "inspect", tag], capture_output=True).returncode != 0:
         folder = os.path.join(home, "image")
         os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, "Dockerfile"), "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
+        for name, body in (("Dockerfile", text), ("bash-default-timeout.js", extension)):
+            with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as f:
+                f.write(body)
         print(f"building {tag} (once)", flush=True)
         sh("docker", "build", "--quiet", "-t", tag, folder)
     return tag
@@ -180,12 +195,39 @@ def environment(a, image, cmd):
 SNAP = ("/app/libs", "/app/mytests", "/app/.atomic-decompose")
 
 
-def watch(out, image, stop, snap_minutes):
+def stalled(cid, top, stale_minutes):
+    """Minutes since the agent last wrote its session log, when that is `stale_minutes` or more and Pi is still
+    running (so the grading afterwards is never taken for a stall); else None."""
+    if not stale_minutes or "--mode json" not in (top or ""):
+        return None
+    got = (docker_out("exec", cid, "sh", "-c", f"stat -c %Y {SESSIONS}/*.jsonl 2>/dev/null | sort -n | tail -1; date +%s")
+           or "").split()
+    age = (int(got[1]) - int(got[0])) / 60 if len(got) == 2 else 0
+    return round(age, 1) if age >= stale_minutes else None
+
+
+def keep_stalled(cid, folder):
+    """What a stalled container was doing, kept before it is stopped: afterwards it is gone."""
+    dest = os.path.join(folder, "stalled")
+    os.makedirs(dest, exist_ok=True)
+    for name, args in (("processes.txt", ("top", cid, "-eo", "pid,ppid,stat,etimes,args")),
+                       ("session-tail.jsonl", ("exec", cid, "sh", "-c", f"tail -c 65536 $(ls -t {SESSIONS}/*.jsonl | head -1)"))):
+        with open(os.path.join(dest, name), "w", encoding="utf-8") as f:
+            f.write(docker_out(*args) or "")
+    for src in SNAP:
+        subprocess.run(["docker", "cp", f"{cid}:{src}", dest], capture_output=True, timeout=300)
+
+
+def watch(out, image, stop, snap_minutes, stale_minutes=0, flags=None):
     """Sensors beside a run, from outside the container, so the agent sees none of it and nothing it does is
     changed. Every half minute: the container's CPU, memory and process count, and each process older than two
     minutes (a hang shows as one process growing old). Every `snap_minutes`: a copy of the libraries, the
     agent's tests and the skill's task folder, graded afterwards by `curve`. A failure here is written to
-    sensors/errors.log and never stops the run."""
+    sensors/errors.log and never stops the run.
+
+    The one thing it does to a run: when the agent has written nothing to its session log for `stale_minutes`
+    while Pi is still running, the state is kept under sensors/stalled/ and the container is stopped, so a
+    stall costs that long and not the rest of the time limit. The run is then marked as not counted."""
     folder = os.path.join(out, "sensors")
     os.makedirs(folder, exist_ok=True)
     began, due, n = None, 0.0, 0
@@ -210,6 +252,13 @@ def watch(out, image, stop, snap_minutes):
             row["old"] = sorted(old, reverse=True)[:8]
             with open(os.path.join(folder, "samples.jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps(row) + "\n")
+            age = stalled(ids[0], top, stale_minutes)
+            if age is not None and flags is not None and not flags.get("stalled"):
+                flags["stalled"] = (f"stopped at minute {minute:.0f}: the agent wrote nothing for {age} minutes "
+                                    f"(its state is in sensors/stalled/)")
+                keep_stalled(ids[0], folder)
+                subprocess.run(["docker", "kill", ids[0]], capture_output=True, timeout=60)
+                continue
             if minute >= due:
                 dest = os.path.join(folder, f"snap-{n:03d}")
                 os.makedirs(dest, exist_ok=True)
@@ -224,8 +273,21 @@ def watch(out, image, stop, snap_minutes):
 
 
 def cmd_run(a):
+    """The arms in the order given. The chain stops at the first run that does not count, so that a dead model
+    server or a stall does not use up the hours of the arms after it."""
+    for arm in a.arm:
+        out = run_arm(a, arm)
+        why = not_counted(out)
+        if why:
+            left = a.arm[a.arm.index(arm) + 1:]
+            print(f"{os.path.basename(out)} does not count: {why}" + (f"; not started: {' '.join(left)}" if left else ""))
+            return 1
+    return 0
+
+
+def run_arm(a, arm):
     home = os.path.abspath(os.path.expanduser(a.home))
-    if a.arm == "fresh" and not os.path.isdir(os.path.join(SKILL, "scripts", "ad")):
+    if arm == "fresh" and not os.path.isdir(os.path.join(SKILL, "scripts", "ad")):
         sys.exit("the `fresh` arm is for skill 0.7.5, which hands items to executors; this checkout's skill "
                  f"({skill_version()}) does not. Run `skill`, or check out the tag atomic-decompose-v0.7.5")
     os.makedirs(home, exist_ok=True)
@@ -233,9 +295,9 @@ def cmd_run(a):
     if missing:
         sys.exit("cannot run: " + "; ".join(missing))
     fetch(home)
-    image = build_image(home, a.pi)
-    task = build_task(home, a.arm, a.hours, image)
-    out = os.path.join(home, "runs", f"{a.arm}-{datetime.datetime.now():%Y%m%d-%H%M%S}")
+    image = build_image(home, a.pi, a.bash_timeout)
+    task = build_task(home, arm, a.hours, image)
+    out = os.path.join(home, "runs", f"{arm}-{datetime.datetime.now():%Y%m%d-%H%M%S}")
     host = urllib.parse.urlsplit(a.base_url).hostname
     if not host or host in ("localhost", "127.0.0.1"):
         sys.exit(f"--base-url {a.base_url}: the agent runs in a container, where localhost is the container "
@@ -247,31 +309,64 @@ def cmd_run(a):
     if a.max_output:
         cmd += ["--ak", f"max_output_tokens={a.max_output}"]
     cmd += ["--artifact", "/app/mytests"]  # the agent's own tests, to compare their quality afterwards
-    if a.arm != "bare":
-        cmd += ["--skill", build_skill(home, a.arm, a.model), "--artifact", "/app/.atomic-decompose"]
+    if arm != "bare":
+        cmd += ["--skill", build_skill(home, arm, a.model), "--artifact", "/app/.atomic-decompose"]
     env = dict(os.environ)
     env.setdefault("OPENAI_API_KEY", "none")  # Pi wants a key variable even when the endpoint asks for none
     os.makedirs(out)
-    record = {"arm": a.arm, "model": a.model, "context": a.context, "hours": a.hours, "pi": a.pi,
-              "skill_version": skill_version(), **environment(a, image, cmd)}
+    version = docker_out("run", "--rm", "--network", "none", "--entrypoint", "bash", image, "-c",
+                         ". ~/.nvm/nvm.sh >/dev/null; pi --version", timeout=120)
+    record = {"arm": arm, "model": a.model, "context": a.context, "hours": a.hours, "pi": a.pi,
+              "pi_version": ((version or "").strip().splitlines() or [None])[-1], "bash_timeout": a.bash_timeout,
+              "stale_minutes": a.stale_minutes,
+              "skill_version": skill_version() if arm != "bare" else None, **environment(a, image, cmd)}
 
     def save():
         with open(os.path.join(out, "bench.json"), "w", encoding="utf-8") as f:
             json.dump(record, f)
     save()
     print(f"run folder: {out}\nthis takes up to {a.hours} hours, plus grading; leave it running", flush=True)
-    stop = threading.Event()
-    sensors = threading.Thread(target=watch, args=(out, image, stop, a.snap_minutes), daemon=True)
+    stop, flags = threading.Event(), {}
+    sensors = threading.Thread(target=watch, args=(out, image, stop, a.snap_minutes, a.stale_minutes, flags), daemon=True)
     sensors.start()
     try:
         code = subprocess.run(cmd, env=env).returncode
     finally:
         stop.set()
         sensors.join(timeout=330)
-        record.update({"finished_at": now(), "exit_code": locals().get("code")})
+        record.update({"finished_at": now(), "exit_code": locals().get("code"), "stalled": flags.get("stalled")})
         save()
     print(summary(out))
-    return code
+    return out
+
+
+def run_folders(home, given=None):
+    """The run folders: a folder under runs/ counts when `run` wrote its bench.json there (logs and other
+    folders that tools leave beside the runs do not)."""
+    return list(given) if given else [r for r in sorted(glob.glob(os.path.join(home, "runs", "*")))
+                                      if os.path.isfile(os.path.join(r, "bench.json"))]
+
+
+def not_counted(run_dir):
+    """Why a run is left out of every comparison, or None. A run that reached its time limit counts: that is
+    how the benchmark ends a run. One that stalled, crashed or was stopped by hand has a score that says
+    nothing about the arm."""
+    try:
+        rec = json.load(open(os.path.join(run_dir, "bench.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        rec = {}
+    if rec.get("stalled"):
+        return rec["stalled"]
+    trial = latest_trial(run_dir)
+    try:
+        res = json.load(open(os.path.join(trial or run_dir, "result.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        return "it has no result: it did not start, or was stopped from outside"
+    exc = res.get("exception_info") or {}
+    kind = str(exc.get("exception_type") or "")
+    if exc and kind != "AgentTimeoutError":
+        return f"it ended on {kind or 'an error'}"
+    return None
 
 
 def skill_version():
@@ -348,6 +443,9 @@ def summary(run_dir):
         lines.append("   " + json.dumps(rec))
     except (OSError, ValueError):
         pass
+    why = not_counted(run_dir)
+    if why:
+        lines.append(f"   NOT COUNTED: {why}")
     trials = sorted(glob.glob(os.path.join(run_dir, "*", "*__*", "")))
     if not trials:
         return "\n".join(lines + ["   no trial folder: the run did not start (see the output above)"])
@@ -821,7 +919,7 @@ def cmd_curve(a):
     missing = lacking()
     if missing:
         sys.exit("cannot grade: " + "; ".join(missing))
-    for run in a.runs or sorted(glob.glob(os.path.join(home, "runs", "*"))):
+    for run in run_folders(home, a.runs):
         got = curve(home, run, a.again)
         print(f"== {os.path.basename(run)}")
         print("\n".join(curve_lines(got)) if got else "   no copies were taken during this run (it is from before the sensors)")
@@ -866,6 +964,7 @@ def analyse_run(run_dir):
     for lib, fails in failures(trial).items():
         kinds, private = failure_kinds(fails)
         lines.append(f"   {lib} failures {len(fails)}: {kinds}" + (f"; private names missing: {private}" if private else ""))
+    lines.append("   to judge by: " + json.dumps(to_judge_by(run_dir, trial)))
     for state, record in saved_tasks(trial):
         if not isinstance(state.get("nodes"), dict):
             lines.append(f"   plan: {len(state.get('requirements') or [])} requirements, mode {state.get('mode')}")
@@ -874,12 +973,41 @@ def analyse_run(run_dir):
     return "\n".join(lines)
 
 
+def to_judge_by(run_dir, trial):
+    """The figures a verdict on a version rests on, in one line: what the plan was, whether its checks ever
+    failed, what was left undone, what was lost, and how much of the time limit was not used."""
+    def load(path):
+        try:
+            return json.load(open(path, encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+    rec, res = load(os.path.join(run_dir, "bench.json")), load(os.path.join(trial, "result.json"))
+    got = load(os.path.join(run_dir, "sensors", "curve.json"))
+    out = {"skill_version": rec.get("skill_version"), "pi_version": rec.get("pi_version"), "counted": not not_counted(run_dir)}
+    used = minutes(res.get("agent_execution"))
+    if rec.get("hours") and isinstance(used, (int, float)):
+        out["minutes_unused"] = round(rec["hours"] * 60 - used)
+    if got.get("points"):
+        out.update(stubs_left=got["points"][-1].get("stubs"), passed_then_lost=got.get("ever_passed_but_not_at_end"))
+    for state, record in saved_tasks(trial):
+        if isinstance(state.get("nodes"), dict):
+            counts = engine_counts(state, record)
+            out.update({k: counts.get(k) for k in ("first_plan", "nodes", "done", "failed_checks", "plan_changes",
+                                                   "responses_that_reported")})
+            out["reviews"] = sum(1 for e in record if e.get("event") == "review")
+    return out
+
+
 def cmd_analyze(a):
     home = os.path.abspath(os.path.expanduser(a.home))
-    runs = a.runs or sorted(glob.glob(os.path.join(home, "runs", "*")))
+    runs = run_folders(home, a.runs)
     if not runs:
         sys.exit(f"no run under {home}/runs yet")
     print("\n".join(analyse_run(r) for r in runs))
+    left_out = [os.path.basename(r) for r in runs if not_counted(r)]
+    if left_out:
+        print("left out of the comparisons below (not counted): " + ", ".join(left_out))
+    runs = [r for r in runs if not not_counted(r)]
     pair = [next((r for r in reversed(runs) if os.path.basename(r).startswith(arm)), None) for arm in ("bare", "skill")]
     for other in ("fresh",):
         last = next((r for r in reversed(runs) if os.path.basename(r).startswith(other)), None)
@@ -895,7 +1023,7 @@ def cmd_analyze(a):
 
 def cmd_summary(a):
     home = os.path.abspath(os.path.expanduser(a.home))
-    runs = [a.run] if a.run else sorted(glob.glob(os.path.join(home, "runs", "*")))
+    runs = run_folders(home, [a.run] if a.run else None)
     if not runs:
         sys.exit(f"no run under {home}/runs yet")
     print("\n".join(summary(r) for r in runs))
@@ -961,6 +1089,16 @@ def cmd_check(a):
         == (2, 1, 1, 1, 1, 1), got
     rows = item_rows(new, log)
     assert rows[0] == "1 done tries=1 min=3 check=command | A | REPORTED: ['Needs']" and "check=points" in rows[1], rows
+    with tempfile.TemporaryDirectory() as tmp:  # which runs count
+        trial = os.path.join(tmp, "job", "task__x")
+        os.makedirs(trial)
+        assert "no result" in not_counted(tmp)
+        for exc, counts in ((None, True), ({"exception_type": "AgentTimeoutError"}, True),
+                            ({"exception_type": "NonZeroAgentExitCodeError"}, False)):
+            json.dump({"exception_info": exc}, open(os.path.join(trial, "result.json"), "w"))
+            assert (not_counted(tmp) is None) == counts, exc
+        json.dump({"stalled": "stopped at minute 3"}, open(os.path.join(tmp, "bench.json"), "w"))
+        assert not_counted(tmp) == "stopped at minute 3" and run_folders(os.path.dirname(tmp), [tmp]) == [tmp]
     print("self-check: the summary and analysis counts hold")
     missing = lacking()
     print("\n".join(missing) if missing else "git, docker and uvx are here")
@@ -999,7 +1137,7 @@ class Mock(http.server.BaseHTTPRequestHandler):
             delta["content"] = "mock executor: pong"
         elif shell and not any(m.get("role") == "tool" for m in msgs):
             command = (f"ls {SKILL_HOME}; if [ -f {SKILL_HOME}/bench-exec.sh ]; then sh {SKILL_HOME}/bench-exec.sh "
-                       f"BENCH-PING; else python3 {SKILL_HOME}/scripts/decompose.py --help; fi")
+                       f"BENCH-PING; else python3 {SKILL_HOME}/scripts/decompose.py --help; fi; sleep 8; echo BENCH-SLEPT")
             delta, why = {"role": "assistant", "content": None, "tool_calls": [{
                 "index": 0, "id": "call_1", "type": "function",
                 "function": {"name": shell, "arguments": json.dumps({"command": command})}}]}, "tool_calls"
@@ -1033,9 +1171,10 @@ def main():
     m = sub.add_parser("mock", help="a stand-in model, to try the harness without a real one")
     m.add_argument("--port", type=int, default=8765)
     m.set_defaults(fn=cmd_mock)
-    r = sub.add_parser("run", help="one run of the task")
-    r.add_argument("arm", choices=ARMS, help="bare: no skill; skill: the agent does the items itself; "
-                                             "fresh: each item goes to a fresh agent")
+    r = sub.add_parser("run", help="one run of the task per arm named, one after the other")
+    r.add_argument("arm", nargs="+", choices=ARMS, help="bare: no skill; skill: the agent does the items itself; "
+                                                        "fresh: each item goes to a fresh agent (skill 0.7.5 only). "
+                                                        "Several arms run in this order, and stop at one that fails")
     r.add_argument("--base-url", required=True, help="the model's OpenAI-style endpoint, as a container reaches it")
     r.add_argument("--model", required=True, help="the model name the endpoint expects")
     r.add_argument("--context", type=int, required=True, help="the context window the model is loaded with, in tokens")
@@ -1044,6 +1183,10 @@ def main():
     r.add_argument("--hours", type=float, default=5.0, help="time limit for the agent (default 5, as in the benchmark)")
     r.add_argument("--snap-minutes", type=float, default=10.0,
                    help="how often a copy of the work is kept for `curve` (default 10; about 11 MB each)")
+    r.add_argument("--bash-timeout", type=int, default=900,
+                   help="seconds a shell call of the agent may run when the model sets no limit (default 900)")
+    r.add_argument("--stale-minutes", type=float, default=30.0,
+                   help="stop a run whose agent has written nothing for this long (default 30; 0: never)")
     r.set_defaults(fn=cmd_run)
     s = sub.add_parser("summary", help="the summary of every run, or of one run folder")
     s.add_argument("run", nargs="?")

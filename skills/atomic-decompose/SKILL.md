@@ -3,7 +3,7 @@ name: atomic-decompose
 description: "Carries work too large for one pass through as a plan of small checked tasks saved on disk, so nothing is skipped and the work survives a context refresh. Use when work has many parts that each need judgement, will outlast one context, or is to be planned, checked or tracked part by part; or to resume .atomic-decompose/. Not for a job that fits one pass, or one edit, fix, fact or summary."
 license: MIT
 metadata:
-  version: 0.8.0
+  version: 0.8.1
 ---
 # Atomic Decompose
 
@@ -35,7 +35,9 @@ Read only what the plan needs. Then write a JSON file:
 
 - **`question`**: the one question the finished work answers.
 - **Split so that nothing is missing and nothing overlaps.** Lay out the whole breadth of the request first: every part it names, and every part it needs but does not name. Then split each part until every node is atomic: one outcome, small enough for one sitting, with a `goal` that can be read alone (write in the facts you looked up, or name what to read).
+- **A node is smaller than a deliverable.** "Implement the library" or "write the report" is a part, not a node: split it by module, class, group of functions or section. A plan with one node per deliverable gives you nothing you would not have done without it.
 - **Every node has a check.** `check_cmd` is one command that fails while the work is missing or wrong, and that ends by itself: give a test run a timeout. It runs in the workspace, with a limit of 600 seconds. For research and writing, `check` is a list of points the result is judged by.
+- **A check covers the node's whole goal, not only what you wrote.** Where the job comes with tests, a gate or a specification, the check runs or cites those for the node's part. Tests you write yourself must cover every behaviour the goal names: a check that passes at the first try on a few cases proves little.
 - **`depends`** lists the nodes whose results a node needs. Leave it out where there is none.
 - Optional: `files` (the files the node may change), `assumes` (what the node takes for granted), `skill` (a skill the node follows).
 
@@ -51,7 +53,8 @@ ad start --root <workspace> --plan <file>
 2. **`do`**: do what the brief says, no more. Write the response file it names, with four headings: `Result`, `Evidence`, `Not as expected`, `Needs`. Be honest in the last two: write what contradicted the brief or surprised you, and what you could not find out, or `none`.
 3. Run the check command yourself while you work, and call `ad done <id>` when it passes: a node has two tries at `done`. If `done` fails, read the end of the log it prints, correct the work and run it again. Never change a check so that it passes.
 4. **`reassess`**: a node failed its check twice. Do not try a third time. Change the plan as the action says: split the node into smaller ones, or correct its goal.
-5. **`report`**: no node is left. Answer the user's question from the results, and say plainly what was not finished and what the nodes reported.
+5. **`review`**: no node is left, and that is not yet the end. Hold the whole result against the question and against what the job was given, and read what nodes reported. If anything is missing or wrong, add nodes and go on; an empty plan with time left is not a reason to stop.
+6. **`report`**: the review found nothing more to do. Answer the user's question from the results, and say plainly what was not finished and what the nodes reported.
 
 ## 3. When the plan has to change
 
