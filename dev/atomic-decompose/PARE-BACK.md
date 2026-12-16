@@ -801,7 +801,7 @@ Two reviewers with fresh context: one ran about 90 scenarios against the script,
 
 **What sub-agents can and cannot change.** A sub-agent cannot leave the loop, because it never holds it, and it works in a fresh context on one node. The main agent still holds the loop and can still stop before the review; a stop hook (section 21) is the only thing that prevents that, and it is not built. The owner's model server may serve one request at a time, in which case sub-agents run one after another and save no time.
 
-**The runs.** Four arms of two runs each on the same six cases, all under the corrected harness: bare again (section 21: the old bare runs had no working time limit), skill 0.8.2, and skill-sub 0.8.2. Section 20's table stands for skill 0.8.2. For skill-sub, written before any run:
+**The runs.** Three arms of two runs each on the same six cases, all under the corrected harness: bare again (section 21: the old bare runs had no working time limit), skill 0.8.2, and skill-sub 0.8.2. Section 20's table stands for skill 0.8.2. For skill-sub, written before any run:
 
 | Measure, of 12 tasks | Predicted for skill-sub | The change failed if |
 |---|---|---|
