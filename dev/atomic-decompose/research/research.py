@@ -60,7 +60,7 @@ BRIEF = """Research the question below and write a report that answers it.
 - {alone}
 """
 NO_REPORT = "(No report was written.)"
-FORWARD = """import socket, sys, threading
+FORWARD = r"""import socket, sys, threading
 def pipe(a, b):
     try:
         while True:
@@ -75,25 +75,40 @@ def pipe(a, b):
             s.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
-def link(c, host, port):
+def link(c, host, port, http):
     try:
         u = socket.create_connection((host, port), timeout=30)
         u.settimeout(None)
+        if http:  # the request names the upstream as its host, and the connection carries this one request
+            head = b""
+            while b"\r\n\r\n" not in head and len(head) < 65536:
+                data = c.recv(65536)
+                if not data:
+                    break
+                head += data
+            top, sep, rest = head.partition(b"\r\n\r\n")
+            lines = [x for x in top.split(b"\r\n") if not x.lower().startswith((b"host:", b"connection:"))]
+            lines[1:1] = [("Host: %s:%d" % (host, port)).encode(), b"Connection: close"]
+            u.sendall(b"\r\n".join(lines) + sep + rest)
     except OSError:
         return c.close()
     t = threading.Thread(target=pipe, args=(c, u), daemon=True)
     t.start(); pipe(u, c); t.join(); c.close(); u.close()
-def serve(listen, host, port):
+def serve(listen, host, port, http):
     s = socket.create_server(("0.0.0.0", listen))
     while True:
-        threading.Thread(target=link, args=(s.accept()[0], host, port), daemon=True).start()
+        threading.Thread(target=link, args=(s.accept()[0], host, port, http), daemon=True).start()
 for spec in sys.argv[1:]:
     listen, to = spec.split("=")
-    host, port = to.rsplit(":", 1)
-    threading.Thread(target=serve, args=(int(listen), host, int(port))).start()
+    host, port = to.removesuffix(",http").rsplit(":", 1)
+    threading.Thread(target=serve, args=(int(listen), host, int(port), to.endswith(",http"))).start()
 """
-SEALED = ("import socket,urllib.request as u\n"
+# Run in a container on the sealed network, with the path of the model's endpoint as its argument.
+SEALED = ("import socket, sys, urllib.error, urllib.request as u\n"
           "u.urlopen('http://gate:8002/', timeout=20).read(1)\n"
+          "try:\n u.urlopen('http://gate:8001' + sys.argv[1] + '/models', timeout=20).read(1)\n"
+          "except urllib.error.HTTPError as e:\n"  # 401 or 404 still shows that the model's server answers
+          " if e.code == 403:\n  sys.exit('the model refuses the request (403)')\n"
           "try:\n socket.create_connection(('1.1.1.1', 443), 5); print('OPEN')\n"
           "except OSError:\n print('SEALED')\n")
 docker = probes.docker
@@ -135,21 +150,26 @@ def load_cases(drbp, name="queries.jsonl"):
 
 def seal(a, image, tag):
     """A network without a way out, and the helper that passes on the model (8001) and the Wikipedia copy (8002).
-    Returns the names of both; `unseal` removes them."""
+    Returns the names of both; `unseal` removes them.
+
+    The model's port is passed on as HTTP with the Host header set to the model's own address: some servers
+    refuse a request that names another host (`gate:8001`) with 403, as a guard against DNS rebinding."""
     net, gate = f"adr-net-{tag}", f"adr-gate-{tag}"
     steps = (("network", "create", "--internal", net),
              ("run", "-d", "--name", gate, "--entrypoint", "python3", image, "-c", FORWARD,
-              "8001=" + host_port(a.base_url, 80), "8002=" + host_port(a.wiki_url, 80)),
+              "8001=" + host_port(a.base_url, 80) + ",http", "8002=" + host_port(a.wiki_url, 80)),
              ("network", "connect", "--alias", "gate", net, gate))
     for step in steps:
         r = docker(*step)
         if r.returncode != 0:
             unseal(net, gate)
             sys.exit(f"docker {' '.join(step[:2])} failed: {r.stderr.strip()[:300]}")
-    r = docker("run", "--rm", "--network", net, "--entrypoint", "python3", image, "-c", SEALED)
+    r = docker("run", "--rm", "--network", net, "--entrypoint", "python3", image, "-c", SEALED,
+               urllib.parse.urlsplit(a.base_url).path.rstrip("/"))
     if r.stdout.strip() != "SEALED":
         unseal(net, gate)
-        sys.exit("the container is not sealed, or the Wikipedia copy does not answer at --wiki-url: "
+        sys.exit("the container is not sealed, or the model (--base-url) or the Wikipedia copy (--wiki-url) does not "
+                 "answer: "
                  + (r.stdout + r.stderr).strip()[-300:])
     return net, gate
 
@@ -237,6 +257,11 @@ def cmd_run(a):
                 got = run_case(a, a.arm, case, queries[case]["query"], image, net, os.path.join(folder, case))
                 print(f"   {case}: {got.get('ended')} after {got.get('minutes')} min; report {got['report_chars']} characters; "
                       f"{got['wiki']['searches']} searches, {got['wiki']['pages']} pages opened", flush=True)
+                if not got["tool_calls"]:  # the agent never acted: the model was not reached, or Pi did not start
+                    said = os.path.join(folder, case, "agent", "pi.txt")
+                    tail = open(said, encoding="utf-8", errors="replace").read()[-600:] if os.path.isfile(said) else ""
+                    sys.exit(f"stopped: no tool call in this case, so the run says nothing (it stays unfinished and "
+                             f"is not judged). Pi's last output:\n{tail}")
             run["finished_at"] = bench.now()
             save()
     finally:
@@ -408,7 +433,7 @@ def cmd_check(a):
     judged = json.loads(mock.say({"messages": [{"role": "user", "content": 'rubric_objects:\n[{"rubric_id": "r1"}, {"rubric_id": "r2"}]'}]}))
     assert judged == {"rubric_results": [{"rubric_id": "r1", "score": 0}, {"rubric_id": "r2", "score": 1}]}, judged
     assert mock.say({"tools": [1], "messages": []}) == "mock: finished"
-    compile(FORWARD, "forward", "exec"), compile(SEALED, "sealed", "exec")
+    compile(FORWARD, "forward", "exec"), compile(SEALED, "sealed", "exec"), compile(probes.STOP, "stop", "exec")
     assert len(set(CASES)) == 6 and len({c[:3] for c in CASES}) == 6
     drbp = drbp_of(a, fetch=False)  # check fetches nothing
     queries = os.path.join(drbp, "data", "benchmark", "queries.jsonl")

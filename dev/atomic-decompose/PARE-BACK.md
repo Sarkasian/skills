@@ -715,3 +715,26 @@ By these, the long benchmark is kept for one question only: does a version finis
 **Against the five rules of section 17.** 1 and 2 hold: Breadth is covering the whole, Depth is following what a result turns up, and the paper shows a method moves the score. 3: bare is run twice before any skill run is read. 4 does not hold: a judge model marks each fact. It is the same judge at temperature 0 for both arms, and a program does the arithmetic, but a mark is a model's reading. 5: one skill version costs one night (six cases twice, about 35 minutes a case, estimated and not measured).
 
 **Open.** The time a case and its judging take on the owner's model; whether 30 minutes a case is enough; the noise. One bare case answers the first two. The skill may also fit research badly as it stands: 0.8.1 wants a runnable check for every node, which suits code. If so, that is a finding about the skill and not about the benchmark.
+
+## 19. The first research runs (16 December)
+
+The owner ran bare twice and skill 0.8.1 twice over the six cases on Qwen3.8-Flash-Next (context 131,072, Pi 1.10.0, 30 minutes a case), judged by the same model. No prediction was written beforehand and the single timing case was skipped.
+
+| Run | Breadth | Depth | Overall |
+|---|---|---|---|
+| bare 1 | 59.9 | 52.4 | 55.5 |
+| bare 2 | 58.1 | 53.9 | 55.3 |
+| skill 0.8.1, 1 | 61.0 | 54.5 | 57.4 |
+| skill 0.8.1, 2 | 51.5 | 49.2 | 50.0 |
+
+**Verdict: no difference shown.** The arms are 1.7 apart. The bare runs are 0.3 apart on the mean but 5.8 on a case (the case differences cancelled), the skill runs 7.4 and 10.0.
+
+**What the runs show.**
+- Both arms stop after a few minutes of thirty: bare cases took 1.6 to 4.8 minutes, skill cases 2.5 to 11.3.
+- The one case that went on (bare, kabaddi: 42.5 minutes, 68 pages opened) scored highest of all, 72.3 with depth 86.9. More searching is rewarded, so the benchmark can tell a method that digs from one that does not.
+- The skill split the question into 4 to 8 nodes but opened about as many pages as bare (3 to 20 a case). It breaks the job down and does not follow up what a node finds. This is the stop-too-early failure of section 16 again, seen in an hour and not five.
+- Cost: the four runs took about 2.3 hours and the judging about 1.3.
+
+**Faults found in the harness, fixed.** The time limit was never enforced: the stop called `pkill`, which the image does not have (the `refresh` probe's stop had the same fault). The 42.5-minute case had 12 minutes it should not have had. The owner's model server refuses requests whose `Host` is not its own address, so the first attempt produced twelve empty reports in silence; the helper now sets the header, the model is asked for its models before the first case, and a case without a tool call stops the run. The other machine's own fix for the header was not seen and is replaced by this one.
+
+**Not known yet:** whether the review of 0.8.1 ran in these tasks and whether any plan grew. The saved tasks are on the other machine.

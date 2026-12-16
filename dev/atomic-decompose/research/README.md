@@ -67,6 +67,11 @@ The hidden facts are public, so the agent must not reach the internet. Each run 
 a way out and one helper container that passes on two ports only: the model and the Wikipedia copy. `run` tests
 this before the first case and stops when the container can reach outside.
 
+The helper sends the model's requests on with the model's own address as their `Host`. Some model servers
+refuse a request that names another host with 403 (a guard against DNS rebinding). `run` also asks the model
+for its list of models through the helper before the first case, and stops a run at the first case in which
+the agent made no tool call: such a run stays unfinished and is not judged.
+
 ## Reading a result
 
 - Bare is run twice first. How far those two runs are apart is the noise; `summary` prints it. A difference
@@ -81,5 +86,7 @@ this before the first case and stops when the container can reach outside.
 
 - ponytail: there is no stall guard here as in `bench.py`; a case ends at its time limit, and a shell call at the
   image's 900 s. Add the guard if a case is seen hanging.
+- The runs of 16 December had no working time limit (the stop used a program the image lacks): one bare case
+  ran 42.5 minutes. Since then a case is stopped at its limit, with everything it left running.
 - The Wikipedia file is from June 2026 and the facts from a July 2026 copy: a few facts may not be in the file.
   It is the same for both arms.

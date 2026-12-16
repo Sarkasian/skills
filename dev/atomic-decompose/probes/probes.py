@@ -420,6 +420,15 @@ def final_text(events_):
     return text
 
 
+# The image has no pkill, so the stop is done with what it has. Everything but the container's own first process
+# goes: Pi, the shell around it and whatever a tool call left running.
+STOP = ("import os, signal\n"
+        "for p in os.listdir('/proc'):\n"
+        "    if p.isdigit() and int(p) not in (1, os.getpid()):\n"
+        "        try:\n            os.kill(int(p), signal.SIGKILL)\n"
+        "        except OSError:\n            pass\n")
+
+
 def pi(cid, model, prompt, minutes, until=None):
     """One Pi session on `prompt` in the container. `until` is called every few seconds; when it returns true the
     session is stopped (the refresh probe). Returns how it ended: done, stopped or timeout."""
@@ -434,9 +443,13 @@ def pi(cid, model, prompt, minutes, until=None):
         time.sleep(3)
         if time.monotonic() > end or (until and until()):
             how = "timeout" if time.monotonic() > end else "stopped"
-            docker("exec", cid, "pkill", "-f", "--", "--mode json")
+            docker("exec", cid, "python3", "-c", STOP)
             break
-    p.wait()
+    try:
+        p.wait(timeout=60 if how != "done" else None)
+    except subprocess.TimeoutExpired:  # the stop did not take: let go of the session; the caller removes the container
+        p.kill()
+        how += ", not stopped"
     return how
 
 
