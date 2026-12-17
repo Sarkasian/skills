@@ -994,7 +994,7 @@ def to_judge_by(run_dir, trial):
             counts = engine_counts(state, record)
             out.update({k: counts.get(k) for k in ("first_plan", "nodes", "done", "failed_checks", "plan_changes",
                                                    "responses_that_reported")})
-            out["reviews"] = sum(1 for e in record if e.get("event") == "review")
+            out["reviews"] = sum(1 for e in record if e.get("event") in ("review", "synthesise"))  # 0.9 calls it synthesise
     return out
 
 

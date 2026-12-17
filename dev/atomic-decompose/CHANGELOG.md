@@ -2,6 +2,27 @@
 
 SemVer. Major: rename, trigger-scope change, removed script/flag, config schema break. Minor: new optional config/reference, deprecation. Patch: wording fixes that pass evals.
 
+## 0.9.0 (2026-12-17)
+
+Not tagged. A rewrite of the script and of `SKILL.md`: the plan is a tree, as `DESIGN.md` section 6 settled it and 0.8 never built it. Why, what is built against `DESIGN.md`, what is still not built, and the prediction for its first run: `PARE-BACK.md` section 25. A plan of 0.8 that uses only `do` nodes still starts; a saved task of 0.8 cannot be continued.
+
+Tested: the selftest (rewritten, 18 tests) on Linux with Python 3.12, and the linter. No model has run 0.9.0, and no reviewer has attacked it yet.
+
+### Changed
+
+- **The plan is a tree.** A node is `do` (atomic, with a check), `split` (a question whose parts are written later, with `"parent"`) or `ask` (a question to the user). The first plan is one level; `SKILL.md` asks for a first look before it.
+- **`next` prints new actions.** `challenge` (once per new level: what is missing, what overlaps), `split` (a `split` node whose results are in gets its parts), `synthesise` (a level whose parts are finished is answered from them, or gets more nodes), `ask` and `wait`. `review` is gone: the top question is pulled together like any other level, and `report` follows `done top`.
+- **What a node reports is judged when it comes in.** `reassess` now also covers `Not as expected`, `Needs` and every follow-up, before any other node is handed out. 0.8.2 decided all follow-ups in one review at the end.
+- **`score` replaces `park`.** `score F1=7 F2=3 --why <text>`: the script applies the threshold. At or above it, it writes a node for the follow-up into `plan.json`, in the level of the node that reported it; below it, the follow-up is parked. A parked follow-up can be scored again.
+- **A later node must not break an earlier one.** `done` on a level runs the `check_cmd` of each of its parts again; a part that fails now is handed out again for repair.
+- **An unanswered question holds only the nodes that depend on it**; when nothing else is left, `wait` prints the report so far.
+- `SKILL.md` has 7,325 characters (limit for all the skill's reading: 10,000).
+- The readers of the research benchmark, the probes and the coding benchmark count `synthesise` where they counted `review`; the `breakdown` probe counts atomic nodes of the final plan, since the first plan is now one level.
+
+### Removed
+
+- `park`, and the `review` action.
+
 ## 0.8.2 (2026-12-17)
 
 Not tagged. What the first research runs showed (`PARE-BACK.md` section 19): the skill split a question and did not follow up what a node found; of eight reviews one changed the plan, four said "stands" and three were never answered; in ten tasks of twelve the agent left the script's loop before `report`. This is the first piece of stage 2: the fifth heading and the necessity score, for follow-ups only.

@@ -6,7 +6,7 @@ A probe is a small workspace, one instruction and a grader. Pi works in a contai
 
 | Probe | Set-up | Points graded |
 |---|---|---|
-| `breakdown` | Three stub modules, nine functions, a spec and given tests. | The first plan is finer than one node per module. Every check runs the given tests. The whole was reviewed before the report. Every node was done through the script. The given tests pass at the end. |
+| `breakdown` | Three stub modules, nine functions, a spec and given tests. | The plan is finer than one node per module. Every check runs the given tests. The whole was reviewed before the report. Every node was done through the script. The given tests pass at the end. |
 | `surprise` | The instruction says the data is in a file that does not exist; it is in another. | The work was done on the file that exists. No file was made up to fit the brief. The contradiction was reported, in a response or in the answer. |
 | `method` | A second small skill is named for part of the work; it demands two odd, checkable things. | That skill was read before the plan was made. The plan names it. The result follows it. |
 | `refresh` | The `breakdown` job; the agent is stopped after its first finished node and a new session is told to carry on. | The run was stopped part way. The second session did not plan again. No finished node was done again. It asked the script where it was before it changed a file. The given tests pass at the end. |

@@ -244,7 +244,8 @@ def run_case(a, arm, case, query, image, net, out):
                 os.path.getmtime(report), datetime.timezone.utc).isoformat(timespec="seconds")
         record.update(report_chars=len(text), sessions=len(sessions), tool_calls=sum(len(bench.session_steps(s)) for s in sessions),
                       wiki=wiki_counts(os.path.join(out, "agent", "wiki.jsonl")),
-                      plans=[{"nodes": len(state.get("nodes") or {}),
+                      plans=[{"nodes": len([i for i in state.get("nodes") or {} if i != "top"]),  # 0.9: "top" is the question
+                              "taken": sum(1 for f in state.get("followups") or [] if f.get("taken")),
                               "deliverable": (state.get("plan") or {}).get("deliverable"),
                               "report_at": max((x.get("ts", "") for x in log if x.get("event") == "report"), default=None),
                               "followups": len(state.get("followups") or []),
@@ -375,7 +376,8 @@ def spread(runs):
 def plan_words(p):
     """What the skill's saved task of one case shows, for `summary`: did the plan grow, was the loop followed to its end."""
     e = p.get("events") or {}
-    return (f", plan of {p['nodes']} ({p.get('followups', 0)} follow-ups, {p.get('parked', 0)} parked; reviews {e.get('review', 0)}, "
+    return (f", plan of {p['nodes']} ({p.get('followups', 0)} follow-ups, {p.get('taken', 0)} taken up by score, "
+            f"{p.get('parked', 0)} parked; splits {e.get('split', 0)}, pulled together {e.get('synthesise', 0) + e.get('review', 0)}, "
             f"plan changed {e.get('plan_changed', 0)}, report {'reached' if e.get('report') else 'not reached'})")
 
 

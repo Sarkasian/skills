@@ -844,3 +844,81 @@ Commit `b8ecae7`, the settings of section 19, a working time limit. Two runs of 
 
 **What it means.** A bare agent does one of these cases in one context in 3 to 6 minutes. `SKILL.md` itself says the skill is not for a job that fits one pass. The benchmark shows the cost of the skill on such a job and cannot show what it is for: work that outlasts a context.
 
+## 24. A ladder for the baselines (17 December; designed, not built, no run made)
+
+**What the owner asked for.** Evidence of one of three kinds: no skill can beat the bare agent at this; a skill can beat it on some tasks and not others; or a skill can lift it across the board. Not a benchmark chosen so that the skill wins. And first, two baselines over rising sizes, so that we see where a bare agent breaks before any skill runs.
+
+**Why a ladder.** Section 23 ended with: the research cases fit one context, so they show the skill's cost and cannot show its use. A ladder holds the kind of task fixed and raises only its size. Where the bare agent's score stays flat, a skill has nothing to add at that size. Where it falls, that is the size at which a skill can be tested fairly.
+
+**The task.** A table to fill. The agent is given a list of N exact Wikipedia article titles (people) and writes `table.csv` with the columns `title,born,died` (years). One family of entities for the first night: astronomers born 1800 to 1899, which mixes names any model knows with names it cannot know.
+
+**The rungs.** N = 10, 50, 200. The lists are nested: the 10 are the first 10 of the 50, which are the first 50 of the 200, so a fall between rungs comes from size and not from harder names.
+
+**The arms.**
+
+| Arm | Tools | Time limit per rung | What it shows |
+|---|---|---|---|
+| `closed` | none: no `wiki`, no shell beyond writing the file | 5 minutes each | What the model's memory alone gives |
+| `bare` | `wiki search`, `wiki open`, shell | 10, 30, 90 minutes | What a bare agent with the source gives, and where it breaks |
+
+No skill arm in this run. A skill arm is added at the rungs where `bare` falls, and only after this section's reading of the baselines is written down.
+
+**The grader is a program, with no judge model.** A row counts when its title matches a listed title exactly. A cell is right when it is the same integer as the gold. Reported per run: cells right out of all cells (the score), rows present, and cells right out of cells filled. A cell left empty is wrong for the score and does not count against the third figure, so guessing and leaving out can be told apart.
+
+**The gold.** Built from the same offline Wikipedia copy the agent reads, so every answer can be found there: a script opens each candidate's page, reads the two years from the opening sentence (`(12 March 1824 – 3 May 1887)`), and keeps the entity only where both are read without doubt. The candidates come from the copy's own list pages. Twenty entities are checked by hand before the first run. Known bias: pages with an unusual opening are left out, so the kept set is a little easier than Wikipedia as a whole. The build runs on the other machine; nothing leaves it but the table of results.
+
+**Runs.** Two runs of each arm and rung (the rule of section 10: without two runs there is no noise floor). `bare`: 2 × (10 + 30 + 90) minutes at most = 4 h 20 min. `closed`: 2 × 15 minutes. Local model (Qwen3.8-Flash-Next), no paid calls. Not started without the owner's word.
+
+**What each outcome would mean.**
+
+- `closed` is near `bare` at every rung: the score measures memory, the family is wrong, pick one the model cannot know.
+- `bare` holds near its 10-rung score up to 200: a bare agent does not break at this size on this kind of task. Add a rung of 500 or 1000, or accept that there is nothing for a skill to add here.
+- `bare` falls as N grows: that rung is where the skill is tested, and the question is whether the skill holds the score the bare agent loses.
+
+**What it does not measure.** Breadth: the list is given, so nothing has to be discovered. It measures whether work is carried through completely as it grows. A bare agent that writes a shell loop over the titles is a fair outcome and says the task needs no agent at all at that size.
+
+## 25. 0.9.0: the tree (17 December)
+
+**Why.** The owner's reading of section 23: the process described in `DESIGN.md` (a first look, a tree drawn from it and redrawn as results arrive, synthesis as its own step) is what the skill was meant to be, and it was never built. That is correct. 0.8.0 built stage 1 of section 15, a flat list, and 0.8.1 and 0.8.2 patched it. In 0.8.2 the plan was written before anything was read, follow-ups were all decided in one review at the end with one command to park them, and "synthesis" was a sentence in the report step. 0.9.0 is the tree of section 6.
+
+**What is built, against `DESIGN.md`.**
+
+| `DESIGN.md` | 0.9.0 |
+|---|---|
+| §2.1 one question at the top, parts that do not overlap and cover everything, split until atomic | The plan is a tree: `question` at the top, nodes with `parent`. A node is `do` (atomic), `split` or `ask`. |
+| §6 breadth first, then deeper one node at a time; splitting is itself a task, done when the results it depends on are in | The first plan is one level. `next` prints `split <id>` for a `split` node once its `depends` are done, with those results, and `plan --stands` is refused until it has parts. `SKILL.md` asks for a first look before the first plan. |
+| §6 one pass per tranche: what is missing from this split? | `challenge <parent>`, once per new tranche, before its nodes start. |
+| §2.3, §5 every result can call for a reassessment; node is jury, coordinator judge | `reassess`: what a node wrote under `Not as expected`, `Needs` or `Follow up` is judged at the next `next`, before any other node is handed out. |
+| §6 necessity is a score and the bar rises | `score F1=7 F2=3 --why`: the script holds the threshold. At or above it the script itself writes a node for the follow-up into the same tranche; below it the follow-up is parked. Parked work can be scored again. `--necessity START:STOP`, `--raise-every N`. |
+| §6 a parent is finished by a synthesis step, which is also where a gap shows | `synthesise <parent>` when its parts are settled: answer the parent's question from the parts, or add nodes. Its answer is a response like any other, and the node after it gets it. |
+| §6 a later task must not break an earlier one; once per tranche | `done <parent>` runs each part's `check_cmd` again; a part that fails now goes back for repair. |
+| §2.5 the user is a source; an unanswered question holds only what depends on it | `ask` nodes; `wait` prints the report so far. |
+| §2.6 sub-agents at the same time | `next --many N` for `do` nodes that share no file; the judging steps stay with the coordinator. |
+| §3 combines with other skills | `methods` at the top, `skill` on a node. |
+| §6 a failed check leads to a split, not more tries | Two tries, then `reassess` asks for a split. |
+
+**What is not built.** Each of these is in `DESIGN.md` §6 and absent from 0.9.0:
+
+- A fresh agent that challenges and judges. The coordinator does both itself.
+- The threshold rising with working time, and the first plan being scored. It rises only with follow-ups taken up.
+- Numbered assumptions and holds by assumption. Any report is judged before the next node anywhere in the tree, which is stricter than "holds its own tranche".
+- File claims that are held, asked for and released, and detection of a write outside a claim. Only "nodes handed out together share no file".
+- A parent's own `check_cmd` over its parts together, and re-running checks after every task as an option.
+- "Fails, is split, and the children fail again goes to the user" is advice in the `reassess` text, not enforced.
+- A budget option (time or tasks), the no-user mode and assume-and-flag.
+- Closing nodes named by the plan; the report offers the parked list.
+
+**The known risk.** Every step added here is procedure, and section 23 showed procedure costing a small model points on a job that fits one context. 0.9.0 has more steps per node than 0.8.2, not fewer.
+
+**Prediction, written before any model has run 0.9.0.** On the research benchmark of section 18, same settings, two runs of six cases:
+
+| Measure, of 12 tasks | 0.8.2 | Predicted for 0.9.0 |
+|---|---|---|
+| A `split` node was split from results | not possible | 8 or more |
+| A follow-up taken up by score | 2 of 45 follow-ups | at least one in 8 or more tasks |
+| The plan grew after the first plan | 3 | 9 or more |
+| `report` reached | 12 | 9 or more |
+| Pages opened per case (median) | 13.5 | 25 or more |
+| Overall | 53.7 (bare 57.5) | 52 to 58: not clearly above bare |
+
+The last line is the honest one. These cases fit one context; a better process should now do the follow-up research it was built for, and I do not expect that to lift the score above bare there. If the first five lines hold and the score does not move, the skill does what was specified and this benchmark does not reward it. If the first five lines fail, the build is still wrong. Where a gain should show is the ladder of section 24, at the rung where `bare` falls: there the prediction is that the skill keeps at least 10 points of what bare loses. If it does not, that is evidence for the first of the owner's three outcomes at that size.

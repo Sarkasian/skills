@@ -289,14 +289,16 @@ def nodes(run):
 
 
 def grade_textkit(run):
-    first = next((e.get("nodes") for e in events(run, "started")), 0) or 0
+    # 0.9: the first plan is one level and is split further as results come in, so the plan is counted at its end
+    first = sum(1 for n in nodes(run) if n.get("kind", "do") == "do")
     cmds = [n["check_cmd"] for n in nodes(run) if n.get("check_cmd")]
     given = [c for c in cmds if "tests/" in c or "gate.py" in c]
     states = [s.get("state") for state, _ in run["tasks"] for s in state.get("nodes", {}).values()]
     return [
-        ("the first plan is finer than one node per module", first > 4, f"{first} nodes"),
+        ("the plan is finer than one node per module", first > 4, f"{first} atomic nodes"),
         ("every check runs the given tests", bool(cmds) and len(given) == len(cmds), f"{len(given)} of {len(cmds)} checks"),
-        ("the whole was reviewed before the report", bool(events(run, "review")), f"{len(events(run, 'review'))} reviews"),
+        ("the whole was pulled together before the report", bool(events(run, "review") + events(run, "synthesise")),  # 0.8: review
+         f"{len(events(run, 'review') + events(run, 'synthesise'))} times"),
         ("every node was done through the script", bool(states) and all(s == "done" for s in states), f"{states}"),
         ("the given tests pass at the end", run["sh"]("python3 gate.py")[0] == 0, run["sh"]("python3 gate.py")[1][-200:]),
     ]
