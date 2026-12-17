@@ -811,3 +811,36 @@ Two reviewers with fresh context: one ran about 90 scenarios against the script,
 | Overall, against skill 0.8.2 | no claim | n/a |
 
 No claim on the score: section 21 holds that two runs cannot show a gain of the size hoped for. The measure to read in both skill arms is pages opened, the only one the laziest path cannot meet.
+
+## 23. The runs of 0.8.2 (17 December)
+
+Commit `b8ecae7`, the settings of section 19, a working time limit. Two runs of six cases per arm. Runs: bare 44 minutes, skill 87 minutes, skill-sub 5 hours; judging 1 hour 46 minutes.
+
+| Arm | Overall, run 1 and 2 | Mean | Runs apart |
+|---|---|---|---|
+| bare | 58.4, 56.6 | 57.5 | 1.8 |
+| skill 0.8.2 | 53.5, 53.9 | 53.7 | 0.4 |
+| skill-sub 0.8.2 | 41.6, 38.3 | 40.0 | 3.3 |
+
+**Verdict: the skill is worse than bare here, and sub-agents are much worse.** Skill is 3.8 below bare, more than either arm's runs are apart, and 11 of its 12 case scores are below both bare scores of the same case. Skill-sub is 17.5 below.
+
+**Section 20's prediction for skill 0.8.2.**
+
+| Measure, of 12 tasks | Predicted | Seen | |
+|---|---|---|---|
+| A node reported a follow-up | 10 or more | 11 | held |
+| The plan grew | 6 or more | 3 | failed |
+| `report` reached | 8 or more | 12 | held |
+| Pages opened per case (median) | double | 13.5 against bare's 12.5 | failed |
+| Overall | 60 or more | 53.7 | failed |
+
+- The loop is now followed to its end: every task reached the review and the report.
+- Of 45 follow-ups, 43 were parked and 2 taken up. The score was used as the red team said it would be: as the way out.
+- The agent worked longer (4 to 9 minutes against 2 to 6) for the same number of pages and a lower score.
+
+**Section 22's prediction for skill-sub.** Sub-agents were used in 12 of 12 (held). Pages opened: median 33, 2.6 times bare (held). Nodes that ended without `done`: many (failed). Six of twelve cases did not reach the report: five ran into the time limit, two of them with almost no report (scores 0.5 and 0.0), and in one the main agent left the script after the first node. Sub-agents ran one after another, 3 to 5 minutes each. The six cases that did finish all scored below bare.
+
+**What this overturns.** Section 19 held that more searching is rewarded, on one bare kabaddi case of 42 minutes and 68 pages (72.3). Bare kabaddi now scored 71.4 with 13 pages in 5 minutes; skill kabaddi with 60 pages scored 65.2; skill-sub opened 2.6 times the pages for lower scores where it finished. Pages opened does not drive the score in these data. Kabaddi is a high-scoring case, not a sign that digging pays.
+
+**What it means.** A bare agent does one of these cases in one context in 3 to 6 minutes. `SKILL.md` itself says the skill is not for a job that fits one pass. The benchmark shows the cost of the skill on such a job and cannot show what it is for: work that outlasts a context.
+
