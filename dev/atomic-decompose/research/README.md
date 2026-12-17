@@ -101,3 +101,10 @@ starts a second Pi session with its own context and tells it to read the file; t
 The skill then hands nodes out with `next --many` and each sub-agent does one node and runs `done` for it. A
 sub-agent's sessions and `wiki` calls are recorded with the main agent's; `case.json` counts the sessions. The time
 limit covers everything: when it is reached, every process in the container is stopped.
+
+## The ladder
+
+`ladder.py` is a second benchmark on the same parts: a table of years to fill for 10, 50 and 200 people, graded by a
+program, for a `closed` arm (memory only) and a `bare` arm (with `wiki`). It shows where a bare agent breaks as the
+task grows. `python3 ladder.py --help` describes it, [`RUN-LADDER.md`](RUN-LADDER.md) runs it, and `../PARE-BACK.md`
+section 24 says what each outcome would mean.

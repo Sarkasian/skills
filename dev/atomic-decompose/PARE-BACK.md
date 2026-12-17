@@ -844,7 +844,7 @@ Commit `b8ecae7`, the settings of section 19, a working time limit. Two runs of 
 
 **What it means.** A bare agent does one of these cases in one context in 3 to 6 minutes. `SKILL.md` itself says the skill is not for a job that fits one pass. The benchmark shows the cost of the skill on such a job and cannot show what it is for: work that outlasts a context.
 
-## 24. A ladder for the baselines (17 December; designed, not built, no run made)
+## 24. A ladder for the baselines (17 December; built, no run made)
 
 **What the owner asked for.** Evidence of one of three kinds: no skill can beat the bare agent at this; a skill can beat it on some tasks and not others; or a skill can lift it across the board. Not a benchmark chosen so that the skill wins. And first, two baselines over rising sizes, so that we see where a bare agent breaks before any skill runs.
 
@@ -852,20 +852,20 @@ Commit `b8ecae7`, the settings of section 19, a working time limit. Two runs of 
 
 **The task.** A table to fill. The agent is given a list of N exact Wikipedia article titles (people) and writes `table.csv` with the columns `title,born,died` (years). One family of entities for the first night: astronomers born 1800 to 1899, which mixes names any model knows with names it cannot know.
 
-**The rungs.** N = 10, 50, 200. The lists are nested: the 10 are the first 10 of the 50, which are the first 50 of the 200, so a fall between rungs comes from size and not from harder names.
+**The rungs.** N = 10, 50, 200. The lists are nested: the 10 are the first 10 of the 50, which are the first 50 of the 200, so a fall between rungs comes from size and not from harder names. The order is fixed by a hash of the title, so it follows neither fame nor the alphabet.
 
 **The arms.**
 
 | Arm | Tools | Time limit per rung | What it shows |
 |---|---|---|---|
-| `closed` | none: no `wiki`, no shell beyond writing the file | 5 minutes each | What the model's memory alone gives |
+| `closed` | a shell to write the file with; no `wiki` command, and the Wikipedia copy cannot be reached from the container | 5 minutes each | What the model's memory alone gives |
 | `bare` | `wiki search`, `wiki open`, shell | 10, 30, 90 minutes | What a bare agent with the source gives, and where it breaks |
 
 No skill arm in this run. A skill arm is added at the rungs where `bare` falls, and only after this section's reading of the baselines is written down.
 
 **The grader is a program, with no judge model.** A row counts when its title matches a listed title exactly. A cell is right when it is the same integer as the gold. Reported per run: cells right out of all cells (the score), rows present, and cells right out of cells filled. A cell left empty is wrong for the score and does not count against the third figure, so guessing and leaving out can be told apart.
 
-**The gold.** Built from the same offline Wikipedia copy the agent reads, so every answer can be found there: a script opens each candidate's page, reads the two years from the opening sentence (`(12 March 1824 – 3 May 1887)`), and keeps the entity only where both are read without doubt. The candidates come from the copy's own list pages. Twenty entities are checked by hand before the first run. Known bias: pages with an unusual opening are left out, so the kept set is a little easier than Wikipedia as a whole. The build runs on the other machine; nothing leaves it but the table of results.
+**The gold.** Built from the same offline Wikipedia copy the agent reads, so every answer can be found there: a script opens each candidate's page, reads the two years from the opening sentence (`(12 March 1824 – 3 May 1887)`), and keeps the entity only where both are read without doubt. The candidates are the pages linked from the copy's "List of astronomers". Twenty entities are printed for a check by hand before the first run. Known bias: pages with an unusual opening are left out, so the kept set is a little easier than Wikipedia as a whole. The build runs on the other machine; nothing leaves it but the table of results.
 
 **Runs.** Two runs of each arm and rung (the rule of section 10: without two runs there is no noise floor). `bare`: 2 × (10 + 30 + 90) minutes at most = 4 h 20 min. `closed`: 2 × 15 minutes. Local model (Qwen3.8-Flash-Next), no paid calls. Not started without the owner's word.
 
@@ -876,6 +876,8 @@ No skill arm in this run. A skill arm is added at the rungs where `bare` falls, 
 - `bare` falls as N grows: that rung is where the skill is tested, and the question is whether the skill holds the score the bare agent loses.
 
 **What it does not measure.** Breadth: the list is given, so nothing has to be discovered. It measures whether work is carried through completely as it grows. A bare agent that writes a shell loop over the titles is a fair outcome and says the task needs no agent at all at that size.
+
+**Built** as `research/ladder.py` (`gold`, `run`, `summary`, `mock`, `check`), with the runbook `research/RUN-LADDER.md`. Tested: `ladder.py check` (the reader of years, the grader, and `gold` against a stand-in copy). Not tested: `gold` against the real copy (it cannot be reached from where this was written), and `run` in Docker. A `skill` arm exists in the code and is not in the runbook.
 
 ## 25. 0.9.0: the tree (17 December)
 

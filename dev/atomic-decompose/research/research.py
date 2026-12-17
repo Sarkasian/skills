@@ -120,7 +120,7 @@ for spec in sys.argv[1:]:
 """
 # Run in a container on the sealed network, with the path of the model's endpoint as its argument.
 SEALED = ("import socket, sys, urllib.error, urllib.request as u\n"
-          "u.urlopen('http://gate:8002/', timeout=20).read(1)\n"
+          "if sys.argv[2:]:\n u.urlopen('http://gate:8002/', timeout=20).read(1)\n"
           "try:\n u.urlopen('http://gate:8001' + sys.argv[1] + '/models', timeout=20).read(1)\n"
           "except urllib.error.HTTPError as e:\n"  # 401 or 404 still shows that the model's server answers
           " if e.code == 403:\n  sys.exit('the model refuses the request (403)')\n"
@@ -163,16 +163,16 @@ def load_cases(drbp, name="queries.jsonl"):
 
 # ------------------------------------------------------------------ run
 
-def seal(a, image, tag):
+def seal(a, image, tag, wiki=True):
     """A network without a way out, and the helper that passes on the model (8001) and the Wikipedia copy (8002).
-    Returns the names of both; `unseal` removes them.
+    Returns the names of both; `unseal` removes them. Without `wiki` (ladder.py's closed arm) only the model is passed on.
 
     The model's port is passed on as HTTP with the Host header set to the model's own address: some servers
     refuse a request that names another host (`gate:8001`) with 403, as a guard against DNS rebinding."""
     net, gate = f"adr-net-{tag}", f"adr-gate-{tag}"
     steps = (("network", "create", "--internal", net),
              ("run", "-d", "--name", gate, "--entrypoint", "python3", image, "-c", FORWARD,
-              "8001=" + host_port(a.base_url, 80) + ",http", "8002=" + host_port(a.wiki_url, 80)),
+              "8001=" + host_port(a.base_url, 80) + ",http", *(["8002=" + host_port(a.wiki_url, 80)] if wiki else [])),
              ("network", "connect", "--alias", "gate", net, gate))
     for step in steps:
         r = docker(*step)
@@ -180,7 +180,7 @@ def seal(a, image, tag):
             unseal(net, gate)
             sys.exit(f"docker {' '.join(step[:2])} failed: {r.stderr.strip()[:300]}")
     r = docker("run", "--rm", "--network", net, "--entrypoint", "python3", image, "-c", SEALED,
-               urllib.parse.urlsplit(a.base_url).path.rstrip("/"))
+               urllib.parse.urlsplit(a.base_url).path.rstrip("/"), *(["wiki"] if wiki else []))
     if r.stdout.strip() != "SEALED":
         unseal(net, gate)
         sys.exit("the container is not sealed, or the model (--base-url) or the Wikipedia copy (--wiki-url) does not "
