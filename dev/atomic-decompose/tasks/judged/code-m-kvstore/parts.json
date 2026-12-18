@@ -1,0 +1,69 @@
+{
+  "kind": "code",
+  "size": "medium",
+  "parts": [
+    {
+      "id": "set-get",
+      "title": "The store: set and get, membership and length",
+      "tests": {
+        "needs": ["kvstore/store.py"],
+        "smoke": "python3 -c \"from kvstore.store import KVStore; s = KVStore(); s.set('a', 1); s.get('a'); 'a' in s; len(s)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_set_get.py"
+      }
+    },
+    {
+      "id": "delete",
+      "title": "Delete one entry or clear all",
+      "tests": {
+        "needs": ["kvstore/removal.py"],
+        "smoke": "python3 -c \"from kvstore.store import KVStore; from kvstore.removal import delete, clear; s = KVStore(); delete(s, 'a'); clear(s)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_delete.py"
+      }
+    },
+    {
+      "id": "expiry",
+      "title": "Time left and purge of expired entries",
+      "tests": {
+        "needs": ["kvstore/expiry.py"],
+        "smoke": "python3 -c \"from kvstore.store import KVStore; from kvstore.expiry import ttl, purge; s = KVStore(clock=lambda: 0); s.entries['a'] = (1, 5); ttl(s, 'a'); purge(s)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_expiry.py"
+      }
+    },
+    {
+      "id": "prefix",
+      "title": "Keys, items and count by prefix",
+      "tests": {
+        "needs": ["kvstore/prefix.py"],
+        "smoke": "python3 -c \"from kvstore.store import KVStore; from kvstore.prefix import keys, items, count; s = KVStore(); keys(s, 'a'); items(s, 'a'); count(s, 'a')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_prefix.py"
+      }
+    },
+    {
+      "id": "save",
+      "title": "Save to a JSON file",
+      "tests": {
+        "needs": ["kvstore/save.py"],
+        "smoke": "python3 -c \"import os, tempfile; from kvstore.store import KVStore; from kvstore.save import save; save(KVStore(), os.path.join(tempfile.mkdtemp(), 'kv.json'))\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_save.py"
+      }
+    },
+    {
+      "id": "load",
+      "title": "Load from a JSON file",
+      "tests": {
+        "needs": ["kvstore/load.py"],
+        "smoke": "python3 -c \"import os, tempfile; from kvstore.store import KVStore; from kvstore.load import load; p = os.path.join(tempfile.mkdtemp(), 'kv.json'); open(p, 'w').write('{}'); load(KVStore(), p)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_load.py"
+      }
+    },
+    {
+      "id": "stats",
+      "title": "Usage statistics",
+      "tests": {
+        "needs": ["kvstore/stats.py"],
+        "smoke": "python3 -c \"from kvstore.store import KVStore; from kvstore.stats import stats; stats(KVStore())\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_stats.py"
+      }
+    }
+  ]
+}

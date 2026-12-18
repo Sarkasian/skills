@@ -846,6 +846,68 @@ def test_trial_tasks_in_the_repository():
         check(re.search(r"\bno (user|task giver)\b", task["text"], re.I), f"{task['id']}: task.md states that there is no user")
 
 
+# words a task.md must not hold: the task is the same text for both arms and says nothing of how it is scored
+TASK_MD_FORBIDDEN = re.compile(r"\b(tests?|hidden|parts\.json|scores?|atomic-decompose|skills?)\b", re.I)
+
+
+def test_trial_judged_code_tasks_are_sound():
+    """[FR-1][FR-2][FR-6] Every code task folder present under tasks/, judged or tuning: `load_task` accepts it; it holds a
+    `reference/` solution and one hidden test file per listed part, `test_<id>.py`, and none without a part; through the
+    module's own `code_marks`, run on this machine, the reference laid over the workspace is mapped, done and correct in
+    every part, and the starting workspace alone is mapped or correct in none, with every `needs` path missing; `task.md`
+    says nothing of tests, hidden files, parts.json, scores or the skill, and states that there is no user. Each part
+    owns at least one `needs` path no other part lists, so `mapped` tells parts apart: with the reference laid over the
+    workspace but one part's `needs` files removed, that part is not mapped and every other part still is."""
+    t = trial_module()
+
+    def local(command, cwd):
+        if command.startswith("python3 "):
+            command = PY + command[len("python3"):]  # the interpreter running this file: `python3` may be missing
+        return t.run_command(command, cwd)
+
+    def no_run(command, cwd):  # mapping is file existence alone: no subprocess
+        return True, 0, ""
+
+    for which in ("judged", "tuning"):
+        for folder in t.list_tasks(TASKS_DIR, which):
+            task = t.load_task(folder)
+            if task["parts"]["kind"] != "code":
+                continue
+            tid, parts, text = task["id"], task["parts"]["parts"], task["text"]
+            check(not TASK_MD_FORBIDDEN.search(text),
+                  f"{tid}: task.md says nothing of tests, hidden files, parts.json, scores or the skill: {TASK_MD_FORBIDDEN.findall(text)}")
+            check(re.search(r"\bno (user|task giver)\b", text, re.I), f"{tid}: task.md states that there is no user")
+            reference = os.path.join(folder, "reference")
+            check(os.path.isdir(reference) and t.files_under(reference), f"{tid}: holds a reference/ solution")
+            hidden = sorted(f for f in os.listdir(os.path.join(folder, "hidden")) if f.endswith(".py"))
+            wanted = sorted(f"test_{p['id'].replace('-', '_')}.py" for p in parts)
+            check(hidden == wanted, f"{tid}: one hidden test file per listed part and none without: {hidden} != {wanted}")
+            scratch = os.path.join(TMP, "sound", which, tid)
+            work = os.path.join(scratch, "work")
+            shutil.copytree(os.path.join(folder, "workspace"), work)
+            shutil.copytree(os.path.join(folder, "hidden"), os.path.join(scratch, "hidden"))
+            for part in parts:
+                marks = t.code_marks(part, work, local)
+                missing = all(not os.path.exists(os.path.join(work, *path.split("/"))) for path in part["tests"]["needs"])
+                check(missing and not marks["mapped"] and not marks["correct"],
+                      f"{tid}/{part['id']}: on the starting workspace alone the part's needs are missing and it is neither mapped nor correct: {marks}")
+            shutil.copytree(reference, work, dirs_exist_ok=True)
+            for part in parts:
+                marks = t.code_marks(part, work, local)
+                check(marks["mapped"] and marks["done"] and marks["correct"],
+                      f"{tid}/{part['id']}: the reference solution is mapped, done and correct: {marks}")
+            for part in parts:
+                others = [o for o in parts if o is not part]
+                own = [p for p in part["tests"]["needs"] if not any(p in o["tests"]["needs"] for o in others)]
+                check(own, f"{tid}/{part['id']}: owns at least one needs path no other part lists: {part['tests']['needs']}")
+                for path in part["tests"]["needs"]:
+                    os.remove(os.path.join(work, *path.split("/")))
+                mapped = {p["id"]: t.code_marks(p, work, no_run)["mapped"] for p in parts}
+                check(not mapped[part["id"]] and all(mapped[o["id"]] for o in others),
+                      f"{tid}/{part['id']}: with its needs removed only this part is unmapped: {mapped}")
+                shutil.copytree(reference, work, dirs_exist_ok=True)
+
+
 def test_trial_freeze_and_the_judged_set():
     t = trial_module()
     tasks = os.path.join(TMP, "tasks-freeze")

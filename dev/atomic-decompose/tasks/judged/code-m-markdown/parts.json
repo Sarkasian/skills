@@ -1,0 +1,69 @@
+{
+  "kind": "code",
+  "size": "medium",
+  "parts": [
+    {
+      "id": "headings",
+      "title": "Headings",
+      "tests": {
+        "needs": ["mdhtml/headings.py"],
+        "smoke": "python3 -c \"from mdhtml.headings import heading; heading('# Title', str); heading('plain', str)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_headings.py"
+      }
+    },
+    {
+      "id": "paragraphs",
+      "title": "Paragraphs and blank lines",
+      "tests": {
+        "needs": ["mdhtml/paragraphs.py"],
+        "smoke": "python3 -c \"from mdhtml.paragraphs import paragraph; paragraph(['one', 'two', '', 'three'], 0, str)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_paragraphs.py"
+      }
+    },
+    {
+      "id": "emphasis",
+      "title": "Emphasis and strong emphasis",
+      "tests": {
+        "needs": ["mdhtml/emphasis.py"],
+        "smoke": "python3 -c \"from mdhtml.emphasis import emphasis; emphasis('*a* **b**')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_emphasis.py"
+      }
+    },
+    {
+      "id": "links",
+      "title": "Links",
+      "tests": {
+        "needs": ["mdhtml/links.py"],
+        "smoke": "python3 -c \"from mdhtml.links import links; links('[a](http://x)')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_links.py"
+      }
+    },
+    {
+      "id": "lists",
+      "title": "Unordered and ordered lists",
+      "tests": {
+        "needs": ["mdhtml/lists.py"],
+        "smoke": "python3 -c \"from mdhtml.lists import list_block; list_block(['- a', '- b', '', '1. c'], 0, str); list_block(['plain'], 0, str)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_lists.py"
+      }
+    },
+    {
+      "id": "code",
+      "title": "Code blocks and code spans",
+      "tests": {
+        "needs": ["mdhtml/code.py"],
+        "smoke": "python3 -c \"from mdhtml.code import code_block, code_spans; f = chr(96) * 3; code_block([f, 'x', f], 0); code_block(['plain'], 0); code_spans('a ' + chr(96) + 'x' + chr(96), str)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_code.py"
+      }
+    },
+    {
+      "id": "escaping",
+      "title": "Escaping of &, <, > and quotes",
+      "tests": {
+        "needs": ["mdhtml/escaping.py"],
+        "smoke": "python3 -c \"from mdhtml.escaping import escape; escape('a < b & c')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_escaping.py"
+      }
+    }
+  ]
+}

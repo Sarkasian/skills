@@ -1,0 +1,60 @@
+{
+  "kind": "code",
+  "size": "medium",
+  "parts": [
+    {
+      "id": "read",
+      "title": "Read the CSV into entries",
+      "tests": {
+        "needs": ["ledger/reading.py"],
+        "smoke": "python3 -c \"from ledger.reading import read_ledger; read_ledger('sample.csv')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_read.py"
+      }
+    },
+    {
+      "id": "reject",
+      "title": "Reject bad rows with a reason",
+      "tests": {
+        "needs": ["ledger/validation.py"],
+        "smoke": "python3 -c \"from ledger.validation import row_problem; row_problem(['2024-01-05', 'a', 'b', '1']); row_problem(['x'])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_reject.py"
+      }
+    },
+    {
+      "id": "categories",
+      "title": "Totals by category",
+      "tests": {
+        "needs": ["ledger/categories.py"],
+        "smoke": "python3 -c \"from ledger.categories import totals_by_category, largest_category; totals_by_category([]); largest_category([])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_categories.py"
+      }
+    },
+    {
+      "id": "months",
+      "title": "Totals by month",
+      "tests": {
+        "needs": ["ledger/months.py"],
+        "smoke": "python3 -c \"from ledger.months import totals_by_month, largest_month; totals_by_month([]); largest_month([])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_months.py"
+      }
+    },
+    {
+      "id": "rounding",
+      "title": "Rounding, formatting and splitting money",
+      "tests": {
+        "needs": ["ledger/money.py"],
+        "smoke": "python3 -c \"from ledger.money import round_money, format_money, split_evenly; round_money('1.005'); format_money('1234.5'); split_evenly('10', 3)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_rounding.py"
+      }
+    },
+    {
+      "id": "report",
+      "title": "Plain-text report",
+      "tests": {
+        "needs": ["ledger/report.py"],
+        "smoke": "python3 -c \"from ledger.report import report; report([])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_report.py"
+      }
+    }
+  ]
+}

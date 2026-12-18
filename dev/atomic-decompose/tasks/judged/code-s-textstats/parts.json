@@ -1,0 +1,33 @@
+{
+  "kind": "code",
+  "size": "small",
+  "parts": [
+    {
+      "id": "counts",
+      "title": "Counts of lines, words and characters",
+      "tests": {
+        "needs": ["textstats/counts.py"],
+        "smoke": "python3 -c \"from textstats.counts import count_text; count_text('a b')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_counts.py"
+      }
+    },
+    {
+      "id": "top-words",
+      "title": "Most common words",
+      "tests": {
+        "needs": ["textstats/words.py"],
+        "smoke": "python3 -c \"from textstats.words import top_words; top_words('a b a', 2)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_top_words.py"
+      }
+    },
+    {
+      "id": "cli",
+      "title": "Command line with plain and --json output",
+      "tests": {
+        "needs": ["textstats/cli.py", "textstats/__main__.py"],
+        "smoke": "python3 -m textstats --json --top 2 sample.txt",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_cli.py"
+      }
+    }
+  ]
+}

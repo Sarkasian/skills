@@ -1,0 +1,42 @@
+{
+  "kind": "code",
+  "size": "small",
+  "parts": [
+    {
+      "id": "merge",
+      "title": "Merge into normal form",
+      "tests": {
+        "needs": ["intervals/merge.py"],
+        "smoke": "python3 -c \"from intervals.merge import merge; merge([(1, 3), (2, 4)])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_merge.py"
+      }
+    },
+    {
+      "id": "intersect",
+      "title": "Intersection of two sets of intervals",
+      "tests": {
+        "needs": ["intervals/intersect.py"],
+        "smoke": "python3 -c \"from intervals.intersect import intersect; intersect([(1, 3)], [(2, 4)])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_intersect.py"
+      }
+    },
+    {
+      "id": "subtract",
+      "title": "Subtraction of one set of intervals from another",
+      "tests": {
+        "needs": ["intervals/subtract.py"],
+        "smoke": "python3 -c \"from intervals.subtract import subtract; subtract([(1, 3)], [(2, 4)])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_subtract.py"
+      }
+    },
+    {
+      "id": "total-length",
+      "title": "Total length of the union",
+      "tests": {
+        "needs": ["intervals/length.py"],
+        "smoke": "python3 -c \"from intervals.length import total_length; total_length([(1, 3), (2, 4)])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_total_length.py"
+      }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "kind": "code",
+  "size": "small",
+  "parts": [
+    {
+      "id": "parse",
+      "title": "Parse sections and keys",
+      "tests": {
+        "needs": ["simpleconf/parsing.py"],
+        "smoke": "python3 -c \"from simpleconf.parsing import parse; parse('[a]\\nx = 1\\n')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_parse.py"
+      }
+    },
+    {
+      "id": "typed",
+      "title": "Lookups with defaults and typed conversion",
+      "tests": {
+        "needs": ["simpleconf/lookup.py"],
+        "smoke": "python3 -c \"from simpleconf.lookup import get, get_int, get_float, get_bool, get_list; c = {'a': {'x': '1'}}; get(c, 'a', 'x'); get_int(c, 'a', 'x'); get_float(c, 'a', 'x'); get_bool(c, 'a', 'x'); get_list(c, 'a', 'x')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_typed.py"
+      }
+    },
+    {
+      "id": "write",
+      "title": "Change and write back",
+      "tests": {
+        "needs": ["simpleconf/writing.py"],
+        "smoke": "python3 -c \"from simpleconf.writing import set_value, remove, remove_section, dump; c = {}; set_value(c, 'a', 'x', 1); remove(c, 'a', 'x'); remove_section(c, 'a'); dump(c)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_write.py"
+      }
+    }
+  ]
+}
