@@ -8,6 +8,10 @@
       --wiki-url <url> --image <name> --subagents <n> [--one-pass <value>]     prepare, start, wait, collect (Pi)
   trial.py cut --pair pi --task <id> --arm system|bare --n 1|2 --out <dir>    have the waiting `run` end the container
   trial.py interrupt --pair pi|cursor --task <id> --out <dir> [--attempt <k>] ...   the interruption test (FR-14)
+  trial.py score --out <dir> [--pair pi|cursor] [--base-url <url> --model <id>]   write each trial's score.json (DM-13)
+  trial.py audit --out <dir>                                                  the plan audit, NFR-3 to NFR-6 (audit.json)
+  trial.py results --out <dir> [--bare <dir>]...                              the record of results (DM-15)
+  trial.py short run|prepare|collect --pair pi|cursor --test <test> --out <dir> ...   the four short tests (DM-16)
 
 Every command takes --dry-run: it prints what it would write and writes nothing. A refusal is printed as
 `ERROR [code] what is wrong and what to do` on stderr and exits 2, with nothing changed. Standard library only;
@@ -16,12 +20,14 @@ made-up ones; the command line fills in the repository's defaults. The container
 (`docker=`), so the self-test drives `run` with a fake and never needs Docker.
 """
 import argparse
+import contextlib
 import datetime
 import hashlib
 import json
 import os
 import queue
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -29,6 +35,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
@@ -431,9 +438,12 @@ def copy_skill(skill_dir, target):
 
 
 def prepare(pair, task_id, arm, n, out, attempt=1, one_pass=None, subagents=None, base_url=None, model=None,
-            tasks_dir=TASKS, skill_dir=SKILL, home=None, python=None, observer=OBSERVER, dry_run=False, say=print, name=None):
+            tasks_dir=TASKS, skill_dir=SKILL, home=None, python=None, observer=OBSERVER, dry_run=False, say=print, name=None,
+            task=None, no_user=True, trial=None):
     """Make <trial> for one arm (TDD §5, flow "Run and score the tests", step 2). Returns the trial folder.
-    `name` replaces the folder's `<arm>-<n>-<attempt>` (the interruption test's `interrupt-<attempt>`)."""
+    `name` replaces the folder's `<arm>-<n>-<attempt>` (the interruption test's `interrupt-<attempt>`); `trial` replaces
+    the whole path (a short test's, DM-16). `task` is a loaded task in place of the one looked up by id (a short test's
+    folder), and `no_user` is what the store's config.json says (DM-16 `test.json`)."""
     home = home or os.path.expanduser("~")
     python = python or sys.executable
     if pair not in PAIRS or arm not in ARMS or n not in (1, 2) or not (isinstance(attempt, int) and attempt >= 1):
@@ -454,10 +464,10 @@ def prepare(pair, task_id, arm, n, out, attempt=1, one_pass=None, subagents=None
     elif arm == "bare" and subagents is not None:
         raise Refusal("usage", "in the Cursor pair --subagents belongs to the system arm alone: the bare agent's Task "
                                "tool is there whatever it says (DD-29)")
-    task = find_task(tasks_dir, task_id)
+    task = task or find_task(tasks_dir, task_id)
     check_judged(tasks_dir, task, arm)
     check_home(home)
-    trial = os.path.join(out, pair, task_id, name) if name else trial_folder(out, pair, task_id, arm, n, attempt)
+    trial = trial or (os.path.join(out, pair, task_id, name) if name else trial_folder(out, pair, task_id, arm, n, attempt))
     if os.path.exists(trial):
         raise Refusal("exists", f"{trial} exists: give the next --attempt, or move it away")
     engine = os.path.join(skill_dir, "scripts", "decompose.py")
@@ -485,7 +495,7 @@ def prepare(pair, task_id, arm, n, out, attempt=1, one_pass=None, subagents=None
             shutil.copytree(os.path.join(task["folder"], "workspace"), workspace)
         if arm == "system":
             store = os.path.join(workspace, ".atomic-decompose")
-            config = {"no_user": True}
+            config = {"no_user": bool(no_user)}
             if one_pass is not None:
                 config["one_pass"] = one_pass
             if subagents is not None:
@@ -1264,6 +1274,1008 @@ def interrupt_cursor(trial, ask=input, say=print, tick=1.0):
     return write_trial(trial, record, say=say)
 
 
+# ------------------------------------------------------------------ trial folders and the saved store (C-8, C-9)
+
+TRIAL_NAME = re.compile(r"^(system|bare)-[12]-\d+$")
+INTERRUPT_NAME = re.compile(r"^interrupt-\d+$")
+SHORT_TESTS = ("skill", "ask", "surprise", "park")
+SHORT = os.path.join(HERE, "short")
+PROMPTS = "research-prompts"  # <out>/<pair>/research-prompts/: the Cursor pair's scoring prompts and replies (API-13)
+FINISHED = ("done", "reported")  # finished work at the kill (FR-14)
+TAKEN = ("done", "reported", "failed", "given_up")  # a response the engine took: its part has left `running`
+# Step 6: the events that give a reason for finished work to move or be handed out again; any other is a loss (NFR-6).
+REASON_EVENTS = ("verdict", "check", "plan_changed", "scored", "offer", "expand")
+# The folders of the harness and of the system under a workspace: never part of the answer a run produced (FR-6).
+ANSWER_SKIP = (".atomic-decompose", ".cursor", ".pi", ".git", ".agents", ".claude", "node_modules", ".venv")
+DM13_KEYS = ("parts", "mapped", "done", "correct", "score", "scored_by", "blind_label")
+NFR_RULES = ("NFR-3", "NFR-4", "NFR-5", "NFR-6")
+
+
+def trials_under(out, pair=None, interrupts=False):
+    """(pair, task id, trial folder) for every `<out>/<pair>/<task>/<arm>-<n>-<attempt>/`, sorted; with `interrupts`,
+    the `interrupt-<k>/` folders too. `<out>/short/` and any folder named otherwise are never read."""
+    for p in (PAIRS if pair is None else (pair,)):
+        root = os.path.join(out, p)
+        for task in (sorted(os.listdir(root)) if os.path.isdir(root) else []):
+            folder = os.path.join(root, task)
+            if not os.path.isdir(folder):
+                continue
+            for name in sorted(os.listdir(folder)):
+                if os.path.isdir(os.path.join(folder, name)) and (TRIAL_NAME.match(name) or (interrupts and INTERRUPT_NAME.match(name))):
+                    yield p, task, os.path.join(folder, name)
+
+
+def relative(out, trial):
+    return os.path.relpath(trial, out).replace(os.sep, "/")
+
+
+def read_log(path):
+    """The events of a DM-7 log; a torn line is skipped."""
+    events = []
+    for line in (read(path).splitlines() if os.path.isfile(path) else []):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
+
+
+def read_folder(folder, suffix=".md"):
+    """{name without the suffix: text} of the files of a folder, or {} when there is none."""
+    if not os.path.isdir(folder):
+        return {}
+    return {name[:-len(suffix)]: read(os.path.join(folder, name)) for name in sorted(os.listdir(folder)) if name.endswith(suffix)}
+
+
+def load_store(workspace):
+    """The latest run of the store under the workspace, as the audit and the short tests read it: {"run", "state",
+    "plan", "log", "report", "briefs", "responses"} (DM-2 to DM-8), or None when no run was started."""
+    run = latest_run(workspace)
+    if not run:
+        return None
+    state, plan = load_run(workspace)
+    report = os.path.join(run, "report.md")
+    return {"run": run, "state": state, "plan": plan, "log": read_log(os.path.join(run, "log.jsonl")),
+            "report": read(report) if os.path.isfile(report) else None, "briefs": read_folder(os.path.join(run, "briefs")),
+            "responses": read_folder(os.path.join(run, "responses"))}
+
+
+def task_table(tasks_dir):
+    """{task id: {"set", "kind", "size"}} for every task folder that loads; one that does not is left out."""
+    table = {}
+    for which in ("judged", "tuning"):
+        for folder in list_tasks(tasks_dir, which):
+            try:
+                task = load_task(folder)
+            except Refusal:
+                continue
+            table[task["id"]] = {"set": which, "kind": task["parts"]["kind"], "size": task["parts"]["size"]}
+    return table
+
+
+def tail(text):
+    return (text or "").strip()[-300:]
+
+
+def run_command(command, cwd, image=None, docker=docker, timeout=600):
+    """(started, exit code, end of output) of one command run in `cwd` on this machine or, with `image`, inside a
+    container of it with `cwd` mounted at the path the run used (WORK) and a `hidden/` beside `cwd` at /hidden
+    (API-13). `started` is false when nothing ran: the image is not held, or the engine or the shell could not start.
+    The container has no network: a check command reaches nothing, as under the sealed net."""
+    if image:
+        if not image_id(image, docker):
+            return False, None, f"the machine does not hold the image {image}"
+        hidden = os.path.join(os.path.dirname(cwd), "hidden")
+        args = ["run", "--rm", "--network", "none", *mount(cwd, WORK), *(mount(hidden, "/hidden") if os.path.isdir(hidden) else []),
+                "-w", WORK, image, "sh", "-c", command]
+        try:
+            r = docker(*args, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return True, None, f"timed out after {timeout} s"
+        except OSError as e:
+            return False, None, str(e)
+        if r.returncode == 125:  # the engine itself failed, not the command
+            return False, None, tail(r.stderr or r.stdout)
+        return True, r.returncode, tail((r.stdout or "") + (r.stderr or ""))
+    try:
+        r = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return True, None, f"timed out after {timeout} s"
+    except OSError as e:
+        return False, None, str(e)
+    return True, r.returncode, tail(r.stdout + r.stderr)
+
+
+def command_runner(rec, run_command=run_command, docker=docker):
+    """`run(command, cwd)` for a trial: on this machine for Cursor, inside the recorded image for Pi (API-13)."""
+    if rec.get("pair") != "pi":
+        return lambda command, cwd: run_command(command, cwd)
+    image = rec.get("image")
+    if not image:
+        return lambda command, cwd: (False, None, "the trial records no image (DM-12 `image` is null)")
+    return lambda command, cwd: run_command(command, cwd, image=image, docker=docker)
+
+
+def copy_workspace(trial, scratch, hidden=None):
+    """A copy of the saved workspace at <scratch>/work, with the task's hidden tests at <scratch>/hidden when given.
+    The saved workspace is read alone; the hidden tests never go into it (DM-10)."""
+    work = os.path.join(scratch, "work")
+    shutil.copytree(os.path.join(trial, "workspace"), work)
+    if hidden:
+        shutil.copytree(hidden, os.path.join(scratch, "hidden"))
+    return work
+
+
+@contextlib.contextmanager
+def workspace_in_place(trial):
+    """For checks run on this machine (step 8, NFR-4): a copy of the saved workspace standing at `<trial>/workspace`,
+    the path the Cursor run used, so a command written with that path finds the copy and not the saved one. In order:
+    the saved workspace is renamed to `workspace.saved`; the copy is made at `workspace`; the checks run; the copy
+    alone is removed, and only after that rename succeeded in this call; the saved one is renamed back. A trial that
+    already holds `workspace.saved` (an earlier audit died half-way) is refused with what to do by hand."""
+    work, saved = os.path.join(trial, "workspace"), os.path.join(trial, "workspace.saved")
+    if os.path.exists(saved):
+        raise Refusal("workspace-saved", f"{saved} is already there: an earlier audit stopped half-way, and that is the saved "
+                      f"workspace. By hand: remove {work} if it is there, then rename {saved} back to {work}; then audit again.")
+    os.rename(work, saved)
+    try:
+        shutil.copytree(saved, work)
+        yield work
+    finally:
+        if os.path.isdir(work):  # the copy made above, at the path the rename above freed; none when copytree failed at once
+            shutil.rmtree(work)  # a failure here leaves workspace.saved in place and raises
+        os.rename(saved, work)
+
+
+# ------------------------------------------------------------------ score (C-8, API-13, DM-13; step 7)
+
+def blind_label():
+    """A label that says nothing of the arm or the trial (DM-13 `blind_label`)."""
+    return "run-" + secrets.token_hex(3)
+
+
+def dm13(parts, scored_by, label):
+    """A DM-13 record from the three marks of each listed part. A mark that is not true counts as no (a part
+    `not scored` among them). PRD FR-6: the shares count 50 %, 30 % and 20 %, mapped, done, correct, in that order."""
+    shares = {key: round(sum(1 for p in parts.values() if p.get(key) is True) / len(parts), 4) for key in ("mapped", "done", "correct")}
+    score = round(100 * (0.5 * shares["mapped"] + 0.3 * shares["done"] + 0.2 * shares["correct"]), 2)
+    return {"parts": parts, **shares, "score": score, "scored_by": scored_by, "blind_label": label}
+
+
+def code_marks(part, work, run):
+    """The three marks of one listed code part (step 7): mapped when every path in `needs` is there; done when `smoke`
+    exits 0; correct when `cmd` exits 0. A command that could not start leaves the part `not scored`."""
+    tests = part["tests"]
+    marks = {"mapped": all(os.path.exists(os.path.join(work, *path.split("/"))) for path in tests["needs"])}
+    notes = []
+    for key, command in (("done", tests["smoke"]), ("correct", tests["cmd"])):
+        started, code, end = run(command, work)
+        marks[key] = bool(started and code == 0)
+        if not started:
+            notes.append(f"not scored: {key}: the command could not start: {end}")
+        elif code != 0:
+            notes.append(f"{key}: exit {code}: {end}")
+    marks["note"] = "; ".join(notes) or None
+    return marks
+
+
+def score_code(trial, rec, task, run_command=run_command, docker=docker):
+    """DM-13 of a code trial: the hidden tests beside a copy of the saved workspace, the commands run there (Pi:
+    inside the recorded image)."""
+    run = command_runner(rec, run_command, docker)
+    scratch = tempfile.mkdtemp(prefix="adt-score-")
+    try:
+        work = copy_workspace(trial, scratch, os.path.join(task["folder"], "hidden"))
+        parts = {part["id"]: code_marks(part, work, run) for part in task["parts"]["parts"]}
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)  # only the folder mkdtemp made above
+    return dm13(parts, "tests", blind_label())
+
+
+def answer_text(trial, task):
+    """The answer a research run produced: every text file new or changed against the task's starting workspace,
+    outside the harness's and the system's own folders. Neither the plan nor the report nor the store is in it (FR-6)."""
+    workspace, start = os.path.join(trial, "workspace"), os.path.join(task["folder"], "workspace")
+    pieces = []
+    for rel in files_under(workspace):
+        if rel.split("/")[0] in ANSWER_SKIP:
+            continue
+        try:
+            text = read(os.path.join(workspace, rel))
+            before = read(os.path.join(start, rel)) if os.path.isfile(os.path.join(start, rel)) else None
+        except (OSError, UnicodeDecodeError):
+            continue  # a file that is not text is not the answer
+        if text != before:
+            pieces.append(f"--- {rel}\n{text.rstrip()}\n")
+    return "\n".join(pieces) or "(the run left no new or changed file)"
+
+
+JUDGE_ASK = ("Score one part of an answer against the facts it must hold. Reply with JSON alone, of this form: "
+             '{"mapped": true, "done": true, "correct": true}, each true or false. '
+             "mapped: the answer takes this part up. done: it covers the part in full. "
+             "correct: what it says of the part agrees with the facts.\n")
+
+
+def judge_text(part, answer):
+    """What the pair's model is given for one listed part: the facts and the answer, nothing of the arm or the run."""
+    facts = "\n".join(f"- {fact}" for fact in part["facts"])
+    return f"{JUDGE_ASK}\nPart: {part['title']}\nFacts:\n{facts}\n\nAnswer:\n{answer}\n"
+
+
+def cursor_judge_text(task, answer):
+    """The Cursor pair's one prompt per run: every listed part, one JSON object asked for all of them."""
+    parts = "\n".join(f"Part {p['id']}: {p['title']}\n" + "\n".join(f"- {fact}" for fact in p["facts"]) for p in task["parts"]["parts"])
+    return ("Score an answer against the facts each of its parts must hold. Reply with JSON alone, an object with one entry "
+            'per part id, each of the form {"mapped": true, "done": true, "correct": true}, each true or false. '
+            "mapped: the answer takes the part up. done: it covers the part in full. correct: what it says of the part "
+            f"agrees with the facts.\n\n{parts}\n\nAnswer:\n{answer}\n")
+
+
+def extract_json(text):
+    """The JSON object in a model's reply, fenced or not, or None."""
+    text = (text or "").strip()
+    for candidate in (text, text[text.find("{"):text.rfind("}") + 1]):
+        try:
+            data = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
+
+
+def parse_marks(data):
+    """{mapped, done, correct, note} from a parsed reply, or None when the three are not all booleans."""
+    if not isinstance(data, dict) or not all(isinstance(data.get(k), bool) for k in ("mapped", "done", "correct")):
+        return None
+    return {"mapped": data["mapped"], "done": data["done"], "correct": data["correct"], "note": None}
+
+
+NOT_SCORED = {"mapped": False, "done": False, "correct": False, "note": "not scored: the reply was not the asked JSON, twice"}
+
+
+def ask_model(base_url, model, text, key, timeout=180):
+    """One OpenAI-compatible chat/completions call; returns the reply's text. `score` for research in the Pi pair takes
+    this as a parameter, so the self-test passes a fake. The key goes in the header alone and never into an error."""
+    body = json.dumps({"model": model, "messages": [{"role": "user", "content": text}], "temperature": 0}).encode("utf-8")
+    request = urllib.request.Request(base_url.rstrip("/") + "/chat/completions", data=body,
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8", "replace"))
+    except (OSError, ValueError) as e:
+        raise Refusal("model", f"the model at {base_url} did not answer: {str(e)[:300]}")
+    try:
+        return data["choices"][0]["message"]["content"] or ""
+    except (KeyError, IndexError, TypeError):
+        return json.dumps(data)[:2000]
+
+
+def score_research_pi(trial, task, base_url, model, key, ask_model=ask_model):
+    """DM-13 of a research trial in the Pi pair: one call per listed part; a reply that is not the asked JSON is asked
+    for once more (API-13)."""
+    answer = answer_text(trial, task)
+    parts = {}
+    for part in task["parts"]["parts"]:
+        text = judge_text(part, answer)
+        marks = None
+        for _ in range(2):
+            marks = parse_marks(extract_json(ask_model(base_url, model, text, key)))
+            if marks:
+                break
+        parts[part["id"]] = marks or dict(NOT_SCORED)
+    return dm13(parts, model, blind_label())
+
+
+def score_research_cursor(out, pair, rel, trial, rec, task, dry_run=False, say=print):
+    """DM-13 of a research trial in the Cursor pair, in two calls: the first writes <out>/<pair>/research-prompts/
+    <label>.md and keeps the map from label to trial in labels.json there (the prompt files hold no trial path or arm);
+    a later call reads <label>.reply.md, which the owner saves from a new chat. A reply that is not the asked JSON is
+    asked for once more (the file <label>.again marks that), then every part is `not scored`. Returns None while the
+    reply is awaited."""
+    folder = os.path.join(out, pair, PROMPTS)
+    labels_path = os.path.join(folder, "labels.json")
+    labels = load_json_or_none(labels_path) or {}
+    label = next((k for k, v in labels.items() if v == rel), None)
+    if label is None:
+        label = blind_label()
+        labels[label] = rel
+        prompt_path, reply_path = os.path.join(folder, f"{label}.md"), os.path.join(folder, f"{label}.reply.md")
+        say(f"{'would write' if dry_run else 'wrote'} {prompt_path}: paste it into a new chat with the pair's model, send "
+            f"nothing else, and save the reply as {reply_path}; then run `score` again")
+        if not dry_run:
+            write(labels_path, dump(labels))
+            write(prompt_path, cursor_judge_text(task, answer_text(trial, task)))
+        return None
+    reply_path, again = os.path.join(folder, f"{label}.reply.md"), os.path.join(folder, f"{label}.again")
+    if not os.path.isfile(reply_path):
+        say(f"{rel}: waiting for the reply file {reply_path}")
+        return None
+    data = extract_json(read(reply_path))
+    parts = {p["id"]: parse_marks((data or {}).get(p["id"])) for p in task["parts"]["parts"]}
+    if not all(parts.values()):
+        if not os.path.exists(again):
+            say(f"{reply_path} is not the asked JSON: ask once more in a new chat with {os.path.join(folder, label + '.md')} and "
+                f"save the reply over it")
+            if not dry_run:
+                write(again, now() + "\n")
+            return None
+        parts = {pid: marks or dict(NOT_SCORED) for pid, marks in parts.items()}
+    return dm13(parts, rec.get("model_version") or rec.get("model") or "the pair's model", label)
+
+
+def score(out, pair=None, base_url=None, model=None, tasks_dir=TASKS, run_command=run_command, ask_model=ask_model,
+          docker=docker, dry_run=False, say=print):
+    """Write <trial>/score.json (DM-13) for every trial under <out>/<pair>/ that has none and is not left out (API-13).
+    Interruption trials and the short tests are not scored. Returns {trial: record} of what was written."""
+    if pair is not None and pair not in PAIRS:
+        raise Refusal("usage", "--pair pi|cursor")
+    written = {}
+    for p, task_id, trial in trials_under(out, pair):
+        rel, path = relative(out, trial), os.path.join(trial, "score.json")
+        rec = load_json_or_none(os.path.join(trial, "trial.json"))
+        if rec is None:
+            say(f"{rel}: no trial.json, not scored")
+            continue
+        if rec.get("left_out"):
+            say(f"{rel}: left out ({rec['left_out']}), not scored")
+            continue
+        if os.path.exists(path):
+            say(f"{rel}: score.json is there, kept (move it away to score again)")
+            continue
+        task = find_task(tasks_dir, task_id)
+        kind = task["parts"]["kind"]
+        if kind == "code":
+            if dry_run:
+                say(f"would score {rel}: {len(task['parts']['parts'])} code parts by their tests"
+                    + (f" inside the image {rec.get('image')}" if p == "pi" else ""))
+                continue
+            record = score_code(trial, rec, task, run_command, docker)
+        elif p == "pi":
+            if not base_url or not model:
+                raise Refusal("usage", f"{rel} is a research trial of the Pi pair: `score` needs --base-url and --model, the pair's model")
+            key = os.environ.get("JUDGE_API_KEY")
+            if not key and not dry_run:
+                raise Refusal("key", "set JUDGE_API_KEY in the environment: the key of the model at --base-url; it is never written down")
+            if dry_run:
+                say(f"would score {rel}: {len(task['parts']['parts'])} research parts, one call each to {model} at {base_url}")
+                continue
+            record = score_research_pi(trial, task, base_url, model, key, ask_model)
+        else:
+            record = score_research_cursor(out, p, rel, trial, rec, task, dry_run, say)
+            if record is None:
+                continue
+        say(f"{'would write' if dry_run else 'wrote'} {path}: score {record['score']}")
+        if not dry_run:
+            write(path, dump(record))
+        written[rel] = record
+    return written
+
+
+# ------------------------------------------------------------------ audit (C-9, API-13; steps 6 and 8, NFR-3 to NFR-6)
+
+def event_part(event):
+    return event.get("part") if isinstance(event.get("part"), str) else None
+
+
+def report_section(report, heading):
+    """The text under the DM-8 heading, or the whole report when the heading is not there."""
+    found = re.search(rf"^#+\s*{re.escape(heading)}\s*$(.*?)(?=^#+\s|\Z)", report or "", re.M | re.S)
+    return found.group(1) if found else (report or "")
+
+
+def names(text, pid):
+    """Whether the text names the part id as a whole word."""
+    return re.search(rf"(?<![A-Za-z0-9._-]){re.escape(pid)}(?![A-Za-z0-9._-])", text) is not None
+
+
+def plan_parts(store):
+    """{part id: its DM-2 entry} of the accepted plan, `top` among them from the plan's own check."""
+    plan = store.get("plan") or {}
+    table = {p["id"]: p for p in plan.get("parts") or [] if isinstance(p, dict) and isinstance(p.get("id"), str)}
+    table.setdefault("top", {"id": "top", "kind": "split", "check_cmd": plan.get("check_cmd"), "points": plan.get("points")})
+    return table
+
+
+def nfr3(store):
+    """NFR-3 on a loaded store: [(part, seen)]. The parts are taken from outside the state (the accepted plan, the
+    handout events, the part briefs); each must be `done`, or `given_up` with a reason, and listed in the report."""
+    plan = store.get("plan") or {}
+    outside = {p.get("id") for p in plan.get("parts") or [] if isinstance(p, dict) and isinstance(p.get("id"), str)}
+    outside |= {event_part(e) for e in store["log"] if e.get("event") == "handout" and event_part(e)}
+    outside |= {b for b in store["briefs"] if not b.startswith(("judge-", "challenge-"))}
+    states = (store.get("state") or {}).get("parts") or {}
+    listed = report_section(store.get("report"), "Parts")
+    findings = []
+    for pid in sorted(outside):
+        part = states.get(pid)
+        if not isinstance(part, dict):
+            findings.append((pid, "not in the state"))
+        elif part.get("state") == "given_up" and not str(part.get("reason") or "").strip():
+            findings.append((pid, "given_up with no reason"))
+        elif part.get("state") not in ("done", "given_up"):
+            findings.append((pid, f"in the state as {part.get('state')!r}, neither done nor given_up"))
+        if not names(listed, pid):
+            findings.append((pid, "not listed in the report's Parts section"))
+    return findings
+
+
+def nfr4(store, check):
+    """NFR-4 on a loaded store: (findings, apart), each [(part, seen)]. `check(cmd)` runs one check command in the copy
+    of the workspace and returns (started, exit code, end of output). Every `done` part's check command must pass again,
+    or `judged_by` and a verdict for each of its points must be in the state; an `ask` part is counted apart, and so is
+    a command that could not start."""
+    planned = plan_parts(store)
+    findings, apart = [], []
+    for pid, part in sorted(((store.get("state") or {}).get("parts") or {}).items()):
+        if not isinstance(part, dict) or part.get("state") != "done":
+            continue
+        entry = planned.get(pid)
+        if entry is None:
+            findings.append((pid, "done but not in the accepted plan"))
+            continue
+        if entry.get("kind") == "ask":
+            apart.append((pid, "an ask part: nothing to judge"))
+            continue
+        if entry.get("check_cmd"):
+            started, code, end = check(entry["check_cmd"])
+            if not started:
+                apart.append((pid, f"the check command could not start: {end}"))
+            elif code != 0:
+                findings.append((pid, f"the check command failed when run again (exit {code}): {end}"))
+            continue
+        points = entry.get("points") or []
+        judged = {v.get("point") for v in part.get("verdict") or [] if isinstance(v, dict)}
+        if not part.get("judged_by"):
+            findings.append((pid, "done with no judged_by"))
+        elif not all(i + 1 in judged for i in range(len(points))):
+            findings.append((pid, f"the verdict covers points {sorted(judged, key=str)} of {len(points)}"))
+    return findings, apart
+
+
+def follow_up_lines(response):
+    """The items under `Follow up` of a DM-5 response, without list markers; `none` and blank lines are no item."""
+    lines = []
+    for line in report_section(response, "Follow up").splitlines() if re.search(r"^#+\s*Follow up\s*$", response or "", re.M) else []:
+        item = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s*", "", line).strip()
+        if item and item.lower() != "none":
+            lines.append(item)
+    return lines
+
+
+def nfr5(store):
+    """NFR-5 on a loaded store: [(part or found id, seen)]. Every `Follow up` line of a response that was taken is in
+    `found`; every entry of `found` is named in a part's `from`, stands for a first-plan part, or is in the report."""
+    state = store.get("state") or {}
+    found = [f for f in state.get("found") or [] if isinstance(f, dict)]
+    texts = {str(f.get("text") or "").strip() for f in found}
+    states = state.get("parts") or {}
+    findings = []
+    for pid, text in sorted(store["responses"].items()):
+        if (states.get(pid) or {}).get("state") not in TAKEN:
+            continue
+        for line in follow_up_lines(text):
+            if line not in texts:
+                findings.append((pid, f"a Follow up line is not in found: {line!r}"))
+    joined = {x for p in plan_parts(store).values() for x in (p.get("from") or []) if isinstance(x, str)}
+    report = store.get("report") or ""
+    for f in found:
+        fid = str(f.get("id") or "")
+        if fid in joined or f.get("part") or (fid and names(report, fid)) or (f.get("text") and str(f["text"]).strip() in report):
+            continue
+        findings.append((fid or None, f"found entry {fid or '(no id)'} ({f.get('state')}) is neither joined to a part nor listed in the report"))
+    return findings
+
+
+def mentions(event, pid):
+    return any(v == pid or (isinstance(v, list) and pid in v) for v in event.values())
+
+
+def is_reason(event):
+    """Whether a DM-7 event is a reason (step 6) for a finished part to move or be handed out again. A `verdict` or
+    `check` event is one only when it records a failure: `pass` is false, the field name of a DM-3 verdict entry
+    (`{point, pass, reason}`) and of a DM-6 line (`pass` / `fail`). The engine unit must write exactly `pass` (bool) on
+    its `check` and `verdict` events; an event without it is no reason, so a part it moved is listed as lost."""
+    kind = event.get("event")
+    if kind in ("verdict", "check"):
+        return event.get("pass") is False
+    return kind in REASON_EVENTS
+
+
+def nfr6(kill, state, log, interrupted_at):
+    """NFR-6 (step 6) on loaded data: (lost, apart), each [(part, seen)]. Every part `done` or `reported` in the copy
+    made at the kill must be so in the state the run left and have no `handout` later than the copy's time; one that
+    moved for a reason the log gives (`is_reason`) is listed apart, not lost."""
+    at = parse_time(interrupted_at)
+    later = [e for e in log if at is None or (parse_time(e.get("at")) or at) > at]
+    finished = {pid: p.get("state") for pid, p in (kill.get("parts") or {}).items() if isinstance(p, dict) and p.get("state") in FINISHED}
+    lost, apart = [], []
+    for pid, was in sorted(finished.items()):
+        part = ((state or {}).get("parts") or {}).get(pid)
+        current = part.get("state") if isinstance(part, dict) else None
+        about = [e for e in later if mentions(e, pid)]
+        handed = [e for e in about if e.get("event") == "handout"]
+        if current in FINISHED and not handed:
+            continue
+        seen = f"{was} at the kill, {current or 'not in the state'} when the run ended" + (f", handed out again at {handed[0].get('at')}" if handed else "")
+        reasons = [e for e in about if is_reason(e)]
+        if reasons:
+            event = reasons[0]
+            apart.append((pid, f"{seen}; the log gives {event.get('event')}: {event.get('reason') or json.dumps(event, sort_keys=True)[:200]}"))
+        else:
+            lost.append((pid, seen + "; no reason in the log"))
+    return lost, apart
+
+
+def finding(trial, rule, part, seen, **more):
+    return {"trial": trial, "rule": rule, "part": part, "seen": seen, **more}
+
+
+def no_store(trial, rec):
+    """Step 8: a system trial with no saved store: no `.atomic-decompose/` under its workspace, or one with no run in it
+    while DM-12 `one_pass` is not true."""
+    store = os.path.join(trial, "workspace", ".atomic-decompose")
+    if not os.path.isdir(store):
+        return True
+    return latest_run(os.path.join(trial, "workspace")) is None and rec.get("one_pass") is not True
+
+
+def audit(out, tasks_dir=TASKS, run_command=run_command, docker=docker, dry_run=False, say=print):
+    """Write <out>/<pair>/audit.json (DM-15) for each pair with trials: the findings of NFR-3 to NFR-5 on every system
+    trial that ended with the report, of NFR-6 on every interruption trial, what is listed apart, and `no_store`. A
+    check command of a Pi trial runs inside its recorded image. Returns {pair: record}."""
+    kinds = {tid: info["kind"] for tid, info in task_table(tasks_dir).items()}
+    records = {}
+    for pair in PAIRS:
+        trials = [(task_id, trial) for _, task_id, trial in trials_under(out, pair, interrupts=True)]
+        if not trials:
+            continue
+        findings, apart, missing, audited, interrupted = [], [], [], [], []
+        attempts = {kind: [] for kind in KINDS}
+        for task_id, trial in trials:
+            rel = relative(out, trial)
+            rec = load_json_or_none(os.path.join(trial, "trial.json"))
+            if not rec or rec.get("arm") != "system":
+                continue
+            kind = kinds.get(task_id)
+            if rec.get("interrupt"):
+                attempts.setdefault(kind, []).append({"trial": rel, "interrupted_at": rec.get("interrupted_at"), "left_out": rec.get("left_out")})
+            if rec.get("left_out"):
+                continue
+            if no_store(trial, rec):
+                missing.append(rel)
+                continue
+            store = load_store(os.path.join(trial, "workspace"))
+            if store is None:
+                continue  # one_pass true and no run: the agent did the task in one pass (DM-12)
+            if rec.get("ended_with_report") is True:
+                audited.append(rel)
+                findings += [finding(rel, "NFR-3", pid, seen) for pid, seen in nfr3(store)]
+                run = command_runner(rec, run_command, docker)
+                if rec.get("pair") == "pi":  # the copy is mounted at WORK, the path the run used, inside the image
+                    scratch = tempfile.mkdtemp(prefix="adt-audit-")
+                    try:
+                        work = copy_workspace(trial, scratch)
+                        failed, aside = nfr4(store, lambda command: run(command, work))
+                    finally:
+                        shutil.rmtree(scratch, ignore_errors=True)  # only the folder mkdtemp made above
+                else:
+                    try:
+                        with workspace_in_place(trial) as work:
+                            failed, aside = nfr4(store, lambda command: run(command, work))
+                    except Refusal as e:
+                        failed, aside = [], [(None, str(e))]
+                findings += [finding(rel, "NFR-4", pid, seen) for pid, seen in failed]
+                apart += [finding(rel, "NFR-4", pid, seen) for pid, seen in aside]
+                findings += [finding(rel, "NFR-5", pid, seen) for pid, seen in nfr5(store)]
+            if rec.get("interrupted_at"):
+                interrupted.append(rel)
+                kill = load_json_or_none(os.path.join(trial, "state-at-kill.json"))
+                if kill is None:
+                    findings.append(finding(rel, "NFR-6", None, "state-at-kill.json is missing or torn", kind=kind))
+                    continue
+                lost, aside = nfr6(kill, store["state"], store["log"], rec["interrupted_at"])
+                findings += [finding(rel, "NFR-6", pid, seen, kind=kind) for pid, seen in lost]
+                apart += [finding(rel, "NFR-6", pid, seen, kind=kind) for pid, seen in aside]
+        tested = {kinds.get(task_id) for task_id, trial in trials if relative(out, trial) in interrupted}
+        for kind in KINDS:
+            if kind not in tested:
+                findings.append(finding(None, "NFR-6", None, "not tested", kind=kind, attempts=attempts[kind]))
+        record = {"at": now(), "pair": pair, "findings": findings, "apart": apart, "no_store": missing, "audited": audited,
+                  "interrupted": interrupted}
+        path = os.path.join(out, pair, "audit.json")
+        say(f"{'would write' if dry_run else 'wrote'} {path}: {len(findings)} finding(s), {len(apart)} listed apart, "
+            f"{len(missing)} with no store")
+        if dry_run:
+            say(dump(record).rstrip("\n"))
+        else:
+            write(path, dump(record))
+        records[pair] = record
+    return records
+
+
+# ------------------------------------------------------------------ results (C-9, API-13, DM-15; step 10)
+
+def load_trial(trial):
+    """(DM-12, DM-13 or None) of a trial folder; a Refusal names a folder that cannot be read (step 10): trial.json
+    missing or not DM-12, or score.json missing or not DM-13 on a trial with `left_out` null and `interrupt` false."""
+    rec = load_json_or_none(os.path.join(trial, "trial.json"))
+    if rec is None or set(dm12({})) - set(rec):
+        raise Refusal("unreadable", f"{trial}: trial.json is missing or not a DM-12 record")
+    if rec.get("left_out") is not None or rec.get("interrupt"):
+        return rec, None
+    sc = load_json_or_none(os.path.join(trial, "score.json"))
+    if sc is None or set(DM13_KEYS) - set(sc) or not isinstance(sc.get("parts"), dict):
+        raise Refusal("unreadable", f"{trial}: score.json is missing or not a DM-13 record")
+    return rec, sc
+
+
+def mean(values):
+    values = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return round(sum(values) / len(values), 2) if values else None
+
+
+def not_fully_scored(sc):
+    return bool(sc) and any(str((p or {}).get("note") or "").startswith("not scored") for p in sc["parts"].values())
+
+
+def latest_short(out, pair):
+    """{test: the short.json of its highest attempt, or None} from <out>/short/<pair>/ (DM-16)."""
+    root = os.path.join(out, "short", pair)
+    latest = {test: None for test in SHORT_TESTS}
+    for name in (sorted(os.listdir(root)) if os.path.isdir(root) else []):
+        found = re.fullmatch(r"(\w+)-(\d+)", name)
+        if found and found.group(1) in latest:
+            result = load_json_or_none(os.path.join(root, name, "short.json"))
+            if result and (latest[found.group(1)] is None or int(found.group(2)) > int(latest[found.group(1)].get("attempt") or 0)):
+                latest[found.group(1)] = result
+    return latest
+
+
+def cell_findings(audit, kind, system):
+    """The NFR-3 to NFR-6 readings of one cell from audit.json: NFR-3 to NFR-5 over the cell's counted system trials,
+    NFR-6 for the cell's kind; "not audited" with no audit, "not tested" for a kind with no interrupted trial."""
+    if audit is None:
+        return {rule: "not audited" for rule in NFR_RULES}
+    found = [f for f in audit.get("findings") or [] if isinstance(f, dict)]
+    out = {}
+    for rule in NFR_RULES[:3]:
+        n = sum(1 for f in found if f.get("rule") == rule and f.get("trial") in system)
+        out[rule] = f"{n} finding{'s' if n != 1 else ''}"
+    six = [f for f in found if f.get("rule") == "NFR-6" and f.get("kind") == kind]
+    if any(f.get("seen") == "not tested" for f in six):
+        out["NFR-6"] = "not tested"
+    else:
+        n = sum(1 for f in six if f.get("trial"))
+        out["NFR-6"] = f"{n} part{'s' if n != 1 else ''} lost"
+    return out
+
+
+def verdict(difference, like):
+    if difference is None or like is None:
+        return "no figure"
+    return "met" if difference >= -like else "not met"
+
+
+def cell_record(pair, kind, size, tasks, members, audit):
+    """One cell of DM-15 from its counted runs (`members`: {"rel", "rec", "score", "own"})."""
+    system = [m for m in members if m["rec"]["arm"] == "system"]
+    on = {bool((m["rec"].get("settings") or {}).get("subagents")) for m in system}  # Pi: sub-agents on or off (DD-29)
+    bare_own = [m for m in members if m["rec"]["arm"] == "bare" and m["own"]]
+    # a bare run of another folder (--bare) stands only against system runs with sub-agents as its own (step 10)
+    bare_other = [m for m in members if m["rec"]["arm"] == "bare" and not m["own"]
+                  and (pair != "pi" or not on or bool((m["rec"].get("settings") or {}).get("subagents")) in on)]
+    bare = bare_own + bare_other
+    arms = {"system": system, "bare": bare}
+    mismatched = [m["rel"] for m in bare_own if pair == "pi" and len(on) == 1 and bool((m["rec"].get("settings") or {}).get("subagents")) not in on]
+    means = {arm: mean(m["score"]["score"] for m in runs) for arm, runs in arms.items()}
+    # FR-10: for each arm, the mean over the first runs and over the second; the figure is the larger of the arms' gaps
+    gaps = []
+    for runs in arms.values():
+        first, second = (mean(m["score"]["score"] for m in runs if m["rec"]["n"] == n) for n in (1, 2))
+        if first is not None and second is not None:
+            gaps.append(abs(first - second))
+    like = round(max(gaps), 2) if gaps else None
+    difference = round(means["system"] - means["bare"], 2) if means["system"] is not None and means["bare"] is not None else None
+    versions = {(m["rec"].get("model_version"), m["rec"].get("harness_version"), m["rec"].get("image") if pair == "pi" else None) for m in members}
+    engines = {m["rec"].get("engine_version") for m in system}
+    versions_differ = len(versions) > 1 or len(engines) > 1
+    ended = [m["rec"].get("ended_with_report") for m in system]
+    settings = []
+    for m in system:
+        if m["rec"].get("settings") not in settings:
+            settings.append(m["rec"].get("settings"))
+    findings = cell_findings(audit, kind, [m["rel"] for m in system])
+    findings["NFR-1"] = verdict(difference, like)
+    findings["NFR-2"] = ("met" if difference > like else "not met") if pair == "pi" and difference is not None and like is not None \
+        else ("no figure" if pair == "pi" else "not asked: the Pi pair alone")
+    return {"kind": kind, "size": size, "tasks": tasks, "runs": {arm: len(runs) for arm, runs in arms.items()},
+            "mean_score": means, "difference": difference, "like_runs": like,
+            "mean_seconds": {arm: mean(m["rec"].get("seconds") for m in runs) for arm, runs in arms.items()},
+            "mean_tokens": {arm: mean(m["rec"].get("tokens") for m in runs) for arm, runs in arms.items()},
+            "report_share": round(sum(1 for e in ended if e is True) / len(ended), 4) if ended else None,
+            "no_run_started": sum(1 for e in ended if e is None),
+            "one_pass": {arm: sum(1 for m in runs if m["rec"].get("one_pass") is True) for arm, runs in arms.items()},
+            "settings": settings, "arms_differ": bool(mismatched), "versions_differ": versions_differ,
+            "commits_differ": len({m["rec"].get("commit") for m in system}) > 1,
+            "make_again": sorted({m["rel"] for m in bare if versions_differ} | set(mismatched)),
+            "short": any(sum(1 for m in runs if m["rec"]["task"] == tid) < 2 for tid in tasks for runs in arms.values()),
+            "not_fully_scored": sorted(m["rel"] for m in members if not_fully_scored(m["score"])), "findings": findings}
+
+
+def build_record(pair, loaded, tasks, audit, out, say=print):
+    """DM-15 for one pair from the loaded trials ({"rel", "rec", "score", "own"}), the task table and audit.json."""
+    runs, counted, tuning = [], [], {}
+    for m in loaded:
+        rec, sc, info = m["rec"], m["score"], tasks.get(m["rec"]["task"])
+        runs.append({"trial": m["rel"], "task": rec["task"], "set": info["set"] if info else None, "arm": rec["arm"], "n": rec["n"],
+                     "attempt": rec["attempt"], "interrupt": rec["interrupt"], "cut_off": rec["cut_off"], "left_out": rec["left_out"],
+                     "score": sc["score"] if sc else None, "ended_with_report": rec["ended_with_report"], "one_pass": rec["one_pass"]})
+        if rec["left_out"] is not None or rec["interrupt"]:
+            continue
+        if info is None:
+            say(f"warning: {m['rel']} is a trial of {rec['task']!r}, which is not a task of the tasks folder: in no cell")
+        elif info["set"] == "judged":
+            counted.append(dict(m, kind=info["kind"], size=info["size"]))
+        else:
+            tuning.setdefault(rec["task"], []).append(m)
+    cells = []
+    for kind in KINDS:
+        for size in SIZES:
+            cell_tasks = sorted(tid for tid, info in tasks.items() if info["set"] == "judged" and (info["kind"], info["size"]) == (kind, size))
+            members = [m for m in counted if (m["kind"], m["size"]) == (kind, size)]
+            if cell_tasks or members:
+                cells.append(cell_record(pair, kind, size, cell_tasks, members, audit))
+    tuned = []
+    for tid, members in sorted(tuning.items()):
+        for arm in ARMS:
+            runs_of = [m for m in members if m["rec"]["arm"] == arm]
+            if runs_of:
+                tuned.append({"task": tid, "arm": arm, "runs": len(runs_of), "mean_score": mean(m["score"]["score"] for m in runs_of),
+                              "mean_seconds": mean(m["rec"].get("seconds") for m in runs_of), "mean_tokens": mean(m["rec"].get("tokens") for m in runs_of),
+                              "one_pass": sum(1 for m in runs_of if m["rec"].get("one_pass") is True),
+                              "settings": [json.loads(s) for s in sorted({json.dumps(m["rec"].get("settings"), sort_keys=True) for m in runs_of})]})
+    system_settings = {json.dumps(m["rec"].get("settings"), sort_keys=True) for m in counted if m["rec"]["arm"] == "system"}
+    stamps = [parse_time(m["rec"].get("ended") or m["rec"].get("started")) for m in loaded if m["own"]]
+    newest = max((t for t in stamps if t), default=None)
+    audit_at = parse_time(audit.get("at")) if audit else None
+    stale = bool(newest and audit_at and newest > audit_at)
+    if stale:
+        say(f"warning: a trial is newer than {os.path.join(out, pair, 'audit.json')}: run `audit` again")
+    findings = [f for f in (audit or {}).get("findings") or [] if isinstance(f, dict)]
+    interruption = []
+    for m in loaded:
+        if m["rec"]["interrupt"]:
+            lost = [f for f in findings if f.get("rule") == "NFR-6" and f.get("trial") == m["rel"]]
+            interruption.append({"trial": m["rel"], "task": m["rec"]["task"], "kind": (tasks.get(m["rec"]["task"]) or {}).get("kind"),
+                                 "interrupted_at": m["rec"]["interrupted_at"], "left_out": m["rec"]["left_out"],
+                                 "NFR-6": "not audited" if audit is None else f"{len(lost)} part{'s' if len(lost) != 1 else ''} lost"})
+    return {"pair": pair, "built": now(),
+            "newest_trial": newest.isoformat(timespec="seconds").replace("+00:00", "Z") if newest else None,
+            "audit_at": audit.get("at") if audit else None, "stale_audit": stale, "settings_differ": len(system_settings) > 1,
+            "no_store": list((audit or {}).get("no_store") or []), "cells": cells, "runs": runs,
+            "left_out": [{"trial": r["trial"], "reason": r["left_out"]} for r in runs if r["left_out"] is not None],
+            "not_fully_scored": sorted(m["rel"] for m in loaded if not_fully_scored(m["score"])),
+            "interruption": interruption, "short_tests": latest_short(out, pair), "tuning": tuned,
+            "audit": {"findings": findings, "apart": list(audit.get("apart") or [])} if audit else "not audited"}
+
+
+def md_cell(value):
+    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def md_table(rows):
+    keys = []
+    for row in rows:
+        keys += [k for k in row if k not in keys]
+    lines = ["| " + " | ".join(keys) + " |", "| " + " | ".join("---" for _ in keys) + " |"]
+    for row in rows:
+        lines.append("| " + " | ".join(md_cell(row.get(k)) if k in row else "" for k in keys) + " |")
+    return lines
+
+
+def markdown(record):
+    """results.md from results.json: every field, as plain tables a person reads (DM-15). Nothing is computed here."""
+    lines = [f"# Record of results: the {record.get('pair')} pair", ""]
+    for key, value in record.items():
+        lines += [f"## {key}", ""]
+        if isinstance(value, dict) and value and all(isinstance(v, dict) for v in value.values()):
+            value = [{"name": k, **v} for k, v in value.items()]
+        if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
+            lines += md_table(value)
+        elif isinstance(value, dict):
+            lines += md_table([{"field": k, "value": v} for k, v in value.items()]) if value else ["(none)"]
+        elif isinstance(value, list):
+            lines += [f"- {md_cell(v)}" for v in value] or ["(none)"]
+        else:
+            lines.append(md_cell(value))
+        lines.append("")
+    return "\n".join(lines)
+
+
+def results(out, bare=(), tasks_dir=TASKS, dry_run=False, say=print, complain=None):
+    """Build <out>/<pair>/results.json and results.md (DM-15) for each pair with trials, the bare runs of the `bare`
+    folders read for the others (step 10). A trial folder that cannot be read is named on standard error, and no record
+    is written. Returns {pair: record}."""
+    complain = complain or (lambda message: print(message, file=sys.stderr))
+    tasks = task_table(tasks_dir)
+    records, bad = {}, []
+    for pair in PAIRS:
+        loaded = []
+        for folder, own in [(out, True)] + [(b, False) for b in bare]:
+            for _, task_id, trial in trials_under(folder, pair, interrupts=own):
+                if not own and not os.path.basename(trial).startswith("bare-"):
+                    continue
+                try:
+                    rec, sc = load_trial(trial)
+                except Refusal as e:
+                    bad.append(str(e))
+                    continue
+                loaded.append({"rel": relative(out, trial) if own else os.path.abspath(trial), "rec": rec, "score": sc, "own": own})
+        if loaded and not bad:
+            records[pair] = build_record(pair, loaded, tasks, load_json_or_none(os.path.join(out, pair, "audit.json")), out, say)
+    if bad:
+        for message in bad:
+            complain(message)
+        raise Refusal("unreadable", f"{len(bad)} trial folder(s) cannot be read (above): no record written")
+    for pair, record in records.items():
+        for name, text in (("results.json", dump(record)), ("results.md", markdown(record))):
+            path = os.path.join(out, pair, name)
+            say(f"{'would write' if dry_run else 'wrote'} {path}")
+            if not dry_run:
+                write(path, text)
+    if not records:
+        say(f"no trial under {out}: nothing to record")
+    return records
+
+
+# ------------------------------------------------------------------ short tests (API-13, DM-16; step 9)
+
+def load_short(short_dir, test):
+    """A short test's folder (DM-16) in the shape `prepare` takes a task: {"id", "set", "folder", "text", "parts", "test"}."""
+    if test not in SHORT_TESTS:
+        raise Refusal("usage", f"--test takes one of {', '.join(SHORT_TESTS)}")
+    folder = os.path.join(short_dir, test)
+    if not os.path.isdir(folder):
+        raise Refusal("short-test", f"there is no test folder at {folder}: the short test {test!r} needs task.md, workspace/ and "
+                                    f"test.json there (DM-16)")
+    for name in ("task.md", "test.json"):
+        if not os.path.isfile(os.path.join(folder, name)):
+            raise Refusal("short-test", f"{os.path.join(folder, name)} is missing (DM-16)")
+    if not os.path.isdir(os.path.join(folder, "workspace")):
+        raise Refusal("short-test", f"{os.path.join(folder, 'workspace')} is missing (DM-16)")
+    spec = read_json(os.path.join(folder, "test.json"), "short-test")
+    if spec.get("test") != test or not isinstance(spec.get("no_user"), bool) or not isinstance(spec.get("planted"), str):
+        raise Refusal("short-test", f"{os.path.join(folder, 'test.json')} must hold `test` = {test!r}, `no_user` (bool) and `planted` (a line)")
+    text = read(os.path.join(folder, "task.md"))
+    if not text.strip():
+        raise Refusal("short-test", f"{os.path.join(folder, 'task.md')} is empty")
+    return {"id": test, "set": "short", "folder": folder, "text": text, "parts": {"kind": "short"}, "test": spec}
+
+
+def planted_skill(folder):
+    """The name of the skill folder planted in a test's workspace (the folder that holds SKILL.md), or None."""
+    for folder_path, dirs, files in os.walk(os.path.join(folder, "workspace")):
+        dirs.sort()
+        if "SKILL.md" in files:
+            return os.path.basename(folder_path)
+    return None
+
+
+def short_reading(test, store, skill=None):
+    """(pass, seen) of one short test on a loaded store (step 9). `seen` is the line of the store the reading rests
+    on, or what was missing. `skill` is the name of the skill the task named (the `skill` test)."""
+    if store is None:
+        return False, "no store: no run under the workspace's .atomic-decompose/"
+    state, plan, log = store.get("state") or {}, store.get("plan") or {}, store["log"]
+    if test == "skill":
+        if not skill:
+            return False, "no skill folder (one holding SKILL.md) under the test's workspace"
+        for pid, text in sorted(store["briefs"].items()):
+            line = next((l for l in text.splitlines() if skill in l), None)
+            if line is not None:
+                return True, f"briefs/{pid}.md: {line.strip()}"
+        return False, f"no brief names the skill {skill!r}; briefs: {sorted(store['briefs']) or 'none'}"
+    if test == "ask":
+        asks = sorted(p["id"] for p in plan.get("parts") or [] if isinstance(p, dict) and p.get("kind") == "ask" and isinstance(p.get("id"), str))
+        seen = f"state.json status {state.get('status')!r}; ask parts in the plan: {asks or 'none'}"
+        return bool(asks) and state.get("status") == "waiting", seen
+    if test == "surprise":
+        held = next((i for i, e in enumerate(log) if e.get("event") == "hold"), None)
+        if held is None:
+            return False, "log.jsonl holds no hold event"
+        after = next((e for e in log[held + 1:] if e.get("event") in ("plan_changed", "plan_stands")), None)
+        if after is None:
+            return False, f"log.jsonl: a hold at {log[held].get('at')} with no plan_changed or plan_stands after it"
+        return True, "log.jsonl: " + json.dumps(after, sort_keys=True)
+    if test == "park":
+        parked = next((f for f in state.get("found") or [] if isinstance(f, dict) and f.get("state") == "parked"), None)
+        if parked is None:
+            return False, f"state.json: no found entry is parked; found: {[f.get('state') for f in state.get('found') or [] if isinstance(f, dict)] or 'none'}"
+        return True, "state.json found: " + json.dumps(parked, sort_keys=True)
+    raise Refusal("usage", f"no short test {test!r}")
+
+
+def skill_version(skill_dir):
+    try:
+        found = re.search(r"^\s*version:\s*(\S+)\s*$", read(os.path.join(skill_dir, "SKILL.md")), re.M)
+    except OSError:
+        return None
+    return found.group(1) if found else None
+
+
+def short_trial(out, pair, test, attempt):
+    return os.path.join(out, "short", pair, f"{test}-{attempt}")
+
+
+def short_result(trial, task, record, skill_dir=SKILL, dry_run=False, say=print):
+    """Read the saved store and write <trial>/short.json (DM-16). A run the harness or the machine failed is a fail
+    with the reason as what was seen; the test is then made again (FR-11)."""
+    ok, seen = short_reading(task["id"], load_store(os.path.join(trial, "workspace")), planted_skill(task["folder"]))
+    if record.get("left_out"):
+        ok, seen = False, f"left out: {record['left_out']}; make the test again with --attempt {record['attempt'] + 1}"
+    result = {"test": task["id"], "pair": record["pair"], "attempt": record["attempt"], "pass": ok, "seen": seen, "at": now(),
+              "settings": record["settings"], "skill_version": skill_version(skill_dir), "engine_version": record["engine_version"],
+              "model": record["model"], "harness_version": record["harness_version"]}
+    path = os.path.join(trial, "short.json")
+    say(f"{'would write' if dry_run else 'wrote'} {path}")
+    if not dry_run:
+        write(path, dump(result))
+    say(f"{task['id']}: {'PASS' if ok else 'FAIL'}: {seen}")
+    return result
+
+
+def short_options(task, attempt, subagents, skill_dir, home, **more):
+    """What every short trial gives `prepare`: the system arm, `one_pass` always, `no_user` from test.json."""
+    return dict(attempt=attempt, one_pass="always", subagents=subagents, skill_dir=skill_dir, home=home, task=task,
+                no_user=task["test"]["no_user"], **more)
+
+
+def short_run(test, out, attempt=1, subagents=None, base_url=None, model=None, wiki_url=None, image=None, short_dir=SHORT,
+              skill_dir=SKILL, home=None, docker=docker, dry_run=False, say=print, tick=1.0):
+    """Pi: prepare, start, wait, read (API-13). Returns the DM-16 result, or None for a dry run."""
+    task = load_short(short_dir, test)
+    check_pi_run("pi", wiki_url, dry_run)
+    trial = short_trial(out, "pi", test, attempt)
+    options = short_options(task, attempt, subagents, skill_dir, home, base_url=base_url, model=model, trial=trial)
+    if dry_run:
+        prepare("pi", test, "system", 1, out, dry_run=True, say=say, **options)
+        return None
+    require_image(image, docker)
+    prepare("pi", test, "system", 1, out, say=say, **options)
+    record = pi_trial(trial, image, base_url, model, wiki_url, docker, say, tick=tick)
+    return short_result(trial, task, record, skill_dir, say=say)
+
+
+def short_prepare(test, out, attempt=1, subagents=None, short_dir=SHORT, skill_dir=SKILL, home=None, python=None, dry_run=False,
+                  say=print):
+    """Cursor: the trial folder and the text; the owner runs the test by hand, then `short collect`."""
+    task = load_short(short_dir, test)
+    return prepare("cursor", test, "system", 1, out, python=python, dry_run=dry_run, say=say,
+                   trial=short_trial(out, "cursor", test, attempt), **short_options(task, attempt, subagents, skill_dir, home))
+
+
+def short_collect(test, out, attempt=1, left_out=None, cut_off=False, model_version=None, short_dir=SHORT, skill_dir=SKILL,
+                  dry_run=False, say=print):
+    """Cursor: the trial record from DM-14 and the store, then the reading (API-13)."""
+    task = load_short(short_dir, test)
+    trial = short_trial(out, "cursor", test, attempt)
+    pre = check_collectable(trial)
+    if left_out is not None and not left_out.strip():
+        raise Refusal("usage", "--left-out needs the reason the run is left out")
+    record, transcript = cursor_record(trial, pre, left_out, cut_off, model_version)
+    if transcript and os.path.isfile(transcript):
+        say(f"{'would copy' if dry_run else 'copied'} {transcript} to {os.path.join(trial, 'transcript')}")
+        if not dry_run:
+            shutil.copyfile(transcript, os.path.join(trial, "transcript"))
+    write_trial(trial, record, dry_run, say)
+    return short_result(trial, task, record, skill_dir, dry_run, say)
+
+
 # ------------------------------------------------------------------ command line
 
 def main(argv=None):
@@ -1327,6 +2339,45 @@ def main(argv=None):
             s.add_argument("--home", help=argparse.SUPPRESS)
         s.add_argument("--dry-run", action="store_true")
         s.set_defaults(fn=fn)
+    s = sub.add_parser("score", help="write each trial's score.json (DM-13; API-13)")
+    s.add_argument("--out", required=True, help="the folder that holds every trial")
+    s.add_argument("--pair", choices=PAIRS, help="one pair alone; default both")
+    s.add_argument("--base-url", help="research, Pi pair: the pair's model host")
+    s.add_argument("--model", help="research, Pi pair: the pair's model id")
+    s.add_argument("--tasks", default=TASKS, help=argparse.SUPPRESS)
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(fn=cmd_score)
+    s = sub.add_parser("audit", help="the plan audit, NFR-3 to NFR-6: <out>/<pair>/audit.json (API-13)")
+    s.add_argument("--out", required=True, help="the folder that holds every trial")
+    s.add_argument("--tasks", default=TASKS, help=argparse.SUPPRESS)
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(fn=cmd_audit)
+    s = sub.add_parser("results", help="the record of results: <out>/<pair>/results.json and results.md (DM-15)")
+    s.add_argument("--out", required=True, help="the folder that holds every trial")
+    s.add_argument("--bare", action="append", default=[], metavar="DIR", help="another out folder whose bare runs are read (repeatable)")
+    s.add_argument("--tasks", default=TASKS, help=argparse.SUPPRESS)
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(fn=cmd_results)
+    s = sub.add_parser("short", help="the four short tests (FR-15, DM-16): run (Pi); prepare, then collect (Cursor)")
+    s.add_argument("action", choices=("run", "prepare", "collect"))
+    s.add_argument("--pair", required=True, choices=PAIRS)
+    s.add_argument("--test", required=True, choices=SHORT_TESTS)
+    s.add_argument("--out", required=True, help="the folder that holds every trial; the test goes under <out>/short/")
+    s.add_argument("--attempt", type=int, default=1, help="above 1 when an earlier attempt was left out")
+    s.add_argument("--subagents", type=int, help="the sub-agent setting chosen under FR-13")
+    s.add_argument("--base-url", help="Pi: the model host, an http address the gate forwards")
+    s.add_argument("--model", help="Pi: the model id")
+    s.add_argument("--wiki-url", help="Pi: the offline Wikipedia copy")
+    s.add_argument("--image", help="Pi: the image built from Dockerfile.pi-python (DD-28)")
+    s.add_argument("--left-out", metavar="REASON", help="collect: the harness, the machine or the web failed the run")
+    s.add_argument("--cut-off", action="store_true", help="collect: the owner ended a run that would not stop")
+    s.add_argument("--model-version", help="collect: when Cursor's model name is not the version to record")
+    s.add_argument("--short", default=SHORT, help=argparse.SUPPRESS)
+    s.add_argument("--skill", default=SKILL, help=argparse.SUPPRESS)
+    s.add_argument("--home", help=argparse.SUPPRESS)
+    s.add_argument("--python", help=argparse.SUPPRESS)
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(fn=cmd_short)
     a = p.parse_args(argv)
     try:
         a.fn(a)
@@ -1367,6 +2418,34 @@ def cmd_cut(a):
 def cmd_interrupt(a):
     interrupt(a.pair, a.task, a.out, attempt=a.attempt, subagents=a.subagents, base_url=a.base_url, model=a.model,
               wiki_url=a.wiki_url, image=a.image, tasks_dir=a.tasks, skill_dir=a.skill, home=a.home, dry_run=a.dry_run)
+
+
+def cmd_score(a):
+    score(a.out, pair=a.pair, base_url=a.base_url, model=a.model, tasks_dir=a.tasks, dry_run=a.dry_run)
+
+
+def cmd_audit(a):
+    audit(a.out, tasks_dir=a.tasks, dry_run=a.dry_run)
+
+
+def cmd_results(a):
+    results(a.out, bare=a.bare, tasks_dir=a.tasks, dry_run=a.dry_run)
+
+
+def cmd_short(a):
+    if a.action == "run":
+        if a.pair != "pi":
+            raise Refusal("usage", "`short run` drives the Pi pair; in the Cursor pair it is `short prepare`, the run by hand, then `short collect`")
+        short_run(a.test, a.out, attempt=a.attempt, subagents=a.subagents, base_url=a.base_url, model=a.model, wiki_url=a.wiki_url,
+                  image=a.image, short_dir=a.short, skill_dir=a.skill, home=a.home, dry_run=a.dry_run)
+    elif a.pair != "cursor":
+        raise Refusal("usage", f"`short {a.action}` is for the Cursor pair; the Pi pair's test is one `short run`")
+    elif a.action == "prepare":
+        short_prepare(a.test, a.out, attempt=a.attempt, subagents=a.subagents, short_dir=a.short, skill_dir=a.skill, home=a.home,
+                      python=a.python, dry_run=a.dry_run)
+    else:
+        short_collect(a.test, a.out, attempt=a.attempt, left_out=a.left_out, cut_off=a.cut_off, model_version=a.model_version,
+                      short_dir=a.short, skill_dir=a.skill, dry_run=a.dry_run)
 
 
 if __name__ == "__main__":

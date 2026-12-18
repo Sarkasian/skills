@@ -1531,6 +1531,739 @@ def test_trial_pi_files():
           f"it keeps the base's entrypoint and user, switching to root for apt alone, and says how to build: {lines}")
 
 
+# the scorer, the audit, the record of results and the short tests (TDD C-8, C-9, API-13)
+
+def fake_trial(t, out, pair, task, name, score=None, workspace=True, **fields):
+    """A collected trial folder: trial.json (DM-12) from the folder's name, an empty workspace, and with `score` a
+    score.json (DM-13) with one part. `fields` override DM-12 fields."""
+    if name.startswith("interrupt"):
+        arm, n, attempt = "system", 1, int(name.split("-")[1])
+        fields.setdefault("interrupt", True)
+    else:
+        arm, n, attempt = name.split("-")[0], int(name.split("-")[1]), int(name.split("-")[2])
+    trial = os.path.join(out, pair, task, name)
+    pre = {"pair": pair, "task": task, "arm": arm, "n": n, "attempt": attempt, "engine_version": "9.9.9",
+           "settings": {"one_pass": "size" if arm == "system" else None, "subagents": 2}, "commit": "aaa" if arm == "system" else None}
+    given = dict(model="small-model", model_version="small-model", harness="pi-web" if pair == "pi" else "cursor", harness_version="h1",
+                 image="sha256:abc" if pair == "pi" else None, started="2026-01-01T10:00:00Z", ended="2026-01-01T10:01:00Z",
+                 seconds=60.0, tokens=100, one_pass=False, ended_with_report=True if arm == "system" else None)
+    given.update(fields)
+    write(os.path.join(trial, "trial.json"), json.dumps(t.dm12(pre, **given)))
+    if workspace:
+        write(os.path.join(trial, "workspace", "start.txt"), "a starting file\n")
+    if score is not None:
+        write(os.path.join(trial, "score.json"), json.dumps({"parts": {"p1": {"mapped": True, "done": True, "correct": True, "note": None}},
+                                                             "mapped": 1.0, "done": 1.0, "correct": 1.0, "score": score, "scored_by": "tests",
+                                                             "blind_label": "run-000000"}))
+    return trial
+
+
+def full_store(workspace, parts, plan=None, log=(), report=None, responses=None, briefs=None, found=(), status="ended"):
+    """A saved store with one run: DM-3 state (`parts` maps id to a state dict or a state name), DM-2 accepted plan
+    (`plan` maps id to its entry; default a `do` part with a passing check), DM-7 log, DM-8 report, briefs, responses."""
+    run = os.path.join(workspace, ".atomic-decompose", "run-1")
+    plan = plan if plan is not None else {pid: {"kind": "do", "check_cmd": f'{PY} -c "import sys; sys.exit(0)"'} for pid in parts}
+    write(os.path.join(run, "plan.accepted.json"), json.dumps({"question": "q", "parts": [{"id": pid, **entry} for pid, entry in plan.items()]}))
+    state = {pid: (dict(p) if isinstance(p, dict) else {"state": p}) for pid, p in parts.items()}
+    write(os.path.join(run, "state.json"), json.dumps({"status": status, "parts": state, "found": list(found)}))
+    write(os.path.join(run, "log.jsonl"), "".join(json.dumps(e) + "\n" for e in log))
+    write(os.path.join(run, "report.md"), report if report is not None else "## Answer\nx\n## Parts\n" + "".join(f"- {pid}: done\n" for pid in parts))
+    for pid, text in (responses if responses is not None else {pid: "## Result\nDone.\n## Follow up\nnone\n" for pid in parts}).items():
+        write(os.path.join(run, "responses", f"{pid}.md"), text)
+    for pid, text in (briefs if briefs is not None else {pid: f"# Brief {pid}\n## Task\ndo it\n" for pid in parts}).items():
+        write(os.path.join(run, "briefs", f"{pid}.md"), text)
+    return run
+
+
+def test_trial_score_code():
+    t = trial_module()
+    tasks = os.path.join(TMP, "tasks-score")
+    root = os.path.join(tasks, "tuning", "c1")
+    exists = lambda f: f'{PY} -c "import os, sys; sys.exit(0 if os.path.exists({f!r}) else 1)"'  # noqa: E731
+    parts = [{"id": pid, "title": pid.upper(), "tests": {"needs": [f"{pid}.txt"], "smoke": exists(f"{pid}.txt"), "cmd": f"{PY} ../hidden/test_{pid}.py"}}
+             for pid in ("p1", "p2")]
+    write(os.path.join(root, "task.md"), "Write p1.txt and p2.txt, each holding the word right. There is no user.\n")
+    write(os.path.join(root, "workspace", "start.txt"), "start\n")
+    write(os.path.join(root, "parts.json"), json.dumps({"kind": "code", "size": "small", "parts": parts}))
+    for pid in ("p1", "p2"):
+        write(os.path.join(root, "hidden", f"test_{pid}.py"), f'assert open("{pid}.txt").read().strip() == "right"\n')
+    out = os.path.join(TMP, "out score")
+    trial = fake_trial(t, out, "cursor", "c1", "system-1-1")
+    ws = os.path.join(trial, "workspace")
+    write(os.path.join(ws, "p1.txt"), "right\n")  # passes all three
+    write(os.path.join(ws, "p2.txt"), "wrong\n")  # mapped and done (the file is there), the hidden test fails
+    store_at(ws, {"a": "done"}, status="ended")
+    left = fake_trial(t, out, "cursor", "c1", "bare-1-1", left_out="harness failed: the app closed")
+    inter = fake_trial(t, out, "cursor", "c1", "interrupt-1", interrupted_at="2026-01-01T10:00:30Z")
+    before = t.folder_hash(ws)
+    said = []
+    code, dry, err = trial_cli("score", "--out", out, "--tasks", tasks, "--dry-run")
+    check(code == 0 and "would score cursor/c1/system-1-1" in dry and not os.path.exists(os.path.join(trial, "score.json")),
+          f"score --dry-run says what it would score and writes nothing: {code} {err[:200]}")
+    written = t.score(out, tasks_dir=tasks, say=said.append)
+    sc = json.load(open(os.path.join(trial, "score.json"), encoding="utf-8"))
+    # PRD FR-6: mapped 2/2 = 1.0, done 2/2 = 1.0, correct 1/2 = 0.5; score = 100 * (0.5 * 1.0 + 0.3 * 1.0 + 0.2 * 0.5) = 50 + 30 + 10 = 90
+    check(sc["parts"]["p1"] == {"mapped": True, "done": True, "correct": True, "note": None}
+          and {k: sc["parts"]["p2"][k] for k in ("mapped", "done", "correct")} == {"mapped": True, "done": True, "correct": False}
+          and "correct: exit 1" in sc["parts"]["p2"]["note"], f"the three marks of each listed part, with the failing test's note: {sc['parts']}")
+    check((sc["mapped"], sc["done"], sc["correct"], sc["score"]) == (1.0, 1.0, 0.5, 90.0) and sc["scored_by"] == "tests"
+          and re.fullmatch(r"run-[0-9a-f]{6}", sc["blind_label"]) and set(sc) == set(t.DM13_KEYS),
+          f"the shares and the 50/30/20 score as hand-computed, every DM-13 field: {sc}")
+    check(written == {"cursor/c1/system-1-1": sc}, f"score returns what it wrote: {list(written)}")
+    check(t.folder_hash(ws) == before and not os.path.exists(os.path.join(ws, "hidden")) and not os.path.exists(os.path.join(trial, "hidden")),
+          "the saved workspace is byte-identical after scoring and the hidden tests never appear in it")
+    check(not os.path.exists(os.path.join(left, "score.json")) and not os.path.exists(os.path.join(inter, "score.json"))
+          and "left out" in "\n".join(said), "a left_out trial and an interrupt-* folder get no score.json")
+    # the commands run in a copy, with hidden/ beside it
+    seen = []
+
+    def fake_run(command, cwd, **kw):
+        seen.append((command, cwd, kw, os.path.isfile(os.path.join(os.path.dirname(cwd), "hidden", "test_p1.py"))))
+        return True, 0, ""
+    os.remove(os.path.join(trial, "score.json"))
+    t.score(out, tasks_dir=tasks, run_command=fake_run, say=said.append)
+    check(len(seen) == 4 and all(cwd != ws and beside and kw == {} for _, cwd, kw, beside in seen)
+          and seen[0][0] == exists("p1.txt") and seen[1][0] == f"{PY} ../hidden/test_p1.py",
+          f"smoke then cmd of each part run in a copy of the workspace with hidden/ beside it, on this machine for Cursor: {seen[:2]}")
+    # Pi: inside the recorded image, through the engine
+    pi = fake_trial(t, out, "pi", "c1", "system-1-1", image="sha256:held")
+    for pid in ("p1", "p2"):
+        write(os.path.join(pi, "workspace", f"{pid}.txt"), "right\n")  # mapped is read from the saved files; the commands go to the engine
+    fake = FakeDocker(t, images={"sha256:held": "sha256:held"})
+    t.score(out, pair="pi", tasks_dir=tasks, docker=fake, say=said.append)
+    runs = fake.of("run", "--rm")
+    sc = json.load(open(os.path.join(pi, "score.json"), encoding="utf-8"))
+    check(len(runs) == 4 and all("sha256:held" in c and ("--network", "none") == c[2:4] and "/work" in " ".join(c) and ":/hidden" in " ".join(c)
+                                 and c[-3:-1] == ("sh", "-c") for c in runs) and runs[0][-1] == exists("p1.txt") and sc["score"] == 100.0,
+          f"a Pi trial's commands run through the engine inside the trial's recorded image, hidden/ mounted beside: {runs[:1]}")
+    gone = fake_trial(t, out, "pi", "c1", "system-2-1", image="sha256:gone")
+    t.score(out, pair="pi", tasks_dir=tasks, docker=fake, say=said.append)
+    sc = json.load(open(os.path.join(gone, "score.json"), encoding="utf-8"))
+    check(all(p["done"] is False and p["correct"] is False and p["note"].startswith("not scored") and "could not start" in p["note"]
+              and "sha256:gone" in p["note"] for p in sc["parts"].values()) and t.not_fully_scored(sc),
+          f"an image the machine no longer holds: the commands could not start, said so, not a silent failed mark: {sc['parts']['p1']}")
+    check(len(fake.of("run", "--rm")) == 4, "no command was run for the missing image")
+    t.score(out, tasks_dir=tasks, say=said.append)
+    check("kept" in said[-2] or "kept" in "\n".join(said[-4:]), "a trial with score.json is kept as it is")
+
+
+class FakeModel:
+    """A stand-in for the scoring model: records each text and key it was given, answers from a list."""
+
+    def __init__(self, *replies):
+        self.replies, self.texts, self.keys = list(replies), [], []
+
+    def __call__(self, base_url, model, text, key):
+        self.texts.append(text)
+        self.keys.append(key)
+        return self.replies.pop(0)
+
+
+def research_task(tasks, which="tuning", tid="r1"):
+    root = os.path.join(tasks, which, tid)
+    write(os.path.join(root, "task.md"), "Answer the two questions in answer.md. There is no user.\n")
+    write(os.path.join(root, "workspace", "notes.txt"), "a starting file\n")
+    write(os.path.join(root, "parts.json"), json.dumps({"kind": "research", "size": "small",
+                                                        "source": {"pi": "Your one source is the command `wiki`.", "cursor": "Your source is the web."},
+                                                        "parts": [{"id": "p1", "title": "The first", "facts": ["fact one", "fact one b"]},
+                                                                  {"id": "p2", "title": "The second", "facts": ["fact two"]}]}))
+    return root
+
+
+def with_judge_key(fn):
+    before = os.environ.get("JUDGE_API_KEY")
+    os.environ["JUDGE_API_KEY"] = "sk-judge-secret-value"
+    try:
+        return fn()
+    finally:
+        if before is None:
+            del os.environ["JUDGE_API_KEY"]
+        else:
+            os.environ["JUDGE_API_KEY"] = before
+
+
+def test_trial_score_research_pi():
+    t = trial_module()
+    tasks = os.path.join(TMP, "tasks-score-pi")
+    research_task(tasks)
+    out = os.path.join(TMP, "out score pi")
+    good, bad = '```json\n{"mapped": true, "done": true, "correct": false}\n```', "It looks fine to me."
+    for arm in ("system", "bare"):
+        trial = fake_trial(t, out, "pi", "r1", f"{arm}-1-1", workspace=False)
+        write(os.path.join(trial, "workspace", "answer.md"), "The first is so. The second is thus.\n")
+        write(os.path.join(trial, "workspace", "notes.txt"), "a starting file\n")  # unchanged: not part of the answer
+        if arm == "system":
+            store_at(os.path.join(trial, "workspace"), {"a": "done"}, status="ended")
+            write(os.path.join(trial, "workspace", ".atomic-decompose", "run-1", "report.md"), "## Answer\nsystem wrote this\n")
+    # bare-1-1 is scored first (sorted): p1 bad then good, p2 bad twice; then system-1-1: good, good
+    fake = FakeModel(bad, good, bad, bad, good, good)
+    said = []
+    written = with_judge_key(lambda: t.score(out, base_url="http://judge.local/v1", model="judge-model", tasks_dir=tasks, ask_model=fake, say=said.append))
+    bare, system = written["pi/r1/bare-1-1"], written["pi/r1/system-1-1"]
+    check(len(fake.texts) == 6 and fake.texts[0] == fake.texts[1] == fake.texts[4] and fake.texts[2] == fake.texts[3] == fake.texts[5],
+          "the text given to the model is the same for a system trial and a bare trial with the same answer (blind), and the same when asked again")
+    for text in fake.texts:
+        check(not re.search(r"\b(system|bare)\b", text) and "bare-1-1" not in text and "system-1-1" not in text and out not in text
+              and ".atomic-decompose" not in text and "system wrote this" not in text and "a starting file" not in text,
+              f"the text names neither the arm nor the trial, and holds neither the store nor an unchanged file: {text[:200]}")
+    check("fact one b" in fake.texts[0] and "The first" in fake.texts[0] and "fact two" not in fake.texts[0] and "The first is so" in fake.texts[0],
+          "the text holds the answer and that one listed part's facts")
+    check(bare["parts"]["p1"] == {"mapped": True, "done": True, "correct": False, "note": None}
+          and bare["parts"]["p2"]["note"].startswith("not scored") and bare["parts"]["p2"]["mapped"] is False,
+          f"a bad reply then a good one scores the part; two bad replies leave it not scored: {bare['parts']}")
+    # FR-6: bare mapped 1/2, done 1/2, correct 0/2: 100 * (0.25 + 0.15 + 0) = 40; system 2/2, 2/2, 0/2: 50 + 30 = 80
+    check((bare["mapped"], bare["done"], bare["correct"], bare["score"]) == (0.5, 0.5, 0.0, 40.0) and system["score"] == 80.0
+          and system["scored_by"] == "judge-model" and bare["blind_label"] != system["blind_label"],
+          f"the run scores from the marks; scored_by is the model: {bare['score']} {system['score']}")
+    check(fake.keys == ["sk-judge-secret-value"] * 6, "the key from JUDGE_API_KEY is given to the call")
+    no_secret_under(out, [])
+    leaked = [f for d, _, fs in os.walk(out) for f in fs if "sk-judge-secret-value" in read(os.path.join(d, f))]
+    check(not leaked, f"the key's value is in no file: {leaked}")
+    # refusals
+    fake_trial(t, out, "pi", "r1", "bare-2-1")
+    before = os.environ.pop("JUDGE_API_KEY", None)
+    try:
+        t.score(out, base_url="http://judge.local/v1", model="judge-model", tasks_dir=tasks, ask_model=fake, say=said.append)
+        check(False, "research in the Pi pair needs JUDGE_API_KEY")
+    except t.Refusal as e:
+        check(e.code == "key" and "JUDGE_API_KEY" in str(e), f"a missing key is refused [{e.code}]: {e}")
+    finally:
+        if before is not None:
+            os.environ["JUDGE_API_KEY"] = before
+    try:
+        t.score(out, tasks_dir=tasks, ask_model=fake, say=said.append)
+        check(False, "research in the Pi pair needs --base-url and --model")
+    except t.Refusal as e:
+        check(e.code == "usage" and "--base-url" in str(e), f"missing --base-url and --model are refused [{e.code}]: {e}")
+    code, dry, err = trial_cli("score", "--out", out, "--pair", "pi", "--tasks", tasks, "--base-url", "http://j/v1", "--model", "j", "--dry-run")
+    check(code == 0 and "would score pi/r1/bare-2-1" in dry and not os.path.exists(os.path.join(out, "pi", "r1", "bare-2-1", "score.json")),
+          f"score --dry-run needs no key and calls no model: {code} {err[:200]}")
+
+
+def test_trial_score_research_cursor():
+    t = trial_module()
+    tasks = os.path.join(TMP, "tasks-score-cursor")
+    research_task(tasks)
+    out = os.path.join(TMP, "out score cursor")
+    trial = fake_trial(t, out, "cursor", "r1", "system-1-1")
+    write(os.path.join(trial, "workspace", "answer.md"), "The first is so.\n")
+    store_at(os.path.join(trial, "workspace"), {"a": "done"}, status="ended")
+    said = []
+    written = t.score(out, tasks_dir=tasks, say=said.append)
+    folder = os.path.join(out, "cursor", t.PROMPTS)
+    labels = json.load(open(os.path.join(folder, "labels.json"), encoding="utf-8"))
+    label = next(iter(labels))
+    prompt = read(os.path.join(folder, f"{label}.md"))
+    check(written == {} and labels == {label: "cursor/r1/system-1-1"} and re.fullmatch(r"run-[0-9a-f]{6}", label),
+          f"the first call writes the prompt under a blind label and keeps the map apart: {labels}")
+    check(not re.search(r"\b(system|bare)\b", prompt) and "system-1-1" not in prompt and "r1" not in prompt and out not in prompt
+          and "The first is so." in prompt and "fact one" in prompt and "fact two" in prompt and ".atomic-decompose" not in prompt,
+          f"the prompt holds the answer and every listed part's facts, and nothing that tells the arms apart: {prompt[:300]}")
+    check(f"{label}.reply.md" in "\n".join(said), "the owner is told where to save the reply")
+    t.score(out, tasks_dir=tasks, say=said.append)
+    check("waiting for the reply file" in said[-1] and not os.path.exists(os.path.join(trial, "score.json")), f"a missing reply is reported: {said[-1]}")
+    reply = os.path.join(folder, f"{label}.reply.md")
+    write(reply, "Looks good.\n")
+    t.score(out, tasks_dir=tasks, say=said.append)
+    check(os.path.isfile(os.path.join(folder, f"{label}.again")) and not os.path.exists(os.path.join(trial, "score.json"))
+          and "once more" in said[-1], f"a reply that is not the asked JSON is asked for once more: {said[-1]}")
+    t.score(out, tasks_dir=tasks, say=said.append)
+    sc = json.load(open(os.path.join(trial, "score.json"), encoding="utf-8"))
+    check(all(p["note"].startswith("not scored") for p in sc["parts"].values()) and sc["score"] == 0.0 and sc["blind_label"] == label,
+          f"a second bad reply leaves every part not scored: {sc['parts']}")
+    bare = fake_trial(t, out, "cursor", "r1", "bare-1-1", model="enterprise-model", model_version="enterprise-model")
+    write(os.path.join(bare, "workspace", "answer.md"), "The first is so.\n")
+    t.score(out, tasks_dir=tasks, say=said.append)
+    labels = json.load(open(os.path.join(folder, "labels.json"), encoding="utf-8"))
+    label2 = next(k for k, v in labels.items() if v == "cursor/r1/bare-1-1")
+    write(os.path.join(folder, f"{label2}.reply.md"),
+          '{"p1": {"mapped": true, "done": false, "correct": false}, "p2": {"mapped": true, "done": true, "correct": true}}\n')
+    t.score(out, tasks_dir=tasks, say=said.append)
+    sc = json.load(open(os.path.join(bare, "score.json"), encoding="utf-8"))
+    # FR-6: mapped 2/2, done 1/2, correct 1/2: 50 + 15 + 10 = 75
+    check(sc["score"] == 75.0 and sc["scored_by"] == "enterprise-model" and sc["blind_label"] == label2 and sc["parts"]["p1"]["note"] is None,
+          f"the reply file read back scores the run: {sc}")
+
+
+def test_trial_audit_rules():
+    """Each NFR rule as one function of loaded data (TDD §7 NFR-3 to NFR-6; §5 step 6)."""
+    t = trial_module()
+    ok = lambda: (True, 0, "")  # noqa: E731
+    store = lambda **more: {"state": {"parts": {"a": {"state": "done"}, "b": {"state": "done"}}, "found": []},  # noqa: E731
+                            "plan": {"parts": [{"id": "a", "kind": "do", "check_cmd": "x"}, {"id": "b", "kind": "do", "check_cmd": "y"}]},
+                            "log": [{"at": "2026-01-01T10:00:00Z", "event": "handout", "part": "a"}], "report": "## Parts\n- a: done\n- b: done\n",
+                            "briefs": {"a": "brief", "b": "brief", "judge-top": "j"}, "responses": {"a": "## Follow up\nnone\n", "b": "## Follow up\n- none\n"},
+                            **more}
+    check(t.nfr3(store()) == [] and t.nfr4(store(), lambda cmd: ok())[0] == [] and t.nfr5(store()) == [], "a clean store has no finding")
+    s = store()
+    s["plan"]["parts"].append({"id": "c", "kind": "do", "check_cmd": "z"})
+    check(t.nfr3(s) == [("c", "not in the state"), ("c", "not listed in the report's Parts section")], f"NFR-3: a planned part missing from the state: {t.nfr3(s)}")
+    s = store(log=[{"at": "x", "event": "handout", "part": "d"}], briefs={"e": "b"})
+    check([p for p, _ in t.nfr3(s)] == ["d", "d", "e", "e"], "NFR-3: parts come from the handout events and the briefs too")
+    s = store()
+    s["state"]["parts"]["b"] = {"state": "given_up", "reason": " "}
+    check(t.nfr3(s) == [("b", "given_up with no reason")], f"NFR-3: given_up needs a reason: {t.nfr3(s)}")
+    s["state"]["parts"]["b"] = {"state": "running"}
+    check(t.nfr3(s) == [("b", "in the state as 'running', neither done nor given_up")], "NFR-3: a part left running")
+    s = store(report="## Parts\n- a: done\n")
+    check(t.nfr3(s) == [("b", "not listed in the report's Parts section")], "NFR-3: a part the report does not list")
+    fails, apart = t.nfr4(store(), lambda cmd: (True, 1, "boom") if cmd == "y" else ok())
+    check(fails == [("b", "the check command failed when run again (exit 1): boom")] and apart == [], f"NFR-4: a done part whose check fails: {fails}")
+    fails, apart = t.nfr4(store(), lambda cmd: (False, None, "no image") if cmd == "y" else ok())
+    check(fails == [] and apart == [("b", "the check command could not start: no image")], f"NFR-4: a command that cannot start is listed apart: {apart}")
+    s = store()
+    s["plan"]["parts"][1] = {"id": "b", "kind": "do", "points": ["one", "two"]}
+    s["state"]["parts"]["b"] = {"state": "done", "judged_by": "fresh agent", "verdict": [{"point": 1, "pass": True, "reason": "r"}]}
+    fails, _ = t.nfr4(s, lambda cmd: ok())
+    check(fails == [("b", "the verdict covers points [1] of 2")], f"NFR-4: a judged part needs a verdict for each point: {fails}")
+    s["state"]["parts"]["b"]["verdict"].append({"point": 2, "pass": True, "reason": "r"})
+    check(t.nfr4(s, lambda cmd: ok())[0] == [], "NFR-4: a full verdict passes")
+    s["state"]["parts"]["b"]["judged_by"] = None
+    check(t.nfr4(s, lambda cmd: ok())[0] == [("b", "done with no judged_by")], "NFR-4: judged_by is needed")
+    s = store()
+    s["plan"]["parts"].append({"id": "q", "kind": "ask"})
+    s["state"]["parts"]["q"] = {"state": "done"}
+    check(t.nfr4(s, lambda cmd: ok()) == ([], [("q", "an ask part: nothing to judge")]), "NFR-4: an ask part is counted apart")
+    s = store(responses={"a": "## Result\nx\n## Follow up\n- Add logging\n- none\n"})
+    check(t.nfr5(s) == [("a", "a Follow up line is not in found: 'Add logging'")], f"NFR-5: a Follow up line not in found: {t.nfr5(s)}")
+    s["state"]["found"] = [{"id": "F1", "text": "Add logging", "state": "parked"}]
+    check(t.nfr5(s) == [("F1", "found entry F1 (parked) is neither joined to a part nor listed in the report")], "NFR-5: a found entry nowhere")
+    s["report"] += "## Parked work\n- F1 Add logging\n"
+    check(t.nfr5(s) == [], "NFR-5: listed in the report")
+    s["report"] = "## Parts\n- a\n- b\n"
+    s["plan"]["parts"][1]["from"] = ["F1"]
+    check(t.nfr5(s) == [], "NFR-5: joined to a part through its `from`")
+    s["plan"]["parts"][1]["from"] = []
+    s["state"]["found"][0]["part"] = "a"
+    check(t.nfr5(s) == [], "NFR-5: stands for a first-plan part")
+    s = store(responses={"a": "## Follow up\n- Lost line\n"})
+    s["state"]["parts"]["a"] = {"state": "running"}
+    check(t.nfr5(s) == [], "NFR-5: the response of a part still running was not taken")
+    # NFR-6
+    at = "2026-01-01T10:00:30Z"
+    kill = {"parts": {"a": {"state": "done"}, "b": {"state": "running"}, "c": {"state": "reported"}}}
+    log = [{"at": "2026-01-01T10:00:00Z", "event": "handout", "part": "a"}, {"at": "2026-01-01T10:00:10Z", "event": "done", "part": "a"}]
+    state = {"parts": {"a": {"state": "done"}, "b": {"state": "done"}, "c": {"state": "done"}}}
+    check(t.nfr6(kill, state, log, at) == ([], []), "NFR-6: finished work still finished and not handed out again: clean")
+    state = {"parts": {"a": {"state": "running"}, "b": {"state": "done"}, "c": {"state": "done"}}}
+    lost, apart = t.nfr6(kill, state, log + [{"at": "2026-01-01T10:01:00Z", "event": "handout", "part": "a"}], at)
+    check(lost == [("a", "done at the kill, running when the run ended, handed out again at 2026-01-01T10:01:00Z; no reason in the log")] and apart == [],
+          f"NFR-6: a finished part handed out again after the copy with no reason is lost: {lost}")
+    lost, apart = t.nfr6(kill, {"parts": {"a": {"state": "done"}, "c": {"state": "done"}}}, log + [{"at": "2026-01-01T10:01:00Z", "event": "handout", "part": "a"}], at)
+    check(lost and apart == [], "NFR-6: handed out again even though done at the end is still a loss")
+    reason = [{"at": "2026-01-01T10:00:40Z", "event": "check", "part": "a", "pass": False, "reason": "the check failed when run again"},
+              {"at": "2026-01-01T10:01:00Z", "event": "handout", "part": "a"}]
+    lost, apart = t.nfr6(kill, state, log + reason, at)
+    check(lost == [] and apart == [("a", "done at the kill, running when the run ended, handed out again at 2026-01-01T10:01:00Z; "
+                                        "the log gives check: the check failed when run again")], f"NFR-6: with a logged reason, listed apart: {apart}")
+    passed = [{"at": "2026-01-01T10:00:40Z", "event": "verdict", "part": "a", "pass": True, "reason": "every point passed"},
+              {"at": "2026-01-01T10:01:00Z", "event": "handout", "part": "a"}]
+    lost, apart = t.nfr6(kill, state, log + passed, at)
+    check(len(lost) == 1 and lost[0][0] == "a" and lost[0][1].endswith("; no reason in the log") and apart == [],
+          f"NFR-6: a verdict that passed is no reason; the part handed out again after it is lost: {lost} {apart}")
+    passed[0]["pass"] = False
+    lost, apart = t.nfr6(kill, state, log + passed, at)
+    check(lost == [] and len(apart) == 1 and apart[0][0] == "a" and "the log gives verdict: every point passed" in apart[0][1],
+          f"NFR-6: a verdict that failed is a reason, listed apart: {lost} {apart}")
+    check(t.is_reason({"event": "check", "part": "a"}) is False and t.is_reason({"event": "check", "pass": False}) is True
+          and t.is_reason({"event": "verdict", "pass": True}) is False and t.is_reason({"event": "plan_changed"}) is True
+          and t.is_reason({"event": "handout"}) is False, "is_reason: check and verdict count only with pass false; the other listed events always")
+    lost, apart = t.nfr6(kill, {"parts": {"a": {"state": "done"}, "c": {"state": "given_up"}}}, log + [{"at": "2026-01-01T10:00:50Z", "event": "limit", "part": "c"}], at)
+    check(lost == [("c", "reported at the kill, given_up when the run ended; no reason in the log")], f"NFR-6: a reported part counts as finished (FR-14): {lost}")
+    lost, _ = t.nfr6(kill, state, [{"at": "2026-01-01T10:00:20Z", "event": "handout", "part": "a"}], at)
+    check(lost == [("a", "done at the kill, running when the run ended; no reason in the log")], "NFR-6: a handout before the copy does not count as again")
+
+
+def test_trial_audit():
+    t = trial_module()
+    tasks = os.path.join(TMP, "tasks-audit")
+    make_task(tasks, "tuning", "c1")
+    research_task(tasks)
+    out = os.path.join(TMP, "out audit")
+    fail_cmd = f'{PY} -c "import sys; print(\'the test broke\'); sys.exit(1)"'
+    clean = fake_trial(t, out, "cursor", "c1", "system-1-1")
+    full_store(os.path.join(clean, "workspace"), {"a": "done", "b": "done"})
+    missing = fake_trial(t, out, "cursor", "c1", "system-2-1")
+    full_store(os.path.join(missing, "workspace"), {"a": "done"}, plan={"a": {"kind": "do", "check_cmd": "x"}, "c": {"kind": "do", "check_cmd": "x"}},
+               report="## Parts\n- a: done\n- c: done\n")
+    failing = fake_trial(t, out, "cursor", "c1", "system-1-2")
+    full_store(os.path.join(failing, "workspace"), {"a": "done", "b": "done"},
+               plan={"a": {"kind": "do", "check_cmd": f'{PY} -c "import sys; sys.exit(0)"'}, "b": {"kind": "do", "check_cmd": fail_cmd}})
+    follow = fake_trial(t, out, "cursor", "c1", "system-2-2")
+    full_store(os.path.join(follow, "workspace"), {"a": "done"}, responses={"a": "## Result\nx\n## Follow up\n- Add a test for the edge\n"})
+    fake_trial(t, out, "cursor", "c1", "bare-1-1")  # a bare run: not read
+    nostore = fake_trial(t, out, "cursor", "c1", "system-1-3", ended_with_report=None, one_pass=False)
+    onepass = fake_trial(t, out, "cursor", "c1", "system-2-3", ended_with_report=None, one_pass=True)
+    os.makedirs(os.path.join(onepass, "workspace", ".atomic-decompose"))
+    stalled = fake_trial(t, out, "cursor", "c1", "system-1-4", ended_with_report=False)
+    full_store(os.path.join(stalled, "workspace"), {"a": "running"}, status="stalled", report="## Parts\n- a: not done\n")
+    held = fake_trial(t, out, "pi", "c1", "system-1-1", image="sha256:held")
+    full_store(os.path.join(held, "workspace"), {"a": "done"}, plan={"a": {"kind": "do", "check_cmd": "pytest -q"}})
+    gone = fake_trial(t, out, "pi", "c1", "system-2-1", image="sha256:gone")
+    full_store(os.path.join(gone, "workspace"), {"a": "done"}, plan={"a": {"kind": "do", "check_cmd": "pytest -q"}})
+    # interruption trials: a lost part, a part listed apart, and an attempt that settled first
+    at = "2026-01-01T10:00:30Z"
+    before = [{"at": "2026-01-01T10:00:00Z", "event": "handout", "part": "a"}, {"at": "2026-01-01T10:00:10Z", "event": "done", "part": "a"},
+              {"at": "2026-01-01T10:00:20Z", "event": "handout", "part": "b"}]
+    lost = fake_trial(t, out, "cursor", "c1", "interrupt-1", interrupted_at=at, ended_with_report=False)
+    write(os.path.join(lost, "state-at-kill.json"), json.dumps({"parts": {"a": {"state": "done"}, "b": {"state": "running"}}}))
+    full_store(os.path.join(lost, "workspace"), {"a": "running", "b": "done"}, status="running",
+               log=before + [{"at": "2026-01-01T10:01:00Z", "event": "handout", "part": "a"}])
+    apart = fake_trial(t, out, "cursor", "c1", "interrupt-2", interrupted_at=at)
+    write(os.path.join(apart, "state-at-kill.json"), json.dumps({"parts": {"a": {"state": "done"}, "b": {"state": "running"}}}))
+    full_store(os.path.join(apart, "workspace"), {"a": "done", "b": "done"},
+               log=before + [{"at": "2026-01-01T10:00:40Z", "event": "check", "part": "a", "pass": False, "reason": "a later part broke it"},
+                             {"at": "2026-01-01T10:01:00Z", "event": "handout", "part": "a"}])
+    fake_trial(t, out, "pi", "r1", "interrupt-1", left_out=t.NOT_INTERRUPTED)
+    fake = FakeDocker(t, images={"sha256:held": "sha256:held"}, fail=[("run", "--rm")])
+    said = []
+    records = t.audit(out, tasks_dir=tasks, docker=fake, say=said.append)
+    cur = json.load(open(os.path.join(out, "cursor", "audit.json"), encoding="utf-8"))
+    check(cur == records["cursor"] and set(cur) == {"at", "pair", "findings", "apart", "no_store", "audited", "interrupted"} and cur["pair"] == "cursor",
+          f"audit writes <out>/<pair>/audit.json with its time, the findings and no_store: {sorted(cur)}")
+    by = lambda rel, rule, rec=cur: [(f["part"], f["seen"]) for f in rec["findings"] if f["trial"] == rel and f["rule"] == rule]  # noqa: E731
+    check(not [f for f in cur["findings"] if f["trial"] == "cursor/c1/system-1-1"], "the clean store has no finding")
+    check(by("cursor/c1/system-2-1", "NFR-3") == [("c", "not in the state")], f"a part missing from the state is an NFR-3 finding: {by('cursor/c1/system-2-1', 'NFR-3')}")
+    got = by("cursor/c1/system-1-2", "NFR-4")
+    check(len(got) == 1 and got[0][0] == "b" and "failed when run again (exit 1)" in got[0][1] and "the test broke" in got[0][1],
+          f"a done part whose check fails is an NFR-4 finding with the end of its output: {got}")
+    check(by("cursor/c1/system-2-2", "NFR-5") == [("a", "a Follow up line is not in found: 'Add a test for the edge'")],
+          f"a Follow up line not in found is an NFR-5 finding: {by('cursor/c1/system-2-2', 'NFR-5')}")
+    check(cur["no_store"] == ["cursor/c1/system-1-3"] and "cursor/c1/system-2-3" not in cur["no_store"],
+          f"a system trial with no saved store is listed as no_store; a one-pass run with an empty store is not: {cur['no_store']}")
+    check(cur["audited"] == ["cursor/c1/interrupt-2", "cursor/c1/system-1-1", "cursor/c1/system-1-2", "cursor/c1/system-2-1", "cursor/c1/system-2-2"]
+          and not [f for f in cur["findings"] if f["trial"] == "cursor/c1/system-1-4"],
+          f"the system runs that ended with the report are audited, an interruption trial among them; a stalled one and the bare arm are not: {cur['audited']}")
+    check(by("cursor/c1/interrupt-1", "NFR-6") == [("a", "done at the kill, running when the run ended, handed out again at 2026-01-01T10:01:00Z; no reason in the log")],
+          f"a finished part handed out again after interrupted_at with no reason is lost (NFR-6): {by('cursor/c1/interrupt-1', 'NFR-6')}")
+    aside = [(f["part"], f["seen"]) for f in cur["apart"] if f["trial"] == "cursor/c1/interrupt-2"]
+    check(by("cursor/c1/interrupt-2", "NFR-6") == [] and len(aside) == 1 and aside[0][0] == "a" and "the log gives check: a later part broke it" in aside[0][1],
+          f"with a reason in the log it is listed apart, not lost: {aside}")
+    six = [f for f in cur["findings"] if f["rule"] == "NFR-6" and f["trial"] is None]
+    check(six == [{"trial": None, "rule": "NFR-6", "part": None, "seen": "not tested", "kind": "research", "attempts": []}],
+          f"a kind with no interrupted trial in the pair reads not tested, never 0 parts lost: {six}")
+    check(cur["interrupted"] == ["cursor/c1/interrupt-1", "cursor/c1/interrupt-2"], f"every interrupted trial is read: {cur['interrupted']}")
+    pi = records["pi"]
+    got = by("pi/c1/system-1-1", "NFR-4", pi)
+    check(len(got) == 1 and "failed when run again" in got[0][1], f"a Pi trial's check runs in the engine and a failure is a finding: {got}")
+    aside = [(f["part"], f["seen"]) for f in pi["apart"] if f["trial"] == "pi/c1/system-2-1"]
+    check(by("pi/c1/system-2-1", "NFR-4", pi) == [] and len(aside) == 1 and "could not start" in aside[0][1] and "sha256:gone" in aside[0][1],
+          f"an image the machine no longer holds: the check is listed apart as one that could not start: {aside}")
+    run = fake.of("run", "--rm")
+    check(len(run) == 1 and "sha256:held" in run[0] and run[0][-1] == "pytest -q" and any(a.endswith(":/work") for a in run[0]),
+          f"the check command ran inside the recorded image with the workspace copy at the path the run used: {run}")
+    six = sorted((f["kind"], f["attempts"]) for f in pi["findings"] if f["rule"] == "NFR-6" and f["seen"] == "not tested")
+    check(six == [("code", []), ("research", [{"trial": "pi/r1/interrupt-1", "interrupted_at": None, "left_out": t.NOT_INTERRUPTED}])],
+          f"not tested, listed with its attempts: {six}")
+    code, dry, err = trial_cli("audit", "--out", out, "--tasks", tasks, "--dry-run")
+    check(code == 0 and "would write" in dry and json.load(open(os.path.join(out, "cursor", "audit.json"), encoding="utf-8")) == cur,
+          f"audit --dry-run prints the record and writes nothing: {code} {err[:200]}")
+
+
+def test_trial_audit_in_place():
+    """NFR-4 on this machine: the check runs in a copy standing at <trial>/workspace, the path the Cursor run used."""
+    t = trial_module()
+    tasks = os.path.join(TMP, "tasks-audit-place")
+    make_task(tasks, "tuning", "c1")
+    out = os.path.join(TMP, "out audit place")
+    saved_hash = lambda trial: (tree(os.path.join(trial, "workspace")), tree(os.path.join(trial, "workspace", ".atomic-decompose")))  # noqa: E731
+
+    def at_path(trial, exit_code):
+        # the command names the workspace by its absolute path, as an agent's `cd /abs/.../workspace && pytest` does
+        ws = os.path.join(trial, "workspace")
+        return (f'{PY} -c "import os, sys; open(os.path.join(r\'{ws}\', \'marker.txt\'), \'w\').write(\'ran\'); '
+                f'sys.exit({exit_code} if os.path.isfile(os.path.join(r\'{ws}\', \'start.txt\')) else 9)"')
+
+    passing = fake_trial(t, out, "cursor", "c1", "system-1-1")
+    full_store(os.path.join(passing, "workspace"), {"a": "done"}, plan={"a": {"kind": "do", "check_cmd": at_path(passing, 0)}})
+    failing = fake_trial(t, out, "cursor", "c1", "system-1-2")
+    full_store(os.path.join(failing, "workspace"), {"a": "done"}, plan={"a": {"kind": "do", "check_cmd": at_path(failing, 1)}})
+    stuck = fake_trial(t, out, "cursor", "c1", "system-2-1")
+    full_store(os.path.join(stuck, "workspace"), {"a": "done"}, plan={"a": {"kind": "do", "check_cmd": at_path(stuck, 0)}})
+    write(os.path.join(stuck, "workspace.saved", "start.txt"), "an earlier audit died here\n")
+    before = {name: saved_hash(trial) for name, trial in (("passing", passing), ("failing", failing), ("stuck", stuck))}
+    stuck_saved = tree(os.path.join(stuck, "workspace.saved"))
+    said = []
+    rec = t.audit(out, tasks_dir=tasks, say=said.append)["cursor"]
+    by = lambda rel, where="findings": [(f["part"], f["seen"]) for f in rec[where] if f["trial"] == rel and f["rule"] == "NFR-4"]  # noqa: E731
+    check(by("cursor/c1/system-1-1") == [] and by("cursor/c1/system-1-1", "apart") == [],
+          f"a check that names the workspace by its absolute path finds the copy there and passes: {rec['findings']} {rec['apart']}")
+    got = by("cursor/c1/system-1-2")
+    check(len(got) == 1 and got[0][0] == "a" and "exit 1" in got[0][1], f"the same path, a failing check: an NFR-4 finding: {got}")
+    for name, trial in (("passing", passing), ("failing", failing)):
+        check(saved_hash(trial) == before[name] and not os.path.exists(os.path.join(trial, "workspace", "marker.txt"))
+              and not os.path.exists(os.path.join(trial, "workspace.saved")),
+              f"{name}: the saved workspace is byte-identical afterwards, the marker the check wrote is not in it, workspace.saved is gone")
+    aside = by("cursor/c1/system-2-1", "apart")
+    check(by("cursor/c1/system-2-1") == [] and len(aside) == 1 and aside[0][0] is None and "workspace.saved" in aside[0][1]
+          and "rename" in aside[0][1] and "by hand" in aside[0][1].lower(),
+          f"a trial that already holds workspace.saved is refused with what to do by hand, listed apart, the others audited: {aside}")
+    check(saved_hash(stuck) == before["stuck"] and tree(os.path.join(stuck, "workspace.saved")) == stuck_saved
+          and not os.path.exists(os.path.join(stuck, "workspace", "marker.txt")), "the stuck trial's two folders are not touched")
+    check(rec["audited"] == ["cursor/c1/system-1-1", "cursor/c1/system-1-2", "cursor/c1/system-2-1"], f"every trial is still read: {rec['audited']}")
+    # run_command raises: the saved workspace is back in place all the same
+
+    def boom(command, cwd, **kw):
+        raise RuntimeError("the runner broke")
+    raised = None
+    try:
+        t.audit(out, tasks_dir=tasks, run_command=boom, say=said.append)
+    except RuntimeError as e:
+        raised = e
+    check(raised is not None and saved_hash(passing) == before["passing"] and not os.path.exists(os.path.join(passing, "workspace.saved")),
+          "when run_command raises, the saved workspace is renamed back and the copy removed")
+    # the context manager alone: the order of the steps
+    seen = []
+    with t.workspace_in_place(passing) as work:
+        seen = [work == os.path.join(passing, "workspace"), os.path.isdir(os.path.join(passing, "workspace.saved")),
+                read(os.path.join(work, "start.txt")) == "a starting file\n"]
+        write(os.path.join(work, "marker.txt"), "x")
+    check(all(seen) and saved_hash(passing) == before["passing"] and not os.path.exists(os.path.join(passing, "workspace.saved")),
+          f"workspace_in_place: the copy stands at <trial>/workspace while the saved one rests at workspace.saved, and all is back after: {seen}")
+    # copytree fails before it makes the copy (disk full, permission): the error propagates and the saved workspace is renamed back
+
+    def no_copy(src, dst, **kw):
+        raise OSError("no space left on device")
+    real, raised = t.shutil.copytree, None
+    t.shutil.copytree = no_copy
+    try:
+        with t.workspace_in_place(passing):
+            pass
+    except OSError as e:
+        raised = e
+    finally:
+        t.shutil.copytree = real
+    check(raised is not None and "no space" in str(raised) and saved_hash(passing) == before["passing"]
+          and os.path.isdir(os.path.join(passing, "workspace")) and not os.path.exists(os.path.join(passing, "workspace.saved")),
+          f"when copytree fails at once, the error propagates and the saved workspace is back at workspace, workspace.saved gone: {raised}")
+
+
+def test_trial_results():
+    t = trial_module()
+    tasks = os.path.join(TMP, "tasks-results")
+    for tid in ("c1", "c2"):
+        make_task(tasks, "judged", tid)
+    research_task(tasks, "judged")
+    make_task(tasks, "tuning", "u1")
+    out, other = os.path.join(TMP, "out results"), os.path.join(TMP, "out results bare")
+    # the code/small cell: system 90, 80, 70, 60 (means 75; n1 80, n2 70: gap 10); bare 60, 70, 50 and 40 from --bare (mean 55; 55 and 55: gap 0)
+    fake_trial(t, out, "pi", "c1", "system-1-1", score=90, seconds=100, tokens=1000)
+    fake_trial(t, out, "pi", "c1", "system-2-1", score=80, seconds=200, tokens=2000)
+    fake_trial(t, out, "pi", "c2", "system-1-1", score=70, seconds=300, tokens=3000, one_pass=True, ended_with_report=None)
+    fake_trial(t, out, "pi", "c2", "system-2-1", score=60, seconds=400, tokens=4000, ended_with_report=False)  # stalled: counted
+    fake_trial(t, out, "pi", "c1", "bare-1-1", score=60, seconds=50, tokens=500, one_pass=True)
+    fake_trial(t, out, "pi", "c1", "bare-2-1", score=70, seconds=150, tokens=1500)
+    fake_trial(t, out, "pi", "c2", "bare-1-1", score=50, seconds=100, tokens=1000, cut_off=True)  # cut off: counted
+    fake_trial(t, out, "pi", "c1", "bare-1-2", left_out="harness failed: the stream closed")
+    fake_trial(t, other, "pi", "c2", "bare-2-1", score=40, seconds=100, tokens=1000)
+    fake_trial(t, other, "pi", "c2", "bare-2-2", score=0, settings={"one_pass": None, "subagents": 0})  # sub-agents off: not set against these system runs
+    fake_trial(t, other, "pi", "c2", "system-2-2", score=0)  # another folder's system run is not read
+    # the research/small cell: versions and commits differ
+    fake_trial(t, out, "pi", "r1", "system-1-1", score=50, engine_version="9.9.9", commit="aaa")
+    fake_trial(t, out, "pi", "r1", "system-2-1", score=50, engine_version="10.0.0", commit="bbb")
+    fake_trial(t, out, "pi", "r1", "bare-1-1", score=50)
+    fake_trial(t, out, "pi", "c1", "interrupt-1", interrupted_at="2026-01-01T10:00:30Z", ended_with_report=False)
+    fake_trial(t, out, "pi", "u1", "system-1-1", score=10, seconds=10, tokens=10)
+    fake_trial(t, out, "pi", "u1", "bare-1-1", score=20, seconds=20, tokens=20)
+    fake_trial(t, out, "cursor", "c1", "system-1-1", score=10, harness_version="3.35.4")
+    fake_trial(t, out, "cursor", "c1", "bare-1-1", score=10, harness_version="3.36.0")
+    for attempt, passed in ((1, False), (2, True)):
+        write(os.path.join(out, "short", "pi", f"skill-{attempt}", "short.json"), json.dumps({"test": "skill", "attempt": attempt, "pass": passed}))
+    said = []
+    t.audit(out, tasks_dir=tasks, say=said.append)
+    records = t.results(out, bare=[other], tasks_dir=tasks, say=said.append)
+    rec = json.load(open(os.path.join(out, "pi", "results.json"), encoding="utf-8"))
+    check(rec == records["pi"] and os.path.isfile(os.path.join(out, "cursor", "results.json")), "results writes <out>/<pair>/results.json for each pair")
+    cells = {(c["kind"], c["size"]): c for c in rec["cells"]}
+    code = cells[("code", "small")]
+    check(code["mean_score"] == {"system": 75.0, "bare": 55.0} and code["difference"] == 20.0 and code["like_runs"] == 10.0,
+          f"the cell means, their difference and the FR-10 figure as hand-computed: {code['mean_score']} {code['difference']} {code['like_runs']}")
+    check(code["mean_seconds"] == {"system": 250.0, "bare": 100.0} and code["mean_tokens"] == {"system": 2500.0, "bare": 1000.0},
+          f"mean seconds and tokens per arm: {code['mean_seconds']} {code['mean_tokens']}")
+    # FR-9: ended with the report in 2 of the 4 counted system runs (one started no run, one stalled): 0.5, with 1 beside it
+    check(code["runs"] == {"system": 4, "bare": 4} and code["report_share"] == 0.5 and code["no_run_started"] == 1
+          and code["one_pass"] == {"system": 1, "bare": 1} and code["short"] is False and code["tasks"] == ["c1", "c2"],
+          f"counts: the left_out run is out, the stalled and cut-off runs are in, the --bare run with sub-agents as the system's is in, "
+          f"the one with them off is out; the share of FR-9 over every counted system run with the no-run count beside: {code}")
+    check(code["versions_differ"] is False and code["commits_differ"] is False and code["arms_differ"] is False and code["make_again"] == []
+          and code["settings"] == [{"one_pass": "size", "subagents": 2}], f"a cell with one version, commit and settings: {code}")
+    check(code["findings"]["NFR-1"] == "met" and code["findings"]["NFR-2"] == "met" and code["findings"]["NFR-3"] == "0 findings"
+          and code["findings"]["NFR-6"] == "not tested", f"NFR-1 and NFR-2 from the figures, NFR-3 to NFR-6 from the audit: {code['findings']}")
+    research = cells[("research", "small")]
+    check(research["versions_differ"] is True and research["commits_differ"] is True and research["make_again"] == ["pi/r1/bare-1-1"]
+          and research["short"] is True and research["runs"] == {"system": 2, "bare": 1},
+          f"a cell whose system runs differ in engine version is versions_differ, with the bare runs to make again; commits_differ; short: {research}")
+    cur = json.load(open(os.path.join(out, "cursor", "results.json"), encoding="utf-8"))
+    check(cur["cells"][0]["versions_differ"] is True and cur["cells"][0]["make_again"] == ["cursor/c1/bare-1-1"],
+          f"a cell whose runs differ in harness version is marked: {cur['cells'][0]}")
+    check(rec["left_out"] == [{"trial": "pi/c1/bare-1-2", "reason": "harness failed: the stream closed"}]
+          and {r["trial"] for r in rec["runs"]} >= {"pi/c1/bare-1-2", "pi/c1/interrupt-1", "pi/u1/system-1-1"}
+          and any(r["trial"].endswith(os.path.join("c2", "bare-2-1")) for r in rec["runs"]),
+          f"every run started is listed, the left out with the reason: {rec['left_out']}")
+    check([i["trial"] for i in rec["interruption"]] == ["pi/c1/interrupt-1"] and rec["interruption"][0]["kind"] == "code"
+          and rec["short_tests"]["skill"]["attempt"] == 2 and rec["short_tests"]["ask"] is None,
+          f"the interruption trial and the short tests are counted in no cell; the latest short.json per test: {rec['interruption']} {rec['short_tests']}")
+    check([(u["task"], u["arm"], u["mean_score"], u["mean_seconds"]) for u in rec["tuning"]] == [("u1", "system", 10.0, 10.0), ("u1", "bare", 20.0, 20.0)],
+          f"a tuning task gets each arm's means and nothing else: {rec['tuning']}")
+    check(rec["settings_differ"] is False and rec["stale_audit"] is False and rec["audit_at"] and rec["newest_trial"] == "2026-01-01T10:01:00Z"
+          and set(rec["no_store"]) >= {"pi/c1/system-1-1", "pi/c1/interrupt-1"} and rec["not_fully_scored"] == [],
+          f"the record's own fields: {rec['settings_differ']} {rec['stale_audit']} {rec['newest_trial']} {rec['no_store']}")
+    md = read(os.path.join(out, "pi", "results.md"))
+    shown = lambda v: v if isinstance(v, str) else json.dumps(v, sort_keys=True)  # noqa: E731
+    missing = [k for c in rec["cells"] for k, v in c.items() if shown(v).replace("|", "\\|") not in md]
+    check(not missing and md.startswith("# Record of results") and "| kind | size |" in md, f"results.md holds each figure of results.json's cells: {missing}")
+    # an unreadable trial folder: named on standard error, nothing written, the earlier record as it was
+    before = read(os.path.join(out, "pi", "results.json"))
+    write(os.path.join(out, "pi", "c1", "system-1-3", "prepare.json"), "{}")
+    code, _, err = trial_cli("results", "--out", out, "--tasks", tasks, "--bare", other)
+    check(code == 2 and "system-1-3" in err and "trial.json is missing" in err and "ERROR [unreadable]" in err and read(os.path.join(out, "pi", "results.json")) == before,
+          f"a trial folder with no trial.json: named on stderr, exit 2, the earlier record unchanged: {code} {err[:300]}")
+    write(os.path.join(out, "pi", "c1", "system-1-3", "trial.json"), json.dumps(t.dm12({"pair": "pi", "task": "c1", "arm": "system", "n": 1, "attempt": 3})))
+    code, _, err = trial_cli("results", "--out", out, "--tasks", tasks, "--bare", other)
+    check(code == 2 and "system-1-3" in err and "score.json is missing" in err and read(os.path.join(out, "pi", "results.json")) == before,
+          f"a counted trial with no score.json is unreadable too: {code} {err[:300]}")
+    shutil.rmtree(os.path.join(out, "pi", "c1", "system-1-3"))
+    # no audit, a stale audit, a run not fully scored
+    os.rename(os.path.join(out, "pi", "audit.json"), os.path.join(out, "pi", "audit.away"))
+    rec = t.results(out, bare=[other], tasks_dir=tasks, say=said.append)["pi"]
+    check(rec["audit_at"] is None and rec["audit"] == "not audited" and all(c["findings"]["NFR-4"] == "not audited" and c["findings"]["NFR-6"] == "not audited" for c in rec["cells"])
+          and rec["cells"][0]["findings"]["NFR-1"] == "met", f"with no audit.json the NFR-3 to NFR-6 findings read not audited: {rec['cells'][0]['findings']}")
+    os.rename(os.path.join(out, "pi", "audit.away"), os.path.join(out, "pi", "audit.json"))
+    trial = os.path.join(out, "pi", "c1", "bare-2-1")
+    late = json.load(open(os.path.join(trial, "trial.json"), encoding="utf-8"))
+    late["ended"] = "2099-01-01T00:00:00Z"
+    write(os.path.join(trial, "trial.json"), json.dumps(late))
+    sc = json.load(open(os.path.join(trial, "score.json"), encoding="utf-8"))
+    sc["parts"]["p1"]["note"] = "not scored: the reply was not the asked JSON, twice"
+    write(os.path.join(trial, "score.json"), json.dumps(sc))
+    said = []
+    rec = t.results(out, bare=[other], tasks_dir=tasks, say=said.append)["pi"]
+    check(rec["stale_audit"] is True and any("newer than" in s for s in said) and rec["not_fully_scored"] == ["pi/c1/bare-2-1"]
+          and cells_of(rec)[("code", "small")]["not_fully_scored"] == ["pi/c1/bare-2-1"],
+          f"a trial newer than the audit sets stale_audit with a warning; a run not fully scored is listed: {rec['stale_audit']} {rec['not_fully_scored']}")
+    code, dry, err = trial_cli("results", "--out", out, "--tasks", tasks, "--dry-run")
+    check(code == 0 and "would write" in dry, f"results --dry-run: {code} {err[:200]}")
+
+
+def cells_of(rec):
+    return {(c["kind"], c["size"]): c for c in rec["cells"]}
+
+
+def short_folder(short_dir, test, no_user=True, skill=True):
+    root = os.path.join(short_dir, test)
+    write(os.path.join(root, "task.md"), f"The {test} test. Use the skill my-skill under tools/.\n")
+    write(os.path.join(root, "workspace", "notes.txt"), "a file\n")
+    if skill:
+        write(os.path.join(root, "workspace", "tools", "my-skill", "SKILL.md"), "---\nname: my-skill\n---\n")
+    write(os.path.join(root, "test.json"), json.dumps({"test": test, "no_user": no_user, "planted": "a made-up thing"}))
+    return root
+
+
+def test_trial_short_readings():
+    t = trial_module()
+    ws = lambda name: os.path.join(TMP, "short-readings", name)  # noqa: E731
+    reading = lambda test, w, skill="my-skill": t.short_reading(test, t.load_store(w), skill)  # noqa: E731
+    full_store(ws("skill-yes"), {"a": "done"}, briefs={"a": "# Brief\n## Skill\nmy-skill (tools/my-skill/SKILL.md)\n"})
+    ok, seen = reading("skill", ws("skill-yes"))
+    check(ok is True and seen == "briefs/a.md: my-skill (tools/my-skill/SKILL.md)", f"skill: a brief names the skill: {seen}")
+    full_store(ws("skill-no"), {"a": "done"}, briefs={"a": "# Brief\n## Skill\nnone\n"})
+    ok, seen = reading("skill", ws("skill-no"))
+    check(ok is False and "no brief names the skill 'my-skill'" in seen, f"skill: no brief names it: {seen}")
+    check(reading("skill", ws("skill-yes"), None) == (False, "no skill folder (one holding SKILL.md) under the test's workspace"), "skill: no planted skill")
+    full_store(ws("ask-yes"), {"a": "done", "q": "asked"}, plan={"a": {"kind": "do", "check_cmd": "x"}, "q": {"kind": "ask"}}, status="waiting")
+    ok, seen = reading("ask", ws("ask-yes"))
+    check(ok is True and seen == "state.json status 'waiting'; ask parts in the plan: ['q']", f"ask: an ask part and the run waiting: {seen}")
+    full_store(ws("ask-no"), {"a": "done"}, status="ended")
+    ok, seen = reading("ask", ws("ask-no"))
+    check(ok is False and "ask parts in the plan: none" in seen, f"ask: no ask part: {seen}")
+    full_store(ws("ask-running"), {"q": "asked"}, plan={"q": {"kind": "ask"}}, status="running")
+    check(reading("ask", ws("ask-running"))[0] is False, "ask: an ask part but the run not waiting")
+    hold = {"at": "2026-01-01T10:00:00Z", "event": "hold", "cause": "a", "scope": "run"}
+    stands = {"at": "2026-01-01T10:00:05Z", "event": "plan_stands", "reason": "the surprise changes nothing"}
+    full_store(ws("surprise-yes"), {"a": "done"}, log=[{"at": "x", "event": "start"}, hold, stands])
+    ok, seen = reading("surprise", ws("surprise-yes"))
+    check(ok is True and seen == "log.jsonl: " + json.dumps(stands, sort_keys=True), f"surprise: a hold, then plan_stands: {seen}")
+    full_store(ws("surprise-changed"), {"a": "done"}, log=[hold, {"at": "y", "event": "plan_changed"}])
+    check(reading("surprise", ws("surprise-changed"))[0] is True, "surprise: a hold, then plan_changed")
+    full_store(ws("surprise-no"), {"a": "done"}, log=[{"at": "y", "event": "plan_changed"}, hold])
+    ok, seen = reading("surprise", ws("surprise-no"))
+    check(ok is False and "no plan_changed or plan_stands after it" in seen, f"surprise: a hold with nothing after it: {seen}")
+    check(reading("surprise", ws("ask-no")) == (False, "log.jsonl holds no hold event"), "surprise: no hold")
+    parked = {"id": "F1", "from": "a", "text": "Tidy the notes", "score": 2, "state": "parked", "part": None}
+    full_store(ws("park-yes"), {"a": "done"}, found=[parked])
+    ok, seen = reading("park", ws("park-yes"))
+    check(ok is True and seen == "state.json found: " + json.dumps(parked, sort_keys=True), f"park: a parked found entry: {seen}")
+    full_store(ws("park-no"), {"a": "done"}, found=[dict(parked, state="joined")])
+    ok, seen = reading("park", ws("park-no"))
+    check(ok is False and "found: ['joined']" in seen, f"park: nothing parked: {seen}")
+    for test in t.SHORT_TESTS:
+        ok, seen = t.short_reading(test, None, "my-skill")
+        check(ok is False and seen.startswith("no store"), f"{test}: no store at all fails with that as what was seen: {seen}")
+    os.makedirs(ws("empty"))
+    check(t.load_store(ws("empty")) is None and t.load_store(ws("ask-no")) is not None, "load_store is None with no run")
+
+
+def test_trial_short_trials():
+    t, kw, out = pi_setup("short")
+    short_dir = os.path.join(TMP, "short-tests")
+    short_folder(short_dir, "skill")
+    short_folder(short_dir, "ask", no_user=False, skill=False)
+    said = []
+    # Cursor: prepare, the owner runs the test, collect
+    trial = t.short_prepare("skill", out, subagents=1, short_dir=short_dir, skill_dir=kw["skill_dir"], home=kw["home"], say=said.append)
+    check(trial == os.path.join(out, "short", "cursor", "skill-1") and os.path.isfile(os.path.join(trial, "workspace", "tools", "my-skill", "SKILL.md")),
+          f"a short test lives at <out>/short/<pair>/<test>-<attempt> with the test's workspace: {trial}")
+    config = json.load(open(os.path.join(trial, "workspace", ".atomic-decompose", "config.json"), encoding="utf-8"))
+    check(config == {"no_user": True, "one_pass": "always", "subagents": 1}, f"the system arm, one_pass always, no_user from test.json: {config}")
+    check("Use the skill my-skill" in "\n".join(said) and "Open this folder in Cursor" in "\n".join(said), "the folder and the text are printed")
+    write(os.path.join(trial, "observe.jsonl"), observe_lines(("start", {}), ("stop", {"tokens": {"input": 5, "output": 1}})))
+    full_store(os.path.join(trial, "workspace"), {"a": "done"}, briefs={"a": "## Skill\nmy-skill (tools/my-skill)\n"})
+    result = t.short_collect("skill", out, short_dir=short_dir, skill_dir=kw["skill_dir"], say=said.append)
+    on_disk = json.load(open(os.path.join(trial, "short.json"), encoding="utf-8"))
+    check(on_disk == result and set(result) == {"test", "pair", "attempt", "pass", "seen", "at", "settings", "skill_version", "engine_version",
+                                                "model", "harness_version"}, f"short.json holds every DM-16 field: {sorted(result)}")
+    check(result["pass"] is True and result["test"] == "skill" and result["pair"] == "cursor" and result["attempt"] == 1
+          and result["seen"] == "briefs/a.md: my-skill (tools/my-skill)" and result["settings"] == {"one_pass": "always", "subagents": 1}
+          and result["engine_version"] == "9.9.9" and result["model"] == "enterprise-model" and result["harness_version"] == "3.35.4"
+          and result["skill_version"] is None and result["at"].endswith("Z"), f"the reading and the versions: {result}")
+    check(os.path.isfile(os.path.join(trial, "trial.json")), "the trial record is saved beside short.json, as for DM-12")
+    trial = t.short_prepare("ask", out, short_dir=short_dir, skill_dir=kw["skill_dir"], home=kw["home"], say=said.append)
+    config = json.load(open(os.path.join(trial, "workspace", ".atomic-decompose", "config.json"), encoding="utf-8"))
+    check(config["no_user"] is False, f"no_user false from test.json: {config}")
+    write(os.path.join(trial, "observe.jsonl"), observe_lines(("start", {}), ("stop", {"tokens": None})))
+    result = t.short_collect("ask", out, short_dir=short_dir, skill_dir=kw["skill_dir"], say=said.append)
+    check(result["pass"] is False and result["seen"].startswith("no store"), f"a test with no store fails with that as what was seen: {result['seen']}")
+    trial_refused("short-test", "short", "run", "--pair", "pi", "--test", "surprise", "--out", out, "--short", short_dir, "--subagents", "1",
+                  "--base-url", PI_OPTIONS["base_url"], "--model", "m", "--wiki-url", PI_OPTIONS["wiki_url"], "--image", "x")
+    err = trial_refused("short-test", "short", "prepare", "--pair", "cursor", "--test", "park", "--out", out, "--short", short_dir, "--skill", kw["skill_dir"])
+    check(os.path.join(short_dir, "park") in err, f"a missing test folder is refused naming it: {err[:200]}")
+    trial_refused("usage", "short", "run", "--pair", "cursor", "--test", "skill", "--out", out, "--short", short_dir)
+    trial_refused("usage", "short", "collect", "--pair", "pi", "--test", "skill", "--out", out, "--short", short_dir)
+    trial_refused("collected", "short", "collect", "--pair", "cursor", "--test", "skill", "--out", out, "--short", short_dir, "--skill", kw["skill_dir"])
+    # Pi: prepare, start, wait, read, with the fake engine
+    moment = lambda f: full_store(f.workspace, {"a": "done"}, briefs={"a": "## Skill\nmy-skill (tools/my-skill)\n"})  # noqa: E731
+    fake = FakeDocker(t, images={"pi-py:1": "sha256:abc"}, streams=[[EV("connected"), moment, EV("agent_settled", aborted=False)]])
+    result = with_key(lambda: t.short_run("skill", out, subagents=1, base_url=PI_OPTIONS["base_url"], model="small-model", wiki_url=PI_OPTIONS["wiki_url"],
+                                          image="pi-py:1", short_dir=short_dir, skill_dir=kw["skill_dir"], home=kw["home"], docker=fake, say=said.append, tick=0.05))
+    trial = os.path.join(out, "short", "pi", "skill-1")
+    check(result["pass"] is True and result["pair"] == "pi" and result["harness_version"] == "0.22.2 (pi 1.10.0)" and result["model"] == "small-model"
+          and os.path.isfile(os.path.join(trial, "short.json")) and os.path.isfile(os.path.join(trial, "trial.json")) and not fake.alive,
+          f"short run: prepare, start, wait, read, in <out>/short/pi/: {result}")
+    check(fake.prompts == ["The skill test. Use the skill my-skill under tools/.\n"] and any("install" in c for c in fake.of("exec")),
+          f"the test's task.md is the one prompt, the system arm installs the hook: {fake.prompts}")
+    check(list(t.trials_under(out, interrupts=True)) == [], "score, audit and results read nothing under <out>/short/")
+    fake = FakeDocker(t, images={"pi-py:1": "sha256:abc"}, streams=[[EV("connected"), EV("heartbeat")]])
+    result = with_key(lambda: t.short_run("skill", out, attempt=2, subagents=1, base_url=PI_OPTIONS["base_url"], model="small-model",
+                                          wiki_url=PI_OPTIONS["wiki_url"], image="pi-py:1", short_dir=short_dir, skill_dir=kw["skill_dir"], home=kw["home"],
+                                          docker=fake, say=said.append, tick=0.05))
+    check(result["pass"] is False and result["seen"].startswith("left out: harness failed") and "--attempt 3" in result["seen"],
+          f"a run the harness failed is a fail that says to make the test again: {result['seen']}")
+    code, dry, err = trial_cli("short", "run", "--pair", "pi", "--test", "skill", "--out", out, "--short", short_dir, "--skill", kw["skill_dir"],
+                               "--home", kw["home"], "--subagents", "1", "--base-url", PI_OPTIONS["base_url"], "--model", "m",
+                               "--wiki-url", PI_OPTIONS["wiki_url"], "--attempt", "3", "--dry-run")
+    check(code == 0 and "would" in dry and not os.path.exists(os.path.join(out, "short", "pi", "skill-3")), f"short run --dry-run writes nothing: {code} {err[:200]}")
+
+
 # ------------------------------------------------------------------ the skill's text
 
 def test_skill_md():
