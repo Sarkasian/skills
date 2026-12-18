@@ -714,6 +714,403 @@ def test_nodes_are_handed_to_sub_agents():
     refused("usage", 2, "next", "--many", "-1", "--task", task)
 
 
+# ------------------------------------------------------------------ the trial runner (TDD C-7, API-12)
+
+TRIAL_DIR = os.path.join(HERE, "trial")
+TRIAL = os.path.join(TRIAL_DIR, "trial.py")
+TASKS_DIR = os.path.join(HERE, "tasks")
+
+
+def trial_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("trial", TRIAL)
+    t = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(t)
+    return t
+
+
+def trial_cli(*args, stdin=None):
+    """(exit code, stdout, stderr) of one command of the trial runner."""
+    p = subprocess.run([sys.executable, TRIAL, *args], capture_output=True, text=True, encoding="utf-8", input=stdin)
+    return p.returncode, p.stdout, p.stderr
+
+
+def trial_refused(code, *args):
+    got, out, err = trial_cli(*args)
+    check(got == 2 and f"ERROR [{code}]" in err, f"`trial {args[0]}` is refused with [{code}], exit 2: {got} {err[:300]}")
+    return err
+
+
+def make_task(tasks, which, tid, kind="code", size="small", parts=3):
+    """A DM-10 task folder under a made-up tasks folder; the id is returned."""
+    root = os.path.join(tasks, which, tid)
+    write(os.path.join(root, "task.md"), f"# {tid}\n\nThere is no user to ask: decide for yourself.\nWrite the things.\n")
+    write(os.path.join(root, "workspace", "start.txt"), "a starting file\n")
+    write(os.path.join(root, "hidden", "test_p1.py"), "assert True\n")
+    if kind == "code":
+        listed = [{"id": f"p{i}", "title": f"Part {i}", "tests": {"needs": [f"p{i}.txt"], "smoke": "true", "cmd": "true"}}
+                  for i in range(1, parts + 1)]
+        spec = {"kind": kind, "size": size, "parts": listed}
+    else:
+        listed = [{"id": f"p{i}", "title": f"Part {i}", "facts": [f"fact {i}"]} for i in range(1, parts + 1)]
+        spec = {"kind": kind, "size": size, "parts": listed,
+                "source": {"pi": "Your one source is the command `wiki`.", "cursor": "Your source is the web."}}
+    write(os.path.join(root, "parts.json"), json.dumps(spec))
+    return tid
+
+
+def fake_skill(name):
+    """A skill folder whose engine only records the arguments it was called with, beside itself."""
+    root = os.path.join(TMP, name, "atomic decompose skill")  # a space: paths with spaces must work
+    write(os.path.join(root, "SKILL.md"), "---\nname: atomic-decompose\n---\n")
+    write(os.path.join(root, "scripts", "decompose.py"),
+          'import sys\nVERSION = "9.9.9"\nopen(sys.argv[0] + ".args", "w").write(" ".join(sys.argv[1:]))\n')
+    return root
+
+
+def home_folder(name):
+    home = os.path.join(TMP, name, "home dir")
+    os.makedirs(home, exist_ok=True)
+    return home
+
+
+def cursor_prepare(t, tasks, skill, home, out, arm, tid="t1", **kw):
+    said = []
+    trial = t.prepare("cursor", tid, arm, 1, out, tasks_dir=tasks, skill_dir=skill, home=home, say=said.append, **kw)
+    return trial, "\n".join(said)
+
+
+def test_trial_task_loads_and_each_fault_is_named():
+    t = trial_module()
+    tasks = os.path.join(TMP, "tasks-load")
+    folder = os.path.join(tasks, "judged", make_task(tasks, "judged", "t1"))
+    task = t.load_task(folder)
+    check(task["id"] == "t1" and task["set"] == "judged" and len(task["parts"]["parts"]) == 3 and "no user" in task["text"],
+          f"a task folder with every DM-10 file loads: {task['id']} {task['set']}")
+    make_task(tasks, "judged", "r1", kind="research")
+    check(t.load_task(os.path.join(tasks, "judged", "r1"))["parts"]["kind"] == "research", "a research task loads without hidden/")
+
+    def fault(code, tid, change):
+        root = os.path.join(tasks, "judged", make_task(tasks, "judged", tid))
+        change(root)
+        try:
+            t.load_task(root)
+            check(False, f"[{code}] a task folder with that fault is refused")
+        except t.Refusal as e:
+            check(e.code == code and tid in str(e), f"the fault is named with its file [{code}]: [{e.code}] {e}")
+
+    fault("task", "gone", lambda r: shutil.rmtree(r))
+    fault("task-md", "no-md", lambda r: os.remove(os.path.join(r, "task.md")))
+    fault("task-md", "empty-md", lambda r: write(os.path.join(r, "task.md"), "\n"))
+    fault("workspace", "no-ws", lambda r: shutil.rmtree(os.path.join(r, "workspace")))
+    fault("parts-json", "no-parts", lambda r: os.remove(os.path.join(r, "parts.json")))
+    fault("parts-json", "bad-json", lambda r: write(os.path.join(r, "parts.json"), "{"))
+    fault("parts-json", "no-kind", lambda r: write(os.path.join(r, "parts.json"), json.dumps({"size": "small", "parts": [{"id": "a"}]})))
+    fault("parts-json", "no-tests", lambda r: write(os.path.join(r, "parts.json"),
+                                                   json.dumps({"kind": "code", "size": "small", "parts": [{"id": "a", "title": "A"}]})))
+    fault("parts-json", "no-source", lambda r: write(os.path.join(r, "parts.json"),
+                                                    json.dumps({"kind": "research", "size": "small",
+                                                                "parts": [{"id": "a", "title": "A", "facts": ["f"]}]})))
+    fault("parts-json", "twice", lambda r: write(os.path.join(r, "parts.json"), json.dumps(
+        {"kind": "code", "size": "small", "parts": [{"id": "a", "title": "A", "tests": {"needs": [], "smoke": "x", "cmd": "y"}}] * 2})))
+    fault("hidden", "no-hidden", lambda r: shutil.rmtree(os.path.join(r, "hidden")))
+    digest = t.folder_hash(folder)
+    check(re.fullmatch(r"[0-9a-f]{64}", digest) and digest == t.folder_hash(folder), "a task folder's hash is a stable SHA-256")
+    write(os.path.join(folder, "hidden", "more.py"), "assert 1\n")
+    check(t.folder_hash(folder) != digest, "and a changed file changes it")
+
+
+def test_trial_tasks_in_the_repository():
+    """FR-1, FR-2, FR-7, FR-4: every task folder present has the files of DM-10; the judged set, once frozen, has its
+    shape, and every judged task says that there is no user. Nothing is asked of a tasks folder that is not there."""
+    t = trial_module()
+    tasks = {which: [t.load_task(folder) for folder in t.list_tasks(TASKS_DIR, which)] for which in ("judged", "tuning")}
+    lock_path = os.path.join(TASKS_DIR, t.LOCK)
+    if os.path.exists(lock_path):
+        lock = json.load(open(lock_path, encoding="utf-8"))
+        cells = {}
+        for task in tasks["judged"]:
+            cells.setdefault((task["parts"]["kind"], task["parts"]["size"]), []).append(task["id"])
+        check(len(cells) == 6 and all(len(v) == 3 for v in cells.values()),
+              f"the judged set has 2 kinds by 3 sizes by 3 tasks: {cells}")
+        check(all((task["parts"]["kind"], task["parts"]["size"]) in {(k["parts"]["kind"], k["parts"]["size"]) for k in tasks["tuning"]}
+                  for task in tasks["judged"]), "the tuning set has at least one task of each kind at each size")
+        check(set(lock["tasks"]) == {task["id"] for task in tasks["judged"]}
+              and all(t.folder_hash(task["folder"]) == lock["tasks"][task["id"]] for task in tasks["judged"]),
+              "every judged task matches judged.lock.json")
+        for task in tasks["judged"]:
+            low, high = lock["bounds"][task["parts"]["size"]]
+            check(low <= len(task["parts"]["parts"]) <= high, f"{task['id']} is within its size bounds")
+    for task in tasks["judged"]:
+        check(re.search(r"\bno (user|task giver)\b", task["text"], re.I), f"{task['id']}: task.md states that there is no user")
+
+
+def test_trial_freeze_and_the_judged_set():
+    t = trial_module()
+    tasks = os.path.join(TMP, "tasks-freeze")
+    for tid, size, n in (("s1", "small", 3), ("m1", "medium", 7), ("l1", "large", 12)):
+        make_task(tasks, "judged", tid, size=size, parts=n)
+    make_task(tasks, "tuning", "u1")
+    bounds = {"small": [3, 5], "medium": [6, 9], "large": [10, 14]}
+    said = []
+    t.freeze(tasks, bounds=bounds, today="2026-12-18", dry_run=True, out=said.append)
+    check(not os.path.exists(os.path.join(tasks, t.LOCK)) and "would write" in said[0], "freeze --dry-run writes nothing")
+    lock = t.freeze(tasks, bounds=bounds, today="2026-12-18", out=said.append)
+    on_disk = json.load(open(os.path.join(tasks, t.LOCK), encoding="utf-8"))
+    check(on_disk == lock and lock["frozen"] == "2026-12-18" and lock["bounds"] == bounds and lock["replaced"] == []
+          and set(lock["tasks"]) == {"s1", "m1", "l1"}, f"freeze writes DM-11: {lock}")
+    code, _, err = trial_cli("freeze", "--tasks", tasks, "--small", "3", "5", "--medium", "6", "9", "--large", "10", "14")
+    check(code == 2 and "ERROR [frozen]" in err, f"a second freeze is refused: {err[:200]}")
+    skill = fake_skill("freeze-skill")
+    out = os.path.join(TMP, "out freeze")
+    home = home_folder("freeze")
+    cursor_prepare(t, tasks, skill, home, out, "system", tid="s1", one_pass="always")
+    write(os.path.join(tasks, "judged", "s1", "hidden", "test_p1.py"), "assert False\n")  # the judged task changes
+    for arm in ("system", "bare"):
+        trial_refused("changed", "prepare", "--pair", "cursor", "--task", "s1", "--arm", arm, "--n", "2", "--out", out,
+                      "--tasks", tasks, "--skill", skill, "--home", home)
+    os.remove(os.path.join(tasks, t.LOCK))
+    trial_refused("not-frozen", "prepare", "--pair", "cursor", "--task", "s1", "--arm", "system", "--n", "2", "--out", out,
+                  "--tasks", tasks, "--skill", skill, "--home", home, "--one-pass", "always")
+    code, _, err = trial_cli("prepare", "--pair", "cursor", "--task", "s1", "--arm", "bare", "--n", "2", "--out", out,
+                             "--tasks", tasks, "--skill", skill, "--home", home)
+    check(code == 0, f"a bare run on a judged task needs no freeze (the bounds come from such runs): {err[:200]}")
+    try:
+        t.freeze(tasks, bounds={"small": [4, 5], "medium": [6, 9], "large": [10, 14]}, today="2026-12-18", out=said.append)
+        check(False, "a task outside its size bounds is refused at freeze")
+    except t.Refusal as e:
+        check(e.code == "bounds" and "s1" in str(e), f"a task outside its size bounds is refused at freeze: {e}")
+    t.freeze(tasks, bounds=bounds, today="2026-12-18", out=said.append)
+    shutil.move(os.path.join(tasks, "judged", "s1"), os.path.join(TMP, "tasks-freeze-away"))
+    make_task(tasks, "judged", "s2")
+    lock = t.freeze(tasks, replace=("s1", "s2"), why="s1 leaked into a tuning run", today="2026-12-19", out=said.append)
+    check(lock["frozen"] == "2026-12-18" and set(lock["tasks"]) == {"s2", "m1", "l1"}
+          and lock["replaced"] == [{"task": "s1", "by": "s2", "date": "2026-12-19", "reason": "s1 leaked into a tuning run"}],
+          f"a replaced task is recorded and the freeze date stays: {lock}")
+
+
+def test_trial_prepare_both_arms():
+    t = trial_module()
+    tasks = os.path.join(TMP, "tasks-prepare")
+    make_task(tasks, "tuning", "t1")
+    make_task(tasks, "tuning", "r1", kind="research")
+    skill = fake_skill("prepare-skill")
+    home = home_folder("prepare")
+    out = os.path.join(TMP, "out prepare")
+    sys_trial, sys_said = cursor_prepare(t, tasks, skill, home, out, "system", one_pass="size", subagents=3)
+    bare_trial, bare_said = cursor_prepare(t, tasks, skill, home, out, "bare")
+    check(sys_trial == os.path.join(out, "cursor", "t1", "system-1-1") and bare_trial == os.path.join(out, "cursor", "t1", "bare-1-1"),
+          f"<trial> is <out>/<pair>/<task>/<arm>-<n>-<attempt>: {sys_trial}")
+    for trial in (sys_trial, bare_trial):
+        ws = os.path.join(trial, "workspace")
+        check(os.path.isfile(os.path.join(ws, "start.txt")) and not os.path.exists(os.path.join(ws, "hidden"))
+              and not os.path.exists(os.path.join(ws, "parts.json")) and not os.path.exists(os.path.join(trial, "hidden")),
+              f"prepare copies the workspace and neither hidden/ nor parts.json: {os.listdir(trial)}")
+        hooks = json.load(open(os.path.join(ws, ".cursor", "hooks.json"), encoding="utf-8"))
+        check(all(any("observe.py" in e["command"] and "observe.jsonl" in e["command"] for e in hooks["hooks"].get(ev, []))
+                  for ev in ("sessionStart", "stop", "preCompact", "subagentStart")),
+              f"the observer is in the trial's .cursor/hooks.json for the four events, in both arms: {hooks}")
+    prompt = lambda said: said.split("Prompt:\n---\n", 1)[1]  # noqa: E731
+    check(prompt(sys_said) == prompt(bare_said) and "Write the things." in prompt(sys_said) and "wiki" not in prompt(sys_said),
+          "both arms print the same one prompt, the task text")
+    check(f"Open this folder in Cursor: {os.path.join(sys_trial, 'workspace')}" in sys_said, "and the folder to open")
+    sys_pre = json.load(open(os.path.join(sys_trial, "prepare.json"), encoding="utf-8"))
+    bare_pre = json.load(open(os.path.join(bare_trial, "prepare.json"), encoding="utf-8"))
+    check(sys_pre["settings"] == {"one_pass": "size", "subagents": 3} and bare_pre["settings"] == {"one_pass": None, "subagents": None}
+          and sys_pre["prompt"] == bare_pre["prompt"], f"the settings as given, null in the bare arm: {bare_pre['settings']}")
+    config = json.load(open(os.path.join(sys_trial, "workspace", ".atomic-decompose", "config.json"), encoding="utf-8"))
+    check(config == {"one_pass": "size", "subagents": 3, "no_user": True}, f"the system arm's store holds config.json: {config}")
+    check(not os.path.exists(os.path.join(bare_trial, "workspace", ".atomic-decompose")), "the bare arm has no store")
+    copy = os.path.join(sys_trial, "workspace", ".cursor", "skills", "atomic-decompose")
+    recorded = read(os.path.join(copy, "scripts", "decompose.py.args"))
+    check(recorded == f"install cursor --project {os.path.join(sys_trial, 'workspace')}",
+          f"the system arm's Cursor prepare runs the copied engine's `install cursor --project`: {recorded}")
+    check(not os.path.exists(os.path.join(bare_trial, "workspace", ".cursor", "skills")), "the bare arm gets no skill")
+    # research: the pair's source line, Pi names wiki and Cursor does not
+    _, said_c = cursor_prepare(t, tasks, skill, home, out, "bare", tid="r1")
+    pi_text = []
+    for arm, extra in (("system", {"one_pass": "always"}), ("bare", {})):
+        said_p = []
+        t.prepare("pi", "r1", arm, 1, out, subagents=4, base_url="http://model host:8000/v1", model="small-model",
+                  tasks_dir=tasks, skill_dir=skill, home=home, say=said_p.append, **extra)
+        pi_text.append(prompt("\n".join(said_p)))
+    check("wiki" in pi_text[0] and pi_text[0] == pi_text[1] and "wiki" not in prompt(said_c) and "the web" in prompt(said_c)
+          and "Write the things." in pi_text[0], f"a research task: the Pi text names wiki, the Cursor text does not: {pi_text}")
+    pi_sys, pi_bare = (os.path.join(out, "pi", "r1", f"{arm}-1-1") for arm in ("system", "bare"))
+    same = all(read(os.path.join(pi_sys, "agent", f)) == read(os.path.join(pi_bare, "agent", f))
+               for f in (os.path.join("agents", "settings.json"), "models.json"))
+    settings = json.load(open(os.path.join(pi_bare, "agent", "agents", "settings.json"), encoding="utf-8"))
+    models = json.load(open(os.path.join(pi_bare, "agent", "models.json"), encoding="utf-8"))
+    check(same and settings == {"builtInEnabled": True, "maxConcurrent": 4}
+          and models["providers"]["trial"] == {"baseUrl": "http://model host:8000/v1", "api": "openai-completions",
+                                                "apiKey": "$OPENAI_API_KEY", "models": [{"id": "small-model"}]},
+          f"Pi: both arms get the same agents/settings.json and models.json: {settings} {models}")
+    check(os.path.isfile(os.path.join(pi_sys, "agent", "skills", "atomic-decompose", "scripts", "decompose.py"))
+          and not os.path.exists(os.path.join(pi_bare, "agent", "skills"))
+          and not os.path.exists(os.path.join(pi_sys, "workspace", ".cursor")), "Pi: the skill is in the system arm's agent folder only")
+    t.prepare("pi", "t1", "bare", 2, out, subagents=0, base_url="http://h", model="m", tasks_dir=tasks, skill_dir=skill, home=home,
+              say=said_p.append)
+    settings = json.load(open(os.path.join(out, "pi", "t1", "bare-2-1", "agent", "agents", "settings.json"), encoding="utf-8"))
+    check(settings == {"builtInEnabled": False}, f"--subagents 0 turns the sub-agent tool off: {settings}")
+    # dry run
+    before = sorted(files for files in os.walk(out))
+    code, said, err = trial_cli("prepare", "--pair", "cursor", "--task", "t1", "--arm", "system", "--n", "2", "--out", out,
+                                "--tasks", tasks, "--skill", skill, "--home", home, "--one-pass", "always", "--dry-run")
+    check(code == 0 and sorted(files for files in os.walk(out)) == before and "would copy" in said and "would run install cursor" in said
+          and "Write the things." in said, f"prepare --dry-run prints what it would do and writes nothing: {err[:200]}")
+
+
+def test_trial_prepare_refusals():
+    t = trial_module()
+    tasks = os.path.join(TMP, "tasks-refuse")
+    make_task(tasks, "tuning", "t1")
+    skill = fake_skill("refuse-skill")
+    out = os.path.join(TMP, "out refuse")
+    common = ("--task", "t1", "--n", "1", "--out", out, "--tasks", tasks, "--skill", skill)
+    for rel in t.INSTALLED:
+        home = home_folder("refuse-" + rel.split("/")[0].strip("."))
+        os.makedirs(os.path.join(home, *rel.split("/")))
+        for arm in ("system", "bare"):
+            err = trial_refused("installed", "prepare", "--pair", "cursor", "--arm", arm, *common, "--home", home)
+            check(rel.replace("/", os.sep) in err, f"the refusal names the installed copy {rel}: {err[:200]}")
+    home = home_folder("refuse-hooks")
+    write(os.path.join(home, ".cursor", "hooks.json"), json.dumps({"version": 1, "hooks": {
+        "stop": [{"command": '"/usr/bin/python3" "/home/x/.agents/skills/atomic-decompose/scripts/decompose.py" hook --harness cursor --event stop'}]}}))
+    for arm in ("system", "bare"):
+        err = trial_refused("installed", "prepare", "--pair", "pi", "--arm", arm, *common, "--home", home, "--subagents", "2",
+                            "--base-url", "http://h", "--model", "m")
+        check("hooks.json" in err and "--remove" in err, f"our hook entry in the user's hooks.json is refused: {err[:200]}")
+    write(os.path.join(home, ".cursor", "hooks.json"), json.dumps({"version": 1, "hooks": {"stop": [{"command": "echo theirs"}]}}))
+    code, _, err = trial_cli("prepare", "--pair", "cursor", "--arm", "bare", *common, "--home", home)
+    check(code == 0, f"another tool's hook entry is not ours: {err[:200]}")
+    trial_refused("exists", "prepare", "--pair", "cursor", "--arm", "bare", *common, "--home", home)
+    code, _, _ = trial_cli("prepare", "--pair", "cursor", "--arm", "bare", *common, "--home", home, "--attempt", "2")
+    check(code == 0, "the next attempt is a new trial folder")
+    trial_refused("usage", "prepare", "--pair", "pi", "--arm", "bare", *common, "--home", home, "--base-url", "http://h", "--model", "m")
+    trial_refused("usage", "prepare", "--pair", "pi", "--arm", "system", *common, "--home", home, "--subagents", "33",
+                  "--base-url", "http://h", "--model", "m", "--one-pass", "always")
+    trial_refused("usage", "prepare", "--pair", "cursor", "--arm", "bare", *common, "--home", home, "--one-pass", "always")
+    trial_refused("task", "prepare", "--pair", "cursor", "--task", "nope", "--arm", "bare", "--n", "1", "--out", out, "--tasks", tasks,
+                  "--skill", skill, "--home", home)
+    write(os.path.join(skill, "scripts", "decompose.py"), "import sys\nsys.exit('install broke')\n")
+    err = trial_refused("install", "prepare", "--pair", "cursor", "--arm", "system", *common, "--home", home, "--n", "2")
+    check("install broke" in err and not os.path.exists(os.path.join(out, "cursor", "t1", "system-2-1")),
+          f"a failed install is refused and the half-made trial is removed: {err[:200]}")
+
+
+def observe_lines(*events):
+    lines = []
+    for i, (event, more) in enumerate(events):
+        lines.append(json.dumps({"at": f"2026-12-18T10:{i:02d}:00Z", "event": event, "conversation_id": "c1",
+                                 "parent_agent_id": None, "model": "enterprise-model", "cursor_version": "3.35.4", **more}))
+    return "\n".join(lines) + "\n"
+
+
+def test_trial_collect_cursor():
+    t = trial_module()
+    tasks = os.path.join(TMP, "tasks-collect")
+    make_task(tasks, "tuning", "t1")
+    skill = fake_skill("collect-skill")
+    home = home_folder("collect")
+    out = os.path.join(TMP, "out collect")
+    tok = lambda i, o: {"tokens": {"input": i, "output": o, "cache_read": 0, "cache_write": 0}}  # noqa: E731
+    # the system arm: a run started and ended, tokens on the stop events, a sub-agent seen
+    trial, _ = cursor_prepare(t, tasks, skill, home, out, "system", one_pass="size")
+    write(os.path.join(trial, "observe.jsonl"), observe_lines(("start", {}), ("subagent", {"parent_agent_id": "c1"}),
+                                                              ("stop", tok(100, 10)), ("compact", {}), ("stop", tok(50, 5))) + "{torn\n")
+    write(os.path.join(trial, "workspace", ".atomic-decompose", "run-1", "state.json"), json.dumps({"status": "ended"}))
+    pre = json.load(open(os.path.join(trial, "prepare.json"), encoding="utf-8"))
+    check(pre["engine_version"] == "9.9.9" and "commit" in pre, f"prepare records the engine version and commit of the copy: {pre}")
+    # the repository moves between prepare and collect, as it can while the owner runs the task by hand
+    write(os.path.join(skill, "scripts", "decompose.py"), read(os.path.join(skill, "scripts", "decompose.py")).replace('"9.9.9"', '"10.0.0"'))
+    said = []
+    t.collect("cursor", "t1", "system", 1, out, dry_run=True, say=said.append)
+    check(not os.path.exists(os.path.join(trial, "trial.json")) and "would write" in "\n".join(said), "collect --dry-run writes nothing")
+    rec = t.collect("cursor", "t1", "system", 1, out, say=said.append)
+    on_disk = json.load(open(os.path.join(trial, "trial.json"), encoding="utf-8"))
+    check(on_disk == rec and rec["seconds"] == 240.0 and rec["started"] == "2026-12-18T10:00:00Z" and rec["ended"] == "2026-12-18T10:04:00Z",
+          f"seconds run from the first start to the last stop: {rec['seconds']}")
+    check(rec["tokens"] == 165 and rec["tokens_note"] == "whether sub-agents' tokens are counted was not seen",
+          f"tokens are input plus output summed over the stop entries, with the DD-15 note where a sub-agent was seen: {rec['tokens']} {rec['tokens_note']}")
+    check(rec["model"] == "enterprise-model" and rec["model_version"] == "enterprise-model" and rec["harness"] == "cursor"
+          and rec["harness_version"] == "3.35.4" and rec["engine_version"] == "9.9.9" and rec["image"] is None,
+          f"DM-12 holds model, harness and versions, the engine's as it was when the copy was made: {rec}")
+    check(rec["one_pass"] is False and rec["ended_with_report"] is True and rec["cut_off"] is False and rec["left_out"] is None
+          and rec["interrupt"] is False and rec["interrupted_at"] is None and rec["settings"] == {"one_pass": "size", "subagents": None}
+          and {"pair": "cursor", "task": "t1", "arm": "system", "n": 1, "attempt": 1} == {k: rec[k] for k in ("pair", "task", "arm", "n", "attempt")},
+          f"the run's flags and identity: {rec}")
+    check(rec["commit"] is None, f"a skill copied from outside a git checkout has commit null: {rec['commit']}")
+    trial_refused("collected", "collect", "--pair", "cursor", "--task", "t1", "--arm", "system", "--n", "1", "--out", out)
+    # the bare arm: no tokens, no sub-agent, no compaction; --cut-off
+    trial, _ = cursor_prepare(t, tasks, skill, home, out, "bare")
+    write(os.path.join(trial, "observe.jsonl"), observe_lines(("start", {}), ("stop", {"tokens": None})))
+    rec = t.collect("cursor", "t1", "bare", 1, out, cut_off=True, say=said.append)
+    check(rec["tokens"] is None and rec["tokens_note"] == "not available from Cursor" and rec["one_pass"] is True
+          and rec["ended_with_report"] is None and rec["cut_off"] is True and rec["left_out"] is None and rec["seconds"] == 60.0,
+          f"no token fields: null with the note; --cut-off: cut_off true and left_out null: {rec}")
+    # both notes at once, under each value of the constant
+    events = [json.loads(l) for l in observe_lines(("start", {}), ("subagent", {}), ("stop", {"tokens": None})).splitlines()]
+    for value, note in ((None, "not available from Cursor; whether sub-agents' tokens are counted was not seen"),
+                        (False, "not available from Cursor; tokens leave sub-agents out"), (True, "not available from Cursor")):
+        t.CURSOR_STOP_COUNTS_SUBAGENTS = value
+        check(t.measure(events)["tokens_note"] == note, f"the sub-agent note under {value}: {t.measure(events)['tokens_note']}")
+    t.CURSOR_STOP_COUNTS_SUBAGENTS = None
+    check(t.measure([json.loads(l) for l in observe_lines(("start", {}), ("stop", {"tokens": None})).splitlines()])["tokens_note"]
+          == "not available from Cursor", "no sub-agent note where no subagent entry is in the file")
+    # --left-out, with no observations at all; and a system run that started no run
+    t.prepare("cursor", "t1", "bare", 2, out, tasks_dir=tasks, skill_dir=skill, home=home, say=said.append)
+    trial_refused("no-observe", "collect", "--pair", "cursor", "--task", "t1", "--arm", "bare", "--n", "2", "--out", out)
+    code, _, err = trial_cli("collect", "--pair", "cursor", "--task", "t1", "--arm", "bare", "--n", "2", "--out", out,
+                             "--left-out", "the web could not be reached")
+    rec = json.load(open(os.path.join(out, "cursor", "t1", "bare-2-1", "trial.json"), encoding="utf-8"))
+    check(code == 0 and rec["left_out"] == "the web could not be reached" and rec["seconds"] is None and rec["tokens"] is None,
+          f"--left-out records the reason, with nothing measured: {err[:200]} {rec}")
+    t.prepare("cursor", "t1", "system", 2, out, one_pass="direct", tasks_dir=tasks, skill_dir=skill, home=home, say=said.append)
+    write(os.path.join(out, "cursor", "t1", "system-2-1", "observe.jsonl"), observe_lines(("start", {}), ("stop", tok(1, 1))))
+    rec = t.collect("cursor", "t1", "system", 2, out, say=said.append)
+    check(rec["one_pass"] is True and rec["ended_with_report"] is None and rec["tokens"] == 2,
+          f"a system run in which no run was started: one_pass true and ended_with_report null: {rec}")
+    trial_refused("no-trial", "collect", "--pair", "cursor", "--task", "t1", "--arm", "system", "--n", "2", "--out", out, "--attempt", "7")
+    t.prepare("cursor", "t1", "system", 2, out, attempt=2, one_pass="direct", tasks_dir=tasks, skill_dir=skill, home=home, say=said.append)
+    trial_refused("usage", "collect", "--pair", "cursor", "--task", "t1", "--arm", "system", "--n", "2", "--out", out, "--attempt", "2",
+                  "--left-out", " ")
+    # the commit of the skill's own repository, when the trial copied the real skill
+    if subprocess.run(["git", "-C", SKILL, "rev-parse", "HEAD"], capture_output=True).returncode == 0:
+        got = t.skill_commit(SKILL)
+        check(re.fullmatch(r"[0-9a-f]{40}(-dirty)?", got or ""), f"commit is the skill repository's HEAD, -dirty when it differs: {got}")
+
+
+def test_trial_observer():
+    out = os.path.join(TMP, "out observe", "observe.jsonl")
+    os.makedirs(os.path.dirname(out))
+    observer = os.path.join(TRIAL_DIR, "observe.py")
+
+    def feed(text):
+        p = subprocess.run([sys.executable, observer, out], capture_output=True, text=True, encoding="utf-8", input=text)
+        return p.returncode, p.stdout.strip()
+
+    base = {"conversation_id": "c1", "generation_id": "g", "model": "m", "cursor_version": "3.35.4", "workspace_roots": [],
+            "transcript_path": "/t.jsonl"}
+    for name, more in (("sessionStart", {}), ("stop", {"status": "completed", "loop_count": 0, "input_tokens": 10, "output_tokens": 2,
+                                                         "cache_read_tokens": 8, "cache_write_tokens": 0}),
+                       ("preCompact", {"trigger": "auto"}), ("subagentStart", {"subagent_id": "s1", "parent_agent_id": "c1"}),
+                       ("stop", {"status": "completed"})):
+        code, answer = feed(json.dumps({**base, "hook_event_name": name, **more}))
+        check(code == 0 and answer == "{}", f"the observer answers {{}} to {name}: {code} {answer!r}")
+    lines = [json.loads(l) for l in read(out).splitlines()]
+    check([l["event"] for l in lines] == ["start", "stop", "compact", "subagent", "stop"]
+          and lines[1]["tokens"] == {"input": 10, "output": 2, "cache_read": 8, "cache_write": 0} and lines[4]["tokens"] is None
+          and "tokens" not in lines[0] and lines[3]["parent_agent_id"] == "c1" and lines[0]["parent_agent_id"] is None
+          and all(l["conversation_id"] == "c1" and l["at"].endswith("Z") and l["cursor_version"] == "3.35.4" for l in lines),
+          f"each event appends one DM-14 line: {lines}")
+    for garbage in ("not json", "[1, 2]", ""):
+        code, answer = feed(garbage)
+        check(code == 0 and answer == "{}", f"fed {garbage!r} the observer still answers {{}} and exits 0: {code} {answer!r}")
+    p = subprocess.run([sys.executable, observer], capture_output=True, text=True, encoding="utf-8", input="{}")
+    check(p.returncode == 0 and p.stdout.strip() == "{}" and len(read(out).splitlines()) == 5,
+          "with no file argument it still answers {} and writes nothing")
+
+
 # ------------------------------------------------------------------ the skill's text
 
 def test_skill_md():

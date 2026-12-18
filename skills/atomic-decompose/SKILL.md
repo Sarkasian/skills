@@ -3,7 +3,7 @@ name: atomic-decompose
 description: "Carries work too large for one pass through as a plan of small checked tasks saved on disk, so nothing is skipped and the work survives a context refresh. Use when work has many parts that each need judgement, will outlast one context, or is to be planned, checked or tracked part by part; or to resume .atomic-decompose/. Not for a job that fits one pass, or one edit, fix, fact or summary."
 license: MIT
 metadata:
-  version: 0.9.0
+  version: 0.10.0
 ---
 # Atomic Decompose
 

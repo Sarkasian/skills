@@ -42,7 +42,7 @@ import subprocess
 import sys
 import time
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 CHECK_TIMEOUT_S = 600
 TRIES = 2          # checks a node may fail before the plan has to change
 TOP = "top"        # the id of the question itself: the parent of every node that names no parent
