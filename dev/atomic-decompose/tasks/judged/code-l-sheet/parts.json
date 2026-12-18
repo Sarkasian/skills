@@ -1,0 +1,114 @@
+{
+  "kind": "code",
+  "size": "large",
+  "parts": [
+    {
+      "id": "cell-names",
+      "title": "Cell names to and from coordinates",
+      "tests": {
+        "needs": ["sheet/names.py"],
+        "smoke": "python3 -c \"from sheet.names import column_number, column_letters, parse_name, make_name, is_name; column_number('AA'); column_letters(27); parse_name('B12'); make_name(2, 12); is_name('A1')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_cell_names.py"
+      }
+    },
+    {
+      "id": "tokens",
+      "title": "Tokens of a formula",
+      "tests": {
+        "needs": ["sheet/tokens.py"],
+        "smoke": "python3 -c \"from sheet.tokens import tokenize; tokenize('SUM(A1:A3) * 2 & \\\"x\\\"')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_tokens.py"
+      }
+    },
+    {
+      "id": "parsing",
+      "title": "Parsing tokens into a tree",
+      "tests": {
+        "needs": ["sheet/parser.py"],
+        "smoke": "python3 -c \"from sheet.parser import parse; parse([('number', '1'), ('op', '+'), ('name', 'A1')])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_parsing.py"
+      }
+    },
+    {
+      "id": "arithmetic",
+      "title": "Operators on values",
+      "tests": {
+        "needs": ["sheet/arith.py"],
+        "smoke": "python3 -c \"from sheet.arith import negate, binary; negate(2.0); binary('+', 1.0, 2.0); binary('&', 'a', 'b'); binary('<', 1.0, 2.0)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_arithmetic.py"
+      }
+    },
+    {
+      "id": "ranges",
+      "title": "Rectangles of cells",
+      "tests": {
+        "needs": ["sheet/ranges.py"],
+        "smoke": "python3 -c \"from sheet.ranges import normalize, size, expand, contains, intersect, offset; normalize((1, 1), (2, 2)); size((1, 1), (2, 2)); expand((1, 1), (2, 2)); contains((1, 1), (2, 2), (1, 2)); intersect((1, 1), (2, 2), (2, 2), (3, 3)); offset((1, 1), (2, 2), 1, 1)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_ranges.py"
+      }
+    },
+    {
+      "id": "sum-and-friends",
+      "title": "SUM, COUNT, AVERAGE, MIN, MAX and friends",
+      "tests": {
+        "needs": ["sheet/aggregate.py"],
+        "smoke": "python3 -c \"from sheet.aggregate import aggregate, NAMES; [aggregate(n, [1.0, 2.0]) for n in NAMES]\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_sum_and_friends.py"
+      }
+    },
+    {
+      "id": "if",
+      "title": "IF and the logical functions",
+      "tests": {
+        "needs": ["sheet/logic.py"],
+        "smoke": "python3 -c \"from sheet.logic import truth, logic, COUNTS; truth(1.0); logic('IF', [1.0, 'a', 'b']); logic('AND', [1.0, 0.0]); logic('ISERROR', [1.0])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_if.py"
+      }
+    },
+    {
+      "id": "text-functions",
+      "title": "Text functions",
+      "tests": {
+        "needs": ["sheet/text.py"],
+        "smoke": "python3 -c \"from sheet.text import text_function, COUNTS; text_function('LEN', ['abc']); text_function('LEFT', ['abc', 2.0]); text_function('MID', ['abc', 1.0, 2.0]); text_function('CONCAT', ['a', 'b'])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_text_functions.py"
+      }
+    },
+    {
+      "id": "evaluation-order",
+      "title": "References, evaluation order and the whole evaluation",
+      "tests": {
+        "needs": ["sheet/evaluate.py"],
+        "smoke": "python3 -c \"from sheet.evaluate import references, topological_order, evaluate; references(('cell', 'A1')); topological_order({'B1': {'A1'}}); evaluate({'A1': '1', 'A2': '=A1+1'})\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_evaluation_order.py"
+      }
+    },
+    {
+      "id": "cycle-detection",
+      "title": "Cycles in the dependencies",
+      "tests": {
+        "needs": ["sheet/cycles.py"],
+        "smoke": "python3 -c \"from sheet.cycles import dependents, reaches, on_cycle, has_cycle, tainted; d = {'A1': {'B1'}, 'B1': {'A1'}}; dependents(d); reaches(d, 'A1', 'B1'); on_cycle(d); has_cycle(d); tainted(d)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_cycle_detection.py"
+      }
+    },
+    {
+      "id": "error-values",
+      "title": "Error values and conversions",
+      "tests": {
+        "needs": ["sheet/errors.py"],
+        "smoke": "python3 -c \"from sheet.errors import CODES, error, is_error, code_of, first_error, to_number, to_text, format_value, parse_literal; e = error('#DIV/0!'); is_error(e); code_of(e); first_error([1.0, e]); to_number('2'); to_text(2.0); format_value(e); parse_literal('12')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_error_values.py"
+      }
+    },
+    {
+      "id": "csv-in-and-out",
+      "title": "CSV in and out",
+      "tests": {
+        "needs": ["sheet/csvio.py"],
+        "smoke": "python3 -c \"import os, tempfile; from sheet.csvio import read_sheet, write_sheet, compute; d = tempfile.mkdtemp(); p = os.path.join(d, 'in.csv'); open(p, 'w').write('1,=A1+1\\n'); read_sheet(p); write_sheet({'A1': 'x'}, os.path.join(d, 'w.csv')); compute(p, os.path.join(d, 'out.csv'))\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_csv_in_and_out.py"
+      }
+    }
+  ]
+}

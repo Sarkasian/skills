@@ -1,0 +1,150 @@
+{
+  "kind": "code",
+  "size": "large",
+  "parts": [
+    {
+      "id": "teams",
+      "title": "Teams: the empty season and its teams",
+      "tests": {
+        "needs": ["league/teams.py"],
+        "smoke": "python3 -c \"from league.teams import new_season, add_team, rename_team, remove_team, team_ids; s = new_season(); add_team(s, 'a', 'Ay'); rename_team(s, 'a', 'A'); team_ids(s); remove_team(s, 'a')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_teams.py"
+      }
+    },
+    {
+      "id": "round-robin-fixtures",
+      "title": "Round-robin fixtures by the circle method",
+      "tests": {
+        "needs": ["league/fixtures.py"],
+        "smoke": "python3 -c \"from league.fixtures import round_robin, double_round_robin, make_fixtures; round_robin(['a', 'b', 'c']); double_round_robin(['a', 'b']); make_fixtures({'teams': {'a': {'id': 'a', 'name': 'A'}, 'b': {'id': 'b', 'name': 'B'}}, 'fixtures': []})\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_round_robin_fixtures.py"
+      }
+    },
+    {
+      "id": "home-and-away-balance",
+      "title": "Home and away balance",
+      "tests": {
+        "needs": ["league/balance.py"],
+        "smoke": "python3 -c \"from league.balance import home_counts, imbalance, balance; f = [{'round': 1, 'home': 'a', 'away': 'b', 'home_goals': None, 'away_goals': None, 'status': 'scheduled', 'forfeit_by': None}]; home_counts(f); imbalance(f); balance(f)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_home_and_away_balance.py"
+      }
+    },
+    {
+      "id": "results-entry",
+      "title": "Results entry",
+      "tests": {
+        "needs": ["league/results.py"],
+        "smoke": "python3 -c \"from league.results import find_fixture, has_result, results, record_result, clear_result; s = {'teams': {}, 'fixtures': [{'round': 1, 'home': 'a', 'away': 'b', 'home_goals': None, 'away_goals': None, 'status': 'scheduled', 'forfeit_by': None}]}; record_result(s, 1, 'a', 'b', 1, 0); has_result(find_fixture(s, 1, 'a', 'b')); results(s); clear_result(s, 1, 'a', 'b')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_results_entry.py"
+      }
+    },
+    {
+      "id": "points",
+      "title": "Points from results",
+      "tests": {
+        "needs": ["league/points.py"],
+        "smoke": "python3 -c \"from league.points import match_points, points_table, wins_draws_losses; f = [{'round': 1, 'home': 'a', 'away': 'b', 'home_goals': 1, 'away_goals': 0, 'status': 'played', 'forfeit_by': None}]; match_points(f[0]); points_table(f); wins_draws_losses(f)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_points.py"
+      }
+    },
+    {
+      "id": "goal-difference",
+      "title": "Goals for, against and difference",
+      "tests": {
+        "needs": ["league/goals.py"],
+        "smoke": "python3 -c \"from league.goals import goals_for_against, goal_difference, biggest_win, clean_sheets; f = [{'round': 1, 'home': 'a', 'away': 'b', 'home_goals': 1, 'away_goals': 0, 'status': 'played', 'forfeit_by': None}]; goals_for_against(f); goal_difference(f); biggest_win(f); clean_sheets(f)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_goal_difference.py"
+      }
+    },
+    {
+      "id": "tie-breaks",
+      "title": "Tie-breaks over table rows",
+      "tests": {
+        "needs": ["league/tiebreaks.py"],
+        "smoke": "python3 -c \"from league.tiebreaks import DEFAULT, sort_rows, ties, positions; r = [{'team': 'a', 'name': 'A', 'played': 1, 'won': 1, 'drawn': 0, 'lost': 0, 'for': 1, 'against': 0, 'diff': 1, 'points': 3}]; sort_rows(r, DEFAULT); ties(r); positions(r)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_tie_breaks.py"
+      }
+    },
+    {
+      "id": "head-to-head",
+      "title": "Head-to-head records",
+      "tests": {
+        "needs": ["league/h2h.py"],
+        "smoke": "python3 -c \"from league.h2h import record_between, head_to_head, break_tie; f = [{'round': 1, 'home': 'a', 'away': 'b', 'home_goals': 1, 'away_goals': 0, 'status': 'played', 'forfeit_by': None}]; record_between(f, 'a', 'b'); head_to_head(f, ['a', 'b']); break_tie(f, ['a', 'b'])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_head_to_head.py"
+      }
+    },
+    {
+      "id": "table",
+      "title": "The league table and its rendering",
+      "tests": {
+        "needs": ["league/table.py"],
+        "smoke": "python3 -c \"from league.table import HEADER, rows, render; render(rows({'teams': {'a': {'id': 'a', 'name': 'A'}}, 'fixtures': []}))\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_table.py"
+      }
+    },
+    {
+      "id": "form",
+      "title": "Form letters and streaks",
+      "tests": {
+        "needs": ["league/form.py"],
+        "smoke": "python3 -c \"from league.form import team_results, letters, form, streak, longest_run; f = [{'round': 1, 'home': 'a', 'away': 'b', 'home_goals': 1, 'away_goals': 0, 'status': 'played', 'forfeit_by': None}]; team_results(f, 'a'); letters(f, 'a'); form(f, 'a'); streak(f, 'a'); longest_run(f, 'a', 'W')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_form.py"
+      }
+    },
+    {
+      "id": "postponements",
+      "title": "Postponements and rescheduling",
+      "tests": {
+        "needs": ["league/postpone.py"],
+        "smoke": "python3 -c \"from league.postpone import postpone, reschedule, postponed, next_free_round, rounds_complete; s = {'teams': {}, 'fixtures': [{'round': 1, 'home': 'a', 'away': 'b', 'home_goals': None, 'away_goals': None, 'status': 'scheduled', 'forfeit_by': None}]}; postpone(s, 1, 'a', 'b'); postponed(s); reschedule(s, 1, 'a', 'b', next_free_round(s)); rounds_complete(s)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_postponements.py"
+      }
+    },
+    {
+      "id": "forfeits",
+      "title": "Forfeits",
+      "tests": {
+        "needs": ["league/forfeits.py"],
+        "smoke": "python3 -c \"from league.forfeits import forfeit, forfeits_by, forfeit_count, expelled; s = {'teams': {}, 'fixtures': [{'round': 1, 'home': 'a', 'away': 'b', 'home_goals': None, 'away_goals': None, 'status': 'scheduled', 'forfeit_by': None}]}; forfeit(s, 1, 'a', 'b', 'a'); forfeits_by(s, 'a'); forfeit_count(s); expelled(s)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_forfeits.py"
+      }
+    },
+    {
+      "id": "season-statistics",
+      "title": "Season statistics",
+      "tests": {
+        "needs": ["league/stats.py"],
+        "smoke": "python3 -c \"from league.stats import summary, goals_per_round, most_goals_round; s = {'teams': {}, 'fixtures': [{'round': 1, 'home': 'a', 'away': 'b', 'home_goals': 1, 'away_goals': 0, 'status': 'played', 'forfeit_by': None}]}; summary(s); goals_per_round(s); most_goals_round(s)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_season_statistics.py"
+      }
+    },
+    {
+      "id": "save",
+      "title": "Save the season as JSON, export fixtures as CSV",
+      "tests": {
+        "needs": ["league/save.py"],
+        "smoke": "python3 -c \"from league.save import save, export_fixtures_csv; save({'teams': {}, 'fixtures': []}, 'league-smoke.json'); export_fixtures_csv({'teams': {}, 'fixtures': []}, 'league-smoke.csv')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_save.py"
+      }
+    },
+    {
+      "id": "load",
+      "title": "Load the season from JSON, import results from CSV",
+      "tests": {
+        "needs": ["league/load.py"],
+        "smoke": "python3 -c \"from league.load import load, load_or_new, import_results_csv; load_or_new('league-smoke-missing.json')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_load.py"
+      }
+    },
+    {
+      "id": "command-line",
+      "title": "Command line",
+      "tests": {
+        "needs": ["league/cli.py", "league/__main__.py"],
+        "smoke": "python3 -m league --file league-smoke-cli.json add-team smk Smoke",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_command_line.py"
+      }
+    }
+  ]
+}

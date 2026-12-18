@@ -1,0 +1,132 @@
+{
+  "kind": "code",
+  "size": "large",
+  "parts": [
+    {
+      "id": "books",
+      "title": "The catalogue: the empty state and books",
+      "tests": {
+        "needs": ["library/books.py"],
+        "smoke": "python3 -c \"from library.books import new_state, add_book, find_book, set_copies, remove_book; s = new_state(); add_book(s, 'b1', 'T', 'A', 2000); find_book(s, 'b1'); set_copies(s, 'b1', 2); remove_book(s, 'b1')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_books.py"
+      }
+    },
+    {
+      "id": "members",
+      "title": "Members",
+      "tests": {
+        "needs": ["library/members.py"],
+        "smoke": "python3 -c \"from library.members import add_member, find_member, rename_member, remove_member, list_members; s = {'books': {}, 'members': {}, 'loans': [], 'reservations': [], 'fines': {}, 'history': []}; add_member(s, 'm1', 'Ann', '2024-01-01'); find_member(s, 'm1'); rename_member(s, 'm1', 'Bo'); list_members(s); remove_member(s, 'm1')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_members.py"
+      }
+    },
+    {
+      "id": "loans",
+      "title": "Lending a book out",
+      "tests": {
+        "needs": ["library/loans.py"],
+        "smoke": "python3 -c \"from library.loans import open_loans, copies_available, holds, lend; s = {'books': {'b1': {'id': 'b1', 'title': 'T', 'author': 'A', 'year': 2000, 'copies': 1}}, 'members': {'m1': {'id': 'm1', 'name': 'N', 'joined': '2024-01-01'}}, 'loans': [], 'reservations': [], 'fines': {}, 'history': []}; copies_available(s, 'b1'); lend(s, 'b1', 'm1', '2024-03-01', '2024-03-15'); open_loans(s); holds(s, 'm1', 'b1')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_loans.py"
+      }
+    },
+    {
+      "id": "due-dates",
+      "title": "Due dates and renewals",
+      "tests": {
+        "needs": ["library/due.py"],
+        "smoke": "python3 -c \"from library.due import due_date, days_late, overdue_loans, renew; s = {'books': {}, 'members': {}, 'loans': [], 'reservations': [], 'fines': {}, 'history': []}; due_date('2024-03-04'); days_late('2024-03-01', '2024-03-05'); overdue_loans(s, '2024-03-05'); renew(s, {'book': 'b', 'member': 'm', 'out': '2024-03-01', 'due': '2024-03-15', 'returned': None}, '2024-03-05')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_due_dates.py"
+      }
+    },
+    {
+      "id": "returns",
+      "title": "Returning books",
+      "tests": {
+        "needs": ["library/returns.py"],
+        "smoke": "python3 -c \"from library.returns import return_book, return_all, was_late, late_returns; s = {'books': {}, 'members': {}, 'loans': [{'book': 'b', 'member': 'm', 'out': '2024-03-01', 'due': '2024-03-15', 'returned': None}], 'reservations': [], 'fines': {}, 'history': []}; return_book(s, 'b', 'm', '2024-03-05'); return_all(s, 'm', '2024-03-05'); was_late(s['loans'][0]); late_returns(s)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_returns.py"
+      }
+    },
+    {
+      "id": "fines",
+      "title": "Fines in cents",
+      "tests": {
+        "needs": ["library/fines.py"],
+        "smoke": "python3 -c \"from library.fines import fine_for, owed, charge, pay, waive, format_cents, debtors; s = {'books': {}, 'members': {}, 'loans': [], 'reservations': [], 'fines': {}, 'history': []}; fine_for({'book': 'b', 'member': 'm', 'out': '2024-03-01', 'due': '2024-03-15', 'returned': None}, '2024-03-20'); charge(s, 'm', 50); owed(s, 'm'); pay(s, 'm', 25); waive(s, 'm'); format_cents(125); debtors(s)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_fines.py"
+      }
+    },
+    {
+      "id": "reservations",
+      "title": "Reservation queues",
+      "tests": {
+        "needs": ["library/reservations.py"],
+        "smoke": "python3 -c \"from library.reservations import reserve, cancel, queue, next_in_line, expire_reservations; s = {'books': {'b1': {'id': 'b1', 'title': 'T', 'author': 'A', 'year': 2000, 'copies': 1}}, 'members': {'m1': {'id': 'm1', 'name': 'N', 'joined': '2024-01-01'}}, 'loans': [], 'reservations': [], 'fines': {}, 'history': []}; reserve(s, 'b1', 'm1', '2024-03-01'); queue(s, 'b1'); next_in_line(s, 'b1'); expire_reservations(s, '2024-03-02'); cancel(s, 'b1', 'm1')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_reservations.py"
+      }
+    },
+    {
+      "id": "search",
+      "title": "Searching books and members",
+      "tests": {
+        "needs": ["library/search.py"],
+        "smoke": "python3 -c \"from library.search import search_books, books_by_author, books_in_years, search_members; s = {'books': {}, 'members': {}, 'loans': [], 'reservations': [], 'fines': {}, 'history': []}; search_books(s, 'dune'); books_by_author(s, 'a'); books_in_years(s, 1900, 2000); search_members(s, 'ann')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_search.py"
+      }
+    },
+    {
+      "id": "limits",
+      "title": "Borrowing limits",
+      "tests": {
+        "needs": ["library/limits.py"],
+        "smoke": "python3 -c \"from library.limits import can_borrow, loans_left, blocked_members; s = {'books': {}, 'members': {}, 'loans': [], 'reservations': [], 'fines': {}, 'history': []}; can_borrow(s, 'm1', '2024-03-01'); loans_left(s, 'm1'); blocked_members(s, '2024-03-01')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_limits.py"
+      }
+    },
+    {
+      "id": "history",
+      "title": "The history of events",
+      "tests": {
+        "needs": ["library/history.py"],
+        "smoke": "python3 -c \"from library.history import record, member_history, book_history, events_between, counts_by_kind, last_event; s = {'books': {}, 'members': {}, 'loans': [], 'reservations': [], 'fines': {}, 'history': []}; record(s, '2024-03-01', 'lend', 'b1', 'm1'); member_history(s, 'm1'); book_history(s, 'b1'); events_between(s, '2024-01-01', '2024-12-31'); counts_by_kind(s); last_event(s)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_history.py"
+      }
+    },
+    {
+      "id": "save",
+      "title": "Saving to JSON and exporting CSV",
+      "tests": {
+        "needs": ["library/save.py"],
+        "smoke": "python3 -c \"import os, tempfile; from library.save import save, export_books_csv, export_members_csv; s = {'books': {}, 'members': {}, 'loans': [], 'reservations': [], 'fines': {}, 'history': []}; d = tempfile.mkdtemp(); save(s, os.path.join(d, 'lib.json')); export_books_csv(s, os.path.join(d, 'b.csv')); export_members_csv(s, os.path.join(d, 'm.csv'))\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_save.py"
+      }
+    },
+    {
+      "id": "load",
+      "title": "Loading from JSON and importing CSV",
+      "tests": {
+        "needs": ["library/load.py"],
+        "smoke": "python3 -c \"import os, tempfile; from library.load import load, load_or_new, import_books_csv; d = tempfile.mkdtemp(); p = os.path.join(d, 'lib.json'); open(p, 'w').write('{\\\"books\\\": {}, \\\"members\\\": {}, \\\"loans\\\": [], \\\"reservations\\\": [], \\\"fines\\\": {}, \\\"history\\\": []}'); s = load(p); load_or_new(os.path.join(d, 'none.json')); c = os.path.join(d, 'b.csv'); open(c, 'w').write('id,title,author,year,copies\\n'); import_books_csv(s, c)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_load.py"
+      }
+    },
+    {
+      "id": "reports",
+      "title": "Plain-text reports",
+      "tests": {
+        "needs": ["library/reports.py"],
+        "smoke": "python3 -c \"from library.reports import summary, overdue_report, member_statement; s = {'books': {}, 'members': {'m1': {'id': 'm1', 'name': 'N', 'joined': '2024-01-01'}}, 'loans': [], 'reservations': [], 'fines': {}, 'history': []}; summary(s, '2024-03-01'); overdue_report(s, '2024-03-01'); member_statement(s, 'm1', '2024-03-01')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_reports.py"
+      }
+    },
+    {
+      "id": "command-line",
+      "title": "The command line",
+      "tests": {
+        "needs": ["library/cli.py", "library/__main__.py"],
+        "smoke": "python3 -m library --file library-smoke.json --today 2024-03-04 add-book b1 Dune \"Frank Herbert\" 1965",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_command_line.py"
+      }
+    }
+  ]
+}
