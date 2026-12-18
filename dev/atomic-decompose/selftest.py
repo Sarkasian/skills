@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.normpath(os.path.join(HERE, "..", "..", "skills", "atomic-decompose"))
@@ -1109,6 +1110,425 @@ def test_trial_observer():
     p = subprocess.run([sys.executable, observer], capture_output=True, text=True, encoding="utf-8", input="{}")
     check(p.returncode == 0 and p.stdout.strip() == "{}" and len(read(out).splitlines()) == 5,
           "with no file argument it still answers {} and writes nothing")
+
+
+class FakeDocker:
+    """A stand-in for the container engine (`trial.py run --image` with `docker=`): records every call, answers Pi Web's
+    routes from a table and plays one list of stream lines per event stream. Nothing is started. A stream item that is
+    callable runs instead of being read, so a test can write the cut file or the store at that moment."""
+
+    def __init__(self, t, images=(), streams=(), fail=(), sessions=None, stats=None, compacted=(), broken=()):
+        self.t, self.calls, self.alive = t, [], []
+        self.images = dict(images)  # name -> id
+        self.streams = [list(s) for s in streams]
+        self.fail = set(fail)  # the first two arguments of a call that fails
+        self.broken = set(broken)  # (method, path) of a request whose exec fails, as when Pi Web is not up
+        self.sessions = sessions if sessions is not None else [{"id": "s1", "path": "/s/s1.jsonl"}]
+        self.stats = stats if stats is not None else {"s1": (100, 10)}
+        self.compacted = set(compacted)  # session ids whose file holds a compaction entry
+        self.prompts, self.made, self.workspace, self.agent = [], 0, None, None
+
+    def __call__(self, *args, stream=False, input=None, timeout=600):
+        self.calls.append(args)
+        done = lambda code=0, out="", err="": subprocess.CompletedProcess(args, code, out, err)  # noqa: E731
+        if args[:2] in self.fail:
+            return done(1, "", "fake: that step fails")
+        if stream:
+            return self.play(self.streams.pop(0) if self.streams else [])
+        if args[:2] == ("image", "inspect"):
+            return done(0, self.images[args[-1]] + "\n") if args[-1] in self.images else done(1, "", "No such image")
+        if args[0] == "network":
+            return done()
+        if args[0] == "run":
+            if "--rm" in args:  # the probe, or `python3 --version`
+                return done(0, "Python 3.11.2\n" if args[-1] == "--version" else "model answers\nwiki answers\nsealed yes\n")
+            for i, a in enumerate(args):
+                if a == "-v":
+                    host, guest = args[i + 1].replace(":ro", "").rsplit(":", 1)
+                    if guest == self.t.WORK:
+                        self.workspace = host
+                    if guest == self.t.AGENT:
+                        self.agent = host
+            self.alive.append(args[args.index("--name") + 1])
+            return done(0, "cid\n")
+        if args[0] == "rm":
+            if args[-1] in self.alive:
+                self.alive.remove(args[-1])
+            return done()
+        if args[0] == "cp":
+            if ":" in args[1] and not args[1][1:3] == ":\\":  # out of the container: a session file
+                sid = os.path.basename(args[1]).split(".")[0]
+                lines = [json.dumps({"type": "session", "id": sid})] + ([json.dumps({"type": "compaction"})] if sid in self.compacted else [])
+                write(args[2], "\n".join(lines) + "\n")
+            return done()
+        if args[0] == "exec":
+            if self.t.HTTP in args:
+                return self.http(args[-3], args[-2], input)
+            if "install" in args:
+                write(os.path.join(self.agent, "extensions", "atomic-decompose.loaded"), "2026-12-18T10:00:00Z\n")
+            if args[-2:] == ("cat", "/app/package.json"):
+                return done(0, '{"version": "0.22.2"}')
+            if args[-1].endswith("pi-coding-agent/package.json"):
+                return done(0, '{"version": "1.10.0"}')
+            return done()
+        return done(1, "", f"fake: unknown call {args}")
+
+    def play(self, items):
+        for item in items:
+            if callable(item):
+                item(self)
+            else:
+                yield item
+
+    def http(self, method, path, body):
+        def answer(status, data):
+            return subprocess.CompletedProcess(None, 0, f"{status}\n{json.dumps(data)}", "")
+        sent = json.loads(body) if body else {}
+        if (method, path) in self.broken:
+            return subprocess.CompletedProcess(None, 1, "", "urllib.error.URLError: connection refused")
+        if (method, path) == ("GET", "/api/sessions"):
+            return answer(200, {"sessions": self.sessions})
+        if (method, path) == ("POST", "/api/agent/new"):
+            self.made += 1
+            return answer(200, {"success": True, "sessionId": f"s{self.made}",
+                                "model": {"provider": sent.get("provider"), "modelId": sent.get("modelId")}})
+        if method == "POST" and path.startswith("/api/agent/"):
+            self.prompts.append(sent.get("message"))
+            return answer(200, {"success": True})
+        if method == "GET" and path.startswith("/api/sessions/"):
+            sid = path.split("/")[3].split("?")[0]
+            if sid not in self.stats:
+                return answer(500, {"error": "fake: no such session"})
+            i, o = self.stats[sid]
+            return answer(200, {"sessionId": sid, "filePath": f"/s/{sid}.jsonl",
+                                "stats": {"tokens": {"input": i, "output": o, "cacheRead": 0, "cacheWrite": 0, "total": i + o}}})
+        return answer(404, {"error": "fake: no such route"})
+
+    def of(self, *head):
+        return [c for c in self.calls if c[:len(head)] == head]
+
+    def boxes(self):
+        """The `run -d` calls that started a Pi container (not the gate's)."""
+        return [c for c in self.of("run", "-d", "--name") if c[3].startswith("adt-pi-")]
+
+
+def store_at(workspace, states, status="running", kinds=None):
+    """Write a DM-3 state and a DM-2 plan of one run under the workspace's store; `states` maps part id to state."""
+    run = os.path.join(workspace, ".atomic-decompose", "run-1")
+    kinds = kinds or {k: "do" for k in states}
+    write(os.path.join(run, "plan.json"), json.dumps({"parts": [{"id": k, "kind": v} for k, v in kinds.items()]}))
+    write(os.path.join(run, "state.json"), json.dumps({"status": status, "parts": {k: {"state": v} for k, v in states.items()}}))
+
+
+EV = lambda kind, **more: json.dumps({"type": kind, **more})  # noqa: E731
+PI_OPTIONS = dict(subagents=2, base_url="http://model.local:8000/v1", model="small-model", wiki_url="http://wiki.local:8080")
+
+
+def pi_setup(name, kind="code"):
+    t = trial_module()
+    tasks = os.path.join(TMP, f"tasks-{name}")
+    make_task(tasks, "tuning", "t1", kind=kind)
+    return t, dict(tasks_dir=tasks, skill_dir=fake_skill(f"{name}-skill"), home=home_folder(name)), os.path.join(TMP, f"out {name}")
+
+
+def with_key(fn):
+    """Run `fn` with a made-up key in the environment, as `run` needs, and put the environment back."""
+    before = os.environ.get("OPENAI_API_KEY")
+    os.environ["OPENAI_API_KEY"] = "sk-made-up-secret-value"
+    try:
+        return fn()
+    finally:
+        if before is None:
+            del os.environ["OPENAI_API_KEY"]
+        else:
+            os.environ["OPENAI_API_KEY"] = before
+
+
+def no_secret_under(folder, calls):
+    """The key's value is in no file under the folder and in no recorded engine call."""
+    files = [os.path.join(d, f) for d, _, fs in os.walk(folder) for f in fs]
+    leaked = [f for f in files if "sk-made-up-secret-value" in read(f)] + [c for c in calls if "sk-made-up-secret-value" in " ".join(map(str, c))]
+    check(not leaked, f"the key's value is written nowhere and passed to the engine by name alone: {leaked[:3]}")
+
+
+def test_trial_seal_and_unseal():
+    t = trial_module()
+    fake = FakeDocker(t)
+    net, gate = t.seal("x", "img", "http://model.local:8000/v1", "http://wiki.local:8080", docker=fake)
+    create = fake.of("network", "create")[0]
+    check("--internal" in create and net in create, f"the sealed network is made with --internal (DD-18): {create}")
+    run = fake.of("run")[0]
+    forwards = [a for a in run if re.match(r"\d+=", a)]
+    check(forwards == ["8001=model.local:8000,http", "8002=wiki.local:8080"] and t.FORWARD in run and "img" in run,
+          f"the gate forwards exactly two things, the model host and the Wikipedia copy: {forwards}")
+    check(fake.of("network", "connect")[0][-3:] == ("gate", net, gate), "the gate joins the net under the alias `gate`")
+    t.unseal(net, gate, docker=fake)
+    check(fake.calls[-2:] == [("rm", "-f", gate), ("network", "rm", net)], f"unseal removes the gate, then the net: {fake.calls[-2:]}")
+    fake = FakeDocker(t, fail=[("network", "connect")])
+    try:
+        t.seal("x", "img", "http://model.local:8000/v1", "http://wiki.local:8080", docker=fake)
+        check(False, "a seal step that fails is refused")
+    except t.Refusal as e:
+        check(e.code == "seal" and ("rm", "-f", "adt-gate-x") in fake.calls and ("network", "rm", "adt-net-x") in fake.calls,
+              f"a seal step that fails is refused [{e.code}] and what was made is removed: {fake.calls[-2:]}")
+    for bad in ("https://model.local/v1", "model.local:8000"):
+        try:
+            t.host_port(bad)
+            check(False, f"{bad} is refused: the gate carries plain http")
+        except t.Refusal as e:
+            check(e.code == "usage", f"{bad} is refused: the gate carries plain http")
+
+
+def test_trial_wait_settled():
+    t = trial_module()
+    ev = lambda kind, **more: {"type": kind, **more}  # noqa: E731
+    check(t.wait_settled([ev("heartbeat"), None, ev("agent_settled", aborted=False)]) == "settled", "agent_settled settles the wait")
+    seen = []
+    events = [ev("agent_settled", aborted=False, subagentsActive=True), ev("heartbeat"), ev("agent_settled", aborted=False)]
+    check(t.wait_settled(e for e in events if not seen.append(e)) == "settled" and len(seen) == 3,
+          f"agent_settled with subagentsActive keeps waiting: {len(seen)} events read")
+    check(t.wait_settled([ev("connected"), ev("heartbeat")]) == "closed" and t.wait_settled([ev("session_ended")]) == "closed",
+          "a stream that ends, or session_ended, before the run settles is closed")
+    cut = os.path.join(TMP, "wait", "cut")
+
+    def arrive():
+        write(cut, "now\n")
+        return None
+    check(t.wait_settled([ev("heartbeat"), arrive(), ev("heartbeat")], cut=cut) == "cut", "the cut file ends the wait as cut")
+    flags = iter([False, False, True])
+    check(t.wait_settled([None, None, None], watch=lambda: next(flags)) == "watched", "watch() ends the wait as watched")
+    check(t.wait_settled(t.stream_events(iter(['{"type": "heartbeat"}', "not json", '{"type": "agent_settled", "aborted": false}']),
+                                         tick=0.05)) == "settled", "stream_events parses the lines and skips a torn one")
+
+
+def test_trial_run_pi():
+    t, kw, out = pi_setup("run")
+    # the bare arm: a compaction, a sub-agent session; every DM-12 field
+    sessions = [{"id": "s1", "path": "/s/s1.jsonl"}, {"id": "sub", "path": "/s/sub.jsonl", "relation": {"kind": "subagent", "parentSessionId": "s1"}},
+                {"id": "other", "path": "/s/other.jsonl"}]
+    fake = FakeDocker(t, images={"pi-py:1": "sha256:abc"}, streams=[[EV("connected"), EV("heartbeat"), EV("agent_settled", aborted=False)]],
+                      sessions=sessions, stats={"s1": (100, 10), "sub": (20, 2), "other": (1000, 1000)}, compacted=["s1"])
+    said = []
+    rec = with_key(lambda: t.run("pi", "t1", "bare", 1, out, image="pi-py:1", docker=fake, say=said.append, tick=0.05, **PI_OPTIONS, **kw))
+    trial = os.path.join(out, "pi", "t1", "bare-1-1")
+    on_disk = json.load(open(os.path.join(trial, "trial.json"), encoding="utf-8"))
+    check(on_disk == rec and set(rec) == set(t.dm12({})), f"run writes trial.json with every DM-12 field: {sorted(set(t.dm12({})) ^ set(rec))}")
+    check(rec["tokens"] == 132 and rec["tokens_note"] is None, f"tokens are input + output over the run's session and its sub-agents: {rec['tokens']}")
+    check(rec["image"] == "sha256:abc" and rec["harness"] == "pi-web" and rec["harness_version"] == "0.22.2 (pi 1.10.0)"
+          and rec["model"] == "small-model" and rec["model_version"] == "small-model" and rec["engine_version"] == "9.9.9",
+          f"the image id, harness and versions: {rec}")
+    check(rec["one_pass"] is False and rec["ended_with_report"] is None and rec["cut_off"] is False and rec["left_out"] is None
+          and rec["interrupt"] is False and rec["started"] and rec["ended"] and rec["seconds"] is not None and rec["seconds"] >= 0,
+          f"a compaction makes one_pass false; the bare arm has no report: {rec}")
+    check(sorted(os.listdir(os.path.join(trial, "transcript"))) == ["s1.jsonl", "sub.jsonl"], "the session files of run and sub-agents are copied")
+    check(fake.prompts == [json.load(open(os.path.join(trial, "prepare.json"), encoding="utf-8"))["prompt"]], "the task text is the one prompt")
+    start = fake.boxes()[0]
+    check(start[3] == "adt-pi-t1-bare-1-1-%d" % os.getpid(), f"the container is named after the trial: {start[3]}")
+    env = [start[i + 1] for i, a in enumerate(start) if a == "-e"]
+    check(set(env) == {"PI_CODING_AGENT_DIR=/agent", "PI_OFFLINE=1", "PI_WEB_IDLE_TIMEOUT_MS=0", "WIKI_URL=http://gate:8002", "OPENAI_API_KEY"}
+          and "--network" in start and "sleep" in start, f"the container's environment, the key by name: {env}")
+    check(any(c[:2] == ("cp", t.WIKI) and c[2].endswith(":/usr/local/bin/wiki") for c in fake.calls), "wiki.py goes in as the command `wiki`")
+    check(not any("install" in c for c in fake.of("exec")), "the bare arm runs no install")
+    sealed = json.load(open(os.path.join(trial, "models.sealed.json"), encoding="utf-8"))
+    check(sealed["providers"]["trial"]["baseUrl"] == "http://gate:8001/v1" and sealed["providers"]["trial"]["models"] == [{"id": "small-model"}]
+          and any(a.endswith("models.sealed.json:/agent/models.json:ro") for a in start),
+          f"inside the net the model is reached through the gate: {sealed}")
+    check(not fake.alive and ("network", "rm", start[5]) in fake.calls, f"container and net are removed: {fake.alive}")
+    no_secret_under(trial, fake.calls)
+    # the system arm: install pi runs before Pi Web, the store shows a run that ended
+    fake = FakeDocker(t, images={"pi-py:1": "sha256:abc"}, streams=[[
+        EV("connected"), lambda f: store_at(f.workspace, {"a": "done"}, status="ended"), EV("agent_settled", aborted=False)]])
+    rec = with_key(lambda: t.run("pi", "t1", "system", 1, out, image="pi-py:1", one_pass="size", docker=fake, say=said.append, tick=0.05,
+                                 **PI_OPTIONS, **kw))
+    order = [c for c in fake.of("exec") if "install" in c or "bin/pi-web.js" in c]
+    check(len(order) == 2 and order[0][-4:] == ("install", "pi", "--agent-dir", "/agent") and "bin/pi-web.js" in order[1]
+          and "/agent/skills/atomic-decompose/scripts/decompose.py" in order[0],
+          f"the system arm runs the copied engine's `install pi --agent-dir` before Pi Web starts: {order}")
+    check(rec["one_pass"] is False and rec["ended_with_report"] is True and rec["tokens"] == 110 and rec["settings"] == {"one_pass": "size", "subagents": 2},
+          f"a run was started and ended with a report: {rec}")
+    # the stream closes before the run settles: left out as a harness failure, with what was saved
+    fake = FakeDocker(t, images={"pi-py:1": "sha256:abc"}, streams=[[EV("connected"), EV("heartbeat")]])
+    rec = with_key(lambda: t.run("pi", "t1", "bare", 2, out, image="pi-py:1", docker=fake, say=said.append, tick=0.05, **PI_OPTIONS, **kw))
+    check(rec["left_out"].startswith("harness failed") and rec["tokens"] == 110 and rec["started"] and not fake.alive,
+          f"a stream that closes first leaves the run out as a harness failure, with its tokens saved: {rec}")
+    # a request fails: still left out, container and net removed
+    fake = FakeDocker(t, images={"pi-py:1": "sha256:abc"}, streams=[[EV("connected"), EV("agent_settled", aborted=False)]], stats={})
+    rec = with_key(lambda: t.run("pi", "t1", "bare", 1, out, attempt=2, image="pi-py:1", docker=fake, say=said.append, tick=0.05, **PI_OPTIONS, **kw))
+    check(rec["left_out"].startswith("harness failed") and rec["tokens"] is None and not fake.alive and fake.of("network", "rm"),
+          f"a failed request leaves the run out; container and net are removed: {rec['left_out']} {fake.alive}")
+    fake = FakeDocker(t, images={"pi-py:1": "sha256:abc"}, broken=[("POST", "/api/agent/new")])
+    rec = with_key(lambda: t.run("pi", "t1", "bare", 1, out, attempt=3, image="pi-py:1", docker=fake, say=said.append, tick=0.05, **PI_OPTIONS, **kw))
+    check(rec["left_out"].startswith("harness failed") and not fake.alive and fake.of("network", "rm"),
+          f"a request that cannot be made leaves the run out; container and net are removed: {rec['left_out']}")
+    # the cut file
+    def cut_it(f):
+        t.cut("pi", "t1", "bare", 1, out, attempt=4, say=said.append)
+    fake = FakeDocker(t, images={"pi-py:1": "sha256:abc"}, streams=[[EV("connected"), cut_it, EV("heartbeat"), EV("heartbeat")]])
+    rec = with_key(lambda: t.run("pi", "t1", "bare", 1, out, attempt=4, image="pi-py:1", docker=fake, say=said.append, tick=0.05, **PI_OPTIONS, **kw))
+    check(rec["cut_off"] is True and rec["left_out"] is None and rec["tokens"] == 110 and not fake.alive,
+          f"the cut file ends the container; cut_off true, left_out null, what the run left collected: {rec}")
+    trial_refused("collected", "cut", "--pair", "pi", "--task", "t1", "--arm", "bare", "--n", "1", "--out", out, "--attempt", "4")
+    trial_refused("no-trial", "cut", "--pair", "pi", "--task", "t1", "--arm", "bare", "--n", "1", "--out", out, "--attempt", "9")
+    # refusals of a real run
+    cli = ("run", "--pair", "pi", "--task", "t1", "--arm", "bare", "--n", "1", "--out", out, "--attempt", "5", "--subagents", "2",
+           "--base-url", PI_OPTIONS["base_url"], "--model", "small-model", "--tasks", kw["tasks_dir"], "--skill", kw["skill_dir"],
+           "--home", kw["home"])
+    err = with_key(lambda: trial_refused("no-image", *cli, "--wiki-url", PI_OPTIONS["wiki_url"]))
+    check("--image" in err and "Dockerfile.pi-python" in err, f"a Pi run without --image is refused: {err[:200]}")
+    before = os.environ.pop("OPENAI_API_KEY", None)
+    try:
+        trial_refused("key", *cli, "--wiki-url", PI_OPTIONS["wiki_url"], "--image", "x")
+    finally:
+        if before is not None:
+            os.environ["OPENAI_API_KEY"] = before
+    try:
+        with_key(lambda: t.run("pi", "t1", "bare", 1, out, attempt=5, image="not-here:1", docker=FakeDocker(t), **PI_OPTIONS, **kw))
+        check(False, "an image the machine does not hold is refused")
+    except t.Refusal as e:
+        check(e.code == "image-missing" and "not-here:1" in str(e), f"an image the machine does not hold is refused [{e.code}]: {e}")
+    err = trial_refused("usage", "run", "--pair", "cursor", "--task", "t1", "--arm", "bare", "--n", "1", "--out", out, "--wiki-url", "http://w")
+    check("prepare" in err and "collect" in err, f"`run --pair cursor` is refused naming prepare and collect: {err[:200]}")
+    trial_refused("usage", *cli, "--image", "x")  # no --wiki-url
+    check(not os.path.exists(os.path.join(out, "pi", "t1", "bare-1-5")), "a refused run makes no trial folder")
+
+
+def test_trial_run_dry_run():
+    t, kw, out = pi_setup("dry", kind="research")
+    cli = lambda arm, *more: trial_cli("run", "--pair", "pi", "--task", "t1", "--arm", arm, "--n", "1", "--out", out, "--subagents", "2",  # noqa: E731
+                                       "--base-url", PI_OPTIONS["base_url"], "--model", "small-model", "--wiki-url", PI_OPTIONS["wiki_url"],
+                                       "--tasks", kw["tasks_dir"], "--skill", kw["skill_dir"], "--home", kw["home"], "--dry-run", *more)
+    said = {}
+    for arm in ("system", "bare"):
+        code, said[arm], err = cli(arm)
+        check(code == 0 and "image (none: give --image): missing" in said[arm] and said[arm].count("not made") == len(t.CHECKS),
+              f"run --dry-run without --image does not refuse: it reports the image missing and the checks not made: {code} {err[:200]}")
+    prompt = lambda s: s.split("Prompt:\n---\n", 1)[1]  # noqa: E731
+    check(prompt(said["system"]) == prompt(said["bare"]) and "wiki" in prompt(said["system"]), "both arms print the same prompt, naming wiki")
+    check(not os.path.exists(out), "a dry run makes no trial folder")
+    said = []
+    seen = t.run("pi", "t1", "system", 1, out, image="not-held:1", dry_run=True, docker=FakeDocker(t), say=said.append, **PI_OPTIONS, **kw)
+    check(all(v == "not made" for v in seen.values()) and "missing on this machine" in "\n".join(said) and not os.path.exists(out),
+          f"an image the machine does not hold: reported, checks not made, no trial: {seen}")
+    fake = FakeDocker(t, images={"pi-py:1": "sha256:abc"})
+    seen = t.run("pi", "t1", "system", 1, out, image="pi-py:1", dry_run=True, docker=fake, say=said.append, **PI_OPTIONS, **kw)
+    check(seen["python in the image"].startswith("yes") and seen["model host through the gate"] == "answers"
+          and seen["Wikipedia copy through the gate"] == "answers" and seen["sealed, no way out"] == "yes"
+          and seen["Pi Web routes"].startswith("answer") and seen["new session's model"] == "'small-model', as --model"
+          and seen["Pi hook loaded"].startswith("yes"), f"with the image held, the dry run reports each API-12 check: {seen}")
+    check(not os.path.exists(out) and not fake.alive and fake.of("network", "rm") and not fake.prompts,
+          "the dry run makes no trial, sends no prompt, and removes container and net")
+    seen = t.run("pi", "t1", "bare", 1, out, image="pi-py:1", dry_run=True, docker=FakeDocker(t, images={"pi-py:1": "x"}), say=said.append,
+                 **PI_OPTIONS, **kw)
+    check(seen["Pi hook loaded"] == "not asked in the bare arm", f"the bare arm has no hook to load: {seen['Pi hook loaded']}")
+
+
+def test_trial_should_interrupt():
+    t = trial_module()
+    plan = {"parts": [{"id": "a", "kind": "do"}, {"id": "b", "kind": "do"}, {"id": "s", "kind": "split"}, {"id": "q", "kind": "ask"}]}
+    state = lambda **parts: {"status": "running", "parts": {k: {"state": v} for k, v in parts.items()}}  # noqa: E731
+    check(t.should_interrupt(state(a="pending", b="pending"), plan) is False, "nothing running: no")
+    check(t.should_interrupt(state(a="running", b="pending"), plan) is False, "one running, none finished: no")
+    check(t.should_interrupt(state(a="reported", b="running"), plan) is True, "one reported and another running: yes")
+    check(t.should_interrupt(state(a="done", b="running"), plan) is True, "one done and another running: yes")
+    check(t.should_interrupt(state(a="done", b="failed"), plan) is False, "one done and another failed: no")
+    check(t.should_interrupt(state(s="done", b="running"), plan) is False and t.should_interrupt(state(a="done", q="running"), plan) is False,
+          "a split or ask part does not count on either side")
+    check(t.should_interrupt(None, None) is False and t.should_interrupt(state(a="done", b="running"), None) is False,
+          "no state or no plan: no")
+
+
+def test_trial_interrupt_pi():
+    t, kw, out = pi_setup("interrupt")
+    said = []
+    moment = lambda f: store_at(f.workspace, {"a": "done", "b": "running"})  # noqa: E731
+    fake = FakeDocker(t, images={"pi-py:1": "sha256:abc"}, stats={"s1": (100, 10), "s2": (30, 3)},
+                      streams=[[EV("connected"), moment, EV("heartbeat"), EV("heartbeat")], [EV("connected"), EV("agent_settled", aborted=False)]])
+    rec = with_key(lambda: t.interrupt("pi", "t1", out, image="pi-py:1", docker=fake, say=said.append, tick=0.05, **PI_OPTIONS, **kw))
+    trial = os.path.join(out, "pi", "t1", "interrupt-1")
+    check(os.path.isfile(os.path.join(trial, "trial.json")) and os.path.isfile(os.path.join(trial, "state-at-kill.json")),
+          f"the interruption test lives in interrupt-<attempt> with the state copied at the kill: {os.listdir(trial)}")
+    check(json.load(open(os.path.join(trial, "state-at-kill.json"), encoding="utf-8"))["parts"]["b"]["state"] == "running", "the copy is the state at that moment")
+    check(rec["interrupt"] is True and rec["interrupted_at"] and rec["left_out"] is None and rec["arm"] == "system" and rec["n"] == 1
+          and rec["settings"]["one_pass"] == "always" and rec["tokens"] == 143, f"interrupt true, interrupted_at set, one_pass always, tokens of both: {rec}")
+    config = json.load(open(os.path.join(trial, "workspace", ".atomic-decompose", "config.json"), encoding="utf-8"))
+    check(config["one_pass"] == "always", f"the store's config says one_pass always: {config}")
+    starts = fake.boxes()
+    mounts = lambda c: sorted(c[i + 1] for i, a in enumerate(c) if a == "-v")  # noqa: E731
+    check(len(starts) == 2 and mounts(starts[0]) == mounts(starts[1]) and starts[0][3] != starts[1][3],
+          f"a second container is started on the same workspace and agent folder: {[c[3] for c in starts]}")
+    rm = [i for i, c in enumerate(fake.calls) if c[:2] == ("rm", "-f") and c[2] == starts[0][3]]
+    second = fake.calls.index(starts[1])
+    check(rm and rm[0] < second, "the first container is ended before the second starts")
+    check(fake.prompts == [fake.prompts[0]] * 2 and fake.made == 2, "the same text goes to a new session")
+    check(sum("install" in c for c in fake.of("exec")) == 1, "install pi runs once: the agent folder already holds the hook")
+    check(not fake.alive, "both containers are gone")
+    no_secret_under(trial, fake.calls)
+    # the run settles first
+    fake = FakeDocker(t, images={"pi-py:1": "sha256:abc"}, streams=[[EV("connected"), EV("agent_settled", aborted=False)]])
+    said = []
+    rec = with_key(lambda: t.interrupt("pi", "t1", out, attempt=2, image="pi-py:1", docker=fake, say=said.append, tick=0.05, **PI_OPTIONS, **kw))
+    check(rec["interrupted_at"] is None and rec["left_out"] == t.NOT_INTERRUPTED and rec["interrupt"] is True and len(fake.boxes()) == 1
+          and not os.path.exists(os.path.join(out, "pi", "t1", "interrupt-2", "state-at-kill.json")),
+          f"a run that settles first ends nothing and is written with the left_out note: {rec}")
+    check("--attempt 3" in "\n".join(said) and "interrupt --pair pi --task t1" in "\n".join(said), f"and the next attempt's command is printed: {said[-1]}")
+    # refusals
+    make_task(kw["tasks_dir"], "judged", "j1")
+    try:
+        with_key(lambda: t.interrupt("pi", "j1", out, image="pi-py:1", docker=fake, **PI_OPTIONS, **kw))
+        check(False, "a judged task is refused")
+    except t.Refusal as e:
+        check(e.code == "judged" and "FR-7" in str(e), f"a judged task is refused [{e.code}]: {e}")
+    code, _, err = trial_cli("interrupt", "--pair", "pi", "--task", "t1", "--out", out, "--one-pass", "always", "--dry-run")
+    check(code == 2 and "--one-pass" in err, f"interrupt takes no --one-pass: it writes always itself: {err[:200]}")
+
+
+def test_trial_interrupt_cursor():
+    t, kw, out = pi_setup("interrupt-cursor")
+    tasks = kw["tasks_dir"]
+    ws = os.path.join(tasks, "tuning", "t1", "workspace")
+    store_at(ws, {"a": "reported", "b": "running"})  # the moment is there as soon as the copy is made
+    trial = os.path.join(out, "cursor", "t1", "interrupt-1")
+    asked = []
+
+    def owner(prompt):
+        asked.append(prompt)
+        for _ in range(200):  # the owner's Enter comes after the copy
+            if os.path.isfile(os.path.join(trial, "state-at-kill.json")):
+                break
+            time.sleep(0.05)
+        write(os.path.join(trial, "observe.jsonl"), observe_lines(("start", {}), ("stop", {"tokens": {"input": 5, "output": 1}})))
+        return ""
+    said = []
+    rec = t.interrupt("cursor", "t1", out, ask=owner, say=said.append, tick=0.05, tasks_dir=tasks, skill_dir=kw["skill_dir"], home=kw["home"])
+    text = "\n".join(said)
+    check(rec["interrupt"] is True and rec["interrupted_at"] and rec["left_out"] is None and rec["tokens"] == 6 and rec["harness"] == "cursor"
+          and rec["arm"] == "system" and rec["settings"]["one_pass"] == "always", f"the Cursor interruption test's record: {rec}")
+    check(os.path.isfile(os.path.join(trial, "state-at-kill.json")) and len(asked) == 1 and "Close the Cursor app" in text
+          and "same text" in text, f"the state is copied and the owner told to close the app and paste the same text: {text[-300:]}")
+    check(read(os.path.join(trial, "workspace", ".cursor", "skills", "atomic-decompose", "scripts", "decompose.py.args")).startswith("install cursor"),
+          "the trial is prepared as `prepare` does for the Cursor system arm")
+    # the chat rests first
+    shutil.rmtree(os.path.join(ws, ".atomic-decompose"))
+    rec = t.interrupt("cursor", "t1", out, attempt=2, ask=lambda _: "", say=said.append, tick=0.05, tasks_dir=tasks, skill_dir=kw["skill_dir"],
+                      home=kw["home"])
+    check(rec["left_out"] == t.NOT_INTERRUPTED and rec["interrupted_at"] is None and "--attempt 3" in said[-1],
+          f"the owner's Enter before the moment: left out with the note, next attempt printed: {rec['left_out']} {said[-1]}")
+
+
+def test_trial_pi_files():
+    text = read(os.path.join(TRIAL_DIR, "pi-event-log.ts"))
+    check("export default function" in text and "pi.on(" in text and "pi-event-log.jsonl" in text
+          and all(e in text for e in ("agent_before_settle", "session_start", "session_before_compact", "tool_result")),
+          "pi-event-log.ts is a Pi extension that logs the events the hook needs")
+    check(not re.search(r"return\s*[{\"']", text) and "TR-1" in text and text.count("catch") >= 2,
+          "it returns nothing to Pi and swallows its own errors")
+    docker = read(os.path.join(TRIAL_DIR, "Dockerfile.pi-python"))
+    lines = [l.strip() for l in docker.replace("\\\n", " ").splitlines() if l.strip() and not l.startswith("#")]
+    check(lines[0] == "ARG BASE" and lines[1] == "FROM ${BASE}" and any("python3" in l and l.startswith("RUN") for l in lines),
+          f"Dockerfile.pi-python takes the base as ARG BASE and installs python3: {lines[:3]}")
+    check(not any(l.startswith(("ENTRYPOINT", "CMD")) for l in lines) and [l for l in lines if l.startswith("USER")] == ["USER root", "USER node"]
+          and "DD-28" in docker and "docker build" in docker,
+          f"it keeps the base's entrypoint and user, switching to root for apt alone, and says how to build: {lines}")
 
 
 # ------------------------------------------------------------------ the skill's text

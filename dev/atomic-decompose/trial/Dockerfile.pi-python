@@ -1,0 +1,17 @@
+# The image the Pi pair runs in (TDD DD-28). Pi Web's own image holds no Python, and the engine needs it, so the
+# owner builds this one once, by hand and before the network is sealed, and gives it to `trial.py run --image`.
+# Both arms run in the same image, so the arms differ in the system alone (DD-13); each trial records the image's id.
+# A new Pi Web version means a new image and, by FR-12, bare runs made again. Build it on the test machine with:
+#
+#   docker build -f Dockerfile.pi-python --build-arg BASE=ghcr.io/agegr/pi-web:0.22.2 -t pi-web-python:0.22.2 .
+#
+# BASE is the pinned Pi Web image (node:22-bookworm-slim underneath). Only python3 is added: apt needs root, so the
+# user is switched for that one step and set back to the base image's `node`. The entrypoint and command are the
+# base's own (no ENTRYPOINT or CMD here); `trial.py run` starts Pi Web itself inside the container.
+ARG BASE
+FROM ${BASE}
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/*
+USER node
