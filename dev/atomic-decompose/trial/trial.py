@@ -2278,7 +2278,9 @@ def short_collect(test, out, attempt=1, left_out=None, cut_off=False, model_vers
 
 # ------------------------------------------------------------------ command line
 
-def main(argv=None):
+def build_parser():
+    """The command line (API-12, API-13). Apart from `main`, the self-test reads the registered commands from it and
+    parses the command lines of RUNBOOK.md and HAND-CHECKS.md with it, so the documents cannot drift from the options."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
     s = sub.add_parser("freeze", help="fix the judged set and the size bounds (DM-11)")
@@ -2378,7 +2380,11 @@ def main(argv=None):
     s.add_argument("--python", help=argparse.SUPPRESS)
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(fn=cmd_short)
-    a = p.parse_args(argv)
+    return p
+
+
+def main(argv=None):
+    a = build_parser().parse_args(argv)
     try:
         a.fn(a)
     except Refusal as e:

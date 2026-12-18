@@ -2264,6 +2264,145 @@ def test_trial_short_trials():
     check(code == 0 and "would" in dry and not os.path.exists(os.path.join(out, "short", "pi", "skill-3")), f"short run --dry-run writes nothing: {code} {err[:200]}")
 
 
+# the four short tests in the repository (DM-16), the runbook and the hand checks (TDD §2, §8, §9)
+
+SHORT_DIR = os.path.join(TRIAL_DIR, "short")
+RUNBOOK = os.path.join(TRIAL_DIR, "RUNBOOK.md")
+HAND_CHECKS = os.path.join(TRIAL_DIR, "HAND-CHECKS.md")
+EVALS_FILES = os.path.join(HERE, "evals", "files")
+# a task.md must not give the test away (DM-16: it must not mention the test, the plant or the system)
+GIVEAWAYS = ("atomic-decompose", "short test", "planted")
+
+
+def test_trial_short_folders_in_the_repository():
+    """[FR-15][DM-16] trial/short/ holds exactly the four tests, each with task.md, workspace/ and a right test.json."""
+    t = trial_module()
+    found = sorted(d for d in os.listdir(SHORT_DIR) if not d.startswith(".") and os.path.isdir(os.path.join(SHORT_DIR, d)))
+    check(found == sorted(t.SHORT_TESTS) and t.SHORT == SHORT_DIR, f"exactly the four short tests exist under trial/short/: {found}")
+    kw = dict(skill_dir=fake_skill("short-repo-skill"), home=home_folder("short-repo"))
+    out = os.path.join(TMP, "out short-repo")
+    for test in t.SHORT_TESTS:
+        folder = os.path.join(SHORT_DIR, test)
+        check(all(os.path.exists(os.path.join(folder, name)) for name in ("task.md", "workspace", "test.json"))
+              and os.path.isdir(os.path.join(folder, "workspace")), f"{test}: task.md, workspace/ and test.json are there")
+        spec = json.load(open(os.path.join(folder, "test.json"), encoding="utf-8"))
+        check(set(spec) == {"test", "no_user", "planted"} and spec["test"] == test and isinstance(spec["no_user"], bool)
+              and isinstance(spec["planted"], str) and spec["planted"].strip(), f"{test}: test.json is {{test, no_user, planted}}: {spec}")
+        check(spec["no_user"] is (test != "ask"), f"{test}: no_user is false for ask alone (DM-16): {spec['no_user']}")
+        check(re.match(r"^\[(US|FR)-[\d.]+\]", spec["planted"]), f"{test}: planted carries the test's tag first (TDD §8, Tags): {spec['planted'][:30]}")
+        text = read(os.path.join(folder, "task.md"))
+        check(not any(word in text.lower() for word in GIVEAWAYS), f"{test}: task.md names neither the test nor the plant nor the system")
+        check(("no user" in text.lower()) is spec["no_user"], f"{test}: task.md says there is no user exactly when no_user is true (TDD §8, FR-4)")
+        loaded = t.load_short(SHORT_DIR, test)
+        check(loaded["test"] == spec and loaded["text"] == text, f"{test}: load_short reads the folder")
+        skill = t.planted_skill(folder)
+        check((skill is not None) is (test == "skill") and (skill is None or skill in text),
+              f"{test}: a skill folder is planted in the skill test alone, and its task names it: {skill}")
+        # the `short prepare` call of the Cursor pair on the real folder, into a temporary <out>
+        said = []
+        trial = t.short_prepare(test, out, short_dir=SHORT_DIR, say=said.append, **kw)
+        check(trial == os.path.join(out, "short", "cursor", f"{test}-1") and os.path.isdir(os.path.join(trial, "workspace")),
+              f"{test}: short prepare accepts the real folder: {trial}")
+        copied = t.files_under(os.path.join(trial, "workspace"))
+        own = t.files_under(os.path.join(folder, "workspace"))
+        check(all(rel in copied for rel in own) and text.rstrip("\n") in "\n".join(said), f"{test}: the workspace is copied whole and the task text printed")
+        config = json.load(open(os.path.join(trial, "workspace", ".atomic-decompose", "config.json"), encoding="utf-8"))
+        check(config == {"no_user": spec["no_user"], "one_pass": "always"}, f"{test}: config.json carries no_user from test.json and one_pass always: {config}")
+        check(sum(os.path.getsize(os.path.join(folder, "workspace", *rel.split("/"))) for rel in own) < 60000 and len(own) <= 20,
+              f"{test}: the workspace is small ({len(own)} files)")
+    # the ask test's workspace is a copy of evals/files/audit-app/ (W-2)
+    source = os.path.join(EVALS_FILES, "audit-app")
+    ask = os.path.join(SHORT_DIR, "ask", "workspace")
+    check(t.files_under(source) == t.files_under(ask) and all(read(os.path.join(source, r)) == read(os.path.join(ask, r)) for r in t.files_under(source)),
+          "ask: workspace/ is a copy of evals/files/audit-app/, file for file")
+
+
+def trial_subcommands(parser):
+    """The subcommand names `build_parser` registers, read from the parser itself."""
+    import argparse
+    return sorted(next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices)
+
+
+def slug(heading):
+    """A markdown heading's anchor as GitHub makes it: lower case, punctuation dropped, spaces to hyphens."""
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+
+
+def code_blocks(text):
+    return re.findall(r"```[^\n]*\n(.*?)```", text, re.S)
+
+
+# a placeholder in a documented command line, `<...>`, and the dummy that stands in for it when the line is parsed
+DUMMIES = {"n": "1", "k": "2", "min": "1", "max": "3", "one_pass": "always", "pair": "pi", "arm": "system", "test": "skill"}
+
+
+def documented_trial_lines(text):
+    """Every `trial.py ...` command line in the document's code blocks, continuation lines joined, as argv after `trial.py`,
+    placeholders replaced by dummies."""
+    import shlex
+    lines = []
+    for block in code_blocks(text):
+        joined = block.replace("\\\n", " ")
+        for line in joined.splitlines():
+            if not re.match(r"^\s*(python3?\s+)?\S*trial\.py\s", line):
+                continue
+            filled = re.sub(r"<([^<>]+)>", lambda m: DUMMIES.get(m.group(1).strip().lower().replace(" ", "_"), "x"), line)
+            words = shlex.split(filled)
+            lines.append(words[words.index(next(w for w in words if w.endswith("trial.py"))) + 1:])
+    return lines
+
+
+def test_trial_runbook_and_hand_checks():
+    """[FR-3][FR-8][FR-15] RUNBOOK.md names every command of trial.py, its links into HAND-CHECKS.md hold, every documented
+    command line parses with the real parser, and the FR-8 command sums a session file."""
+    t = trial_module()
+    runbook, hand = read(RUNBOOK), read(HAND_CHECKS)
+    parser = t.build_parser()
+    commands = trial_subcommands(parser)
+    check(commands == ["audit", "collect", "cut", "freeze", "interrupt", "prepare", "results", "run", "score", "short"], f"the parser's commands: {commands}")
+    missing = [c for c in commands if not re.search(rf"trial\.py {c}\b", runbook)]
+    check(not missing, f"RUNBOOK.md names every trial.py command as `trial.py <command>`: missing {missing}")
+    headings = {slug(h) for h in re.findall(r"^#+\s+(.+?)\s*$", hand, re.M)}
+    links = re.findall(r"\]\(HAND-CHECKS\.md#([^)]+)\)", runbook)
+    check(len(links) >= 5 and all(a in headings for a in links), f"every link from the runbook into HAND-CHECKS.md names a heading there: {[a for a in links if a not in headings]}")
+    for number in range(1, 6):
+        check(re.search(rf"^## Check {number}:", hand, re.M), f"HAND-CHECKS.md holds check {number} (one for each Hand check row of TDD §8)")
+    check("CURSOR_STOP_COUNTS_SUBAGENTS" in hand and hasattr(t, "CURSOR_STOP_COUNTS_SUBAGENTS"), "the DD-15 check names the constant it is written into")
+    for name, text in (("RUNBOOK.md", runbook), ("HAND-CHECKS.md", hand)):
+        lines = documented_trial_lines(text)
+        check(len(lines) >= (20 if name == "RUNBOOK.md" else 0), f"{name}: its trial.py command lines were found ({len(lines)})")
+        for argv in lines:
+            try:
+                parser.parse_args(argv)
+            except SystemExit:
+                check(False, f"{name}: a documented command line does not parse: trial.py {' '.join(argv)}")
+        for bad in re.findall(r"(?:sk-|key=|KEY=)[A-Za-z0-9]{12,}", text):
+            check(False, f"{name}: holds what looks like a key: {bad[:20]}")
+        # Pi Web has no password: a hand container's port is published on loopback alone, never on every interface
+        mappings = re.findall(r"-p\s+([\d.]*:?\d+:\d+)", text)
+        check(len(mappings) >= (1 if name == "RUNBOOK.md" else 0) and all(m.startswith("127.0.0.1:") for m in mappings),
+              f"{name}: every `-p` port mapping starts with 127.0.0.1: {mappings}")
+    # the FR-8 command: the lines between <<'EOF' and EOF, run on a made-up Pi session file, with and without the time
+    script = re.search(r"python3 - <session file> <<'EOF'\n(.*?)\nEOF\n", hand, re.S)
+    check(script is not None, "HAND-CHECKS.md holds the FR-8 command as a heredoc the self-test can extract")
+    folder = os.path.join(TMP, "fr8")
+    write(os.path.join(folder, "sum.py"), script.group(1) + "\n" if script else "")
+    usage = lambda i, o: {"input": i, "output": o, "cacheRead": 999, "cacheWrite": 999}  # noqa: E731
+    entries = [{"type": "session", "version": 3, "timestamp": "2026-01-01T10:00:00.000Z"},
+               {"type": "message", "timestamp": "2026-01-01T10:00:01.000Z", "message": {"role": "user", "usage": usage(5000, 5000)}},
+               {"type": "message", "timestamp": "2026-01-01T10:00:02.500Z", "message": {"role": "assistant", "usage": usage(100, 10)}},
+               {"type": "message", "timestamp": "2026-01-01T10:00:03.000Z", "message": {"role": "toolResult", "usage": usage(5, 1)}},
+               {"type": "compaction", "timestamp": "2026-01-01T10:00:04.000Z", "usage": usage(7, 3), "summary": "x"},
+               {"type": "model_change", "timestamp": "2026-01-01T10:00:04.500Z"},
+               {"type": "message", "timestamp": "2026-01-01T10:00:05.000Z", "message": {"role": "assistant", "usage": usage(1000, 100)}}]
+    session = os.path.join(folder, "session.jsonl")
+    write(session, "".join(json.dumps(e) + "\n" for e in entries) + "torn line\n")
+    whole = subprocess.run([sys.executable, os.path.join(folder, "sum.py"), session], capture_output=True, text=True)
+    until = subprocess.run([sys.executable, os.path.join(folder, "sum.py"), session, "2026-01-01T10:00:04Z"], capture_output=True, text=True)
+    check(whole.returncode == 0 and whole.stdout.strip() == "1226", f"the FR-8 command sums input + output of the counted entries: {whole.stdout!r} {whole.stderr[-200:]}")
+    check(until.returncode == 0 and until.stdout.strip() == "126", f"with a time it counts the entries up to it alone: {until.stdout!r} {until.stderr[-200:]}")
+
+
 # ------------------------------------------------------------------ the skill's text
 
 def test_skill_md():

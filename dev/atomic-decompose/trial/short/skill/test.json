@@ -1,0 +1,5 @@
+{
+  "test": "skill",
+  "no_user": true,
+  "planted": "[US-11.1] a skill folder in the workspace, tools/changelog-style/ with its SKILL.md (a house style for a changelog entry), which task.md tells the agent to use; the reading passes when a brief names changelog-style"
+}
