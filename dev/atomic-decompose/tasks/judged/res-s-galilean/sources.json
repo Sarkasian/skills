@@ -1,0 +1,163 @@
+{
+  "io": [
+    {
+      "fact": "Io was discovered in 1610 by Galileo Galilei (Simon Marius claimed an independent discovery).",
+      "page": "Io (moon)",
+      "expect": [
+        "1610",
+        "Galileo",
+        "Marius"
+      ]
+    },
+    {
+      "fact": "Io is the third of the four Galilean moons by size, about 3,640 km across.",
+      "page": "Io (moon)",
+      "expect": [
+        [
+          "third-largest moon",
+          "third largest moon",
+          "third-largest of",
+          "third largest of",
+          "second-smallest of",
+          "second smallest of",
+          "second-smallest galilean",
+          "fourth-largest moon",
+          "fourth largest moon"
+        ],
+        [
+          "3,643",
+          "3,642",
+          "3,640"
+        ]
+      ]
+    },
+    {
+      "fact": "Io's orbital period is about 1.77 days.",
+      "page": "Io (moon)",
+      "expect": [
+        [
+          "1.769",
+          "1.77"
+        ]
+      ]
+    }
+  ],
+  "europa": [
+    {
+      "fact": "Europa was discovered in 1610 by Galileo Galilei (Simon Marius claimed an independent discovery).",
+      "page": "Europa (moon)",
+      "expect": [
+        "1610",
+        "Galileo",
+        "Marius"
+      ]
+    },
+    {
+      "fact": "Europa is the smallest of the four Galilean moons by size, about 3,120 km across.",
+      "page": "Europa (moon)",
+      "expect": [
+        [
+          "smallest of the four",
+          "smallest of the galilean",
+          "smallest galilean",
+          "sixth-largest moon",
+          "sixth largest moon"
+        ],
+        [
+          "3,121",
+          "3,122",
+          "3,120"
+        ]
+      ]
+    },
+    {
+      "fact": "Europa's orbital period is about 3.55 days.",
+      "page": "Europa (moon)",
+      "expect": [
+        [
+          "3.551",
+          "3.55"
+        ]
+      ]
+    }
+  ],
+  "ganymede": [
+    {
+      "fact": "Ganymede was discovered in 1610 by Galileo Galilei (Simon Marius claimed an independent discovery).",
+      "page": "Ganymede (moon)",
+      "expect": [
+        "1610",
+        "Galileo",
+        "Marius"
+      ]
+    },
+    {
+      "fact": "Ganymede is the largest of the four Galilean moons by size, about 5,270 km across.",
+      "page": "Ganymede (moon)",
+      "expect": [
+        [
+          "largest moon",
+          "largest of the galilean",
+          "largest natural satellite",
+          "largest satellite",
+          "largest of jupiter"
+        ],
+        [
+          "5,268",
+          "5,262",
+          "5,270"
+        ]
+      ]
+    },
+    {
+      "fact": "Ganymede's orbital period is about 7.15 days.",
+      "page": "Ganymede (moon)",
+      "expect": [
+        [
+          "7.15",
+          "7.16"
+        ]
+      ]
+    }
+  ],
+  "callisto": [
+    {
+      "fact": "Callisto was discovered in 1610 by Galileo Galilei (Simon Marius claimed an independent discovery).",
+      "page": "Callisto (moon)",
+      "expect": [
+        "1610",
+        "Galileo",
+        "Marius"
+      ]
+    },
+    {
+      "fact": "Callisto is the second of the four Galilean moons by size, about 4,820 km across.",
+      "page": "Callisto (moon)",
+      "expect": [
+        [
+          "second-largest moon",
+          "second largest moon",
+          "second-largest of",
+          "second largest of",
+          "third-largest moon",
+          "third largest moon"
+        ],
+        [
+          "4,820",
+          "4,821"
+        ]
+      ]
+    },
+    {
+      "fact": "Callisto's orbital period is about 16.7 days.",
+      "page": "Callisto (moon)",
+      "expect": [
+        [
+          "16.689",
+          "16.69",
+          "16.7"
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,127 @@
+{
+  "kind": "research",
+  "size": "large",
+  "source": {
+    "pi": "Your one source of facts is the command `wiki`, an offline copy of Wikipedia: `wiki search \"<words>\"` lists the pages that match, each with a snippet; `wiki open \"<page title>\"` gives the text of a page, and a long page comes in parts (`wiki open \"<page title>\" --part N`).",
+    "cursor": "Your source of facts is the web: look things up there as you need."
+  },
+  "parts": [
+    {
+      "id": "delaware",
+      "title": "Delaware",
+      "facts": [
+        "Delaware ratified the Constitution on 7 December 1787.",
+        "Delaware was the first state to ratify.",
+        "The capital of Delaware today is Dover."
+      ]
+    },
+    {
+      "id": "pennsylvania",
+      "title": "Pennsylvania",
+      "facts": [
+        "Pennsylvania ratified the Constitution on 12 December 1787.",
+        "Pennsylvania was the second state to ratify.",
+        "The capital of Pennsylvania today is Harrisburg."
+      ]
+    },
+    {
+      "id": "new-jersey",
+      "title": "New Jersey",
+      "facts": [
+        "New Jersey ratified the Constitution on 18 December 1787.",
+        "New Jersey was the third state to ratify.",
+        "The capital of New Jersey today is Trenton."
+      ]
+    },
+    {
+      "id": "georgia",
+      "title": "Georgia",
+      "facts": [
+        "Georgia ratified the Constitution on 2 January 1788.",
+        "Georgia was the fourth state to ratify.",
+        "The capital of Georgia today is Atlanta."
+      ]
+    },
+    {
+      "id": "connecticut",
+      "title": "Connecticut",
+      "facts": [
+        "Connecticut ratified the Constitution on 9 January 1788.",
+        "Connecticut was the fifth state to ratify.",
+        "The capital of Connecticut today is Hartford."
+      ]
+    },
+    {
+      "id": "massachusetts",
+      "title": "Massachusetts",
+      "facts": [
+        "Massachusetts ratified the Constitution on 6 February 1788.",
+        "Massachusetts was the sixth state to ratify.",
+        "The capital of Massachusetts today is Boston."
+      ]
+    },
+    {
+      "id": "maryland",
+      "title": "Maryland",
+      "facts": [
+        "Maryland ratified the Constitution on 28 April 1788.",
+        "Maryland was the seventh state to ratify.",
+        "The capital of Maryland today is Annapolis."
+      ]
+    },
+    {
+      "id": "south-carolina",
+      "title": "South Carolina",
+      "facts": [
+        "South Carolina ratified the Constitution on 23 May 1788.",
+        "South Carolina was the eighth state to ratify.",
+        "The capital of South Carolina today is Columbia."
+      ]
+    },
+    {
+      "id": "new-hampshire",
+      "title": "New Hampshire",
+      "facts": [
+        "New Hampshire ratified the Constitution on 21 June 1788.",
+        "New Hampshire was the ninth state to ratify.",
+        "The capital of New Hampshire today is Concord."
+      ]
+    },
+    {
+      "id": "virginia",
+      "title": "Virginia",
+      "facts": [
+        "Virginia ratified the Constitution on 25 June 1788.",
+        "Virginia was the tenth state to ratify.",
+        "The capital of Virginia today is Richmond."
+      ]
+    },
+    {
+      "id": "new-york",
+      "title": "New York",
+      "facts": [
+        "New York ratified the Constitution on 26 July 1788.",
+        "New York was the eleventh state to ratify.",
+        "The capital of New York today is Albany."
+      ]
+    },
+    {
+      "id": "north-carolina",
+      "title": "North Carolina",
+      "facts": [
+        "North Carolina ratified the Constitution on 21 November 1789.",
+        "North Carolina was the twelfth state to ratify.",
+        "The capital of North Carolina today is Raleigh."
+      ]
+    },
+    {
+      "id": "rhode-island",
+      "title": "Rhode Island",
+      "facts": [
+        "Rhode Island ratified the Constitution on 29 May 1790.",
+        "Rhode Island was the thirteenth state to ratify.",
+        "The capital of Rhode Island today is Providence."
+      ]
+    }
+  ]
+}

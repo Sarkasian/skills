@@ -1,0 +1,422 @@
+{
+  "1901": [
+    {
+      "fact": "Laureate: Wilhelm Conrad Röntgen.",
+      "page": "Wilhelm Röntgen",
+      "expect": [
+        "1901",
+        "Nobel Prize in Physics"
+      ]
+    },
+    {
+      "fact": "Country of the 1901 laureate: Germany.",
+      "page": "Wilhelm Röntgen",
+      "expect": [
+        [
+          "German"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for the discovery of X-rays.",
+      "page": "Wilhelm Röntgen",
+      "expect": [
+        "X-ray"
+      ]
+    }
+  ],
+  "1902": [
+    {
+      "fact": "Laureates: Hendrik Lorentz and Pieter Zeeman.",
+      "page": "Pieter Zeeman",
+      "expect": [
+        "1902",
+        "Lorentz"
+      ]
+    },
+    {
+      "fact": "Country of the 1902 laureates: the Netherlands.",
+      "page": "Pieter Zeeman",
+      "expect": [
+        [
+          "Dutch",
+          "Netherlands"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for their research into the influence of magnetism on radiation (the Zeeman effect).",
+      "page": "Pieter Zeeman",
+      "expect": [
+        "Zeeman effect",
+        "magnet"
+      ]
+    }
+  ],
+  "1903": [
+    {
+      "fact": "Laureates: Henri Becquerel, Pierre Curie and Marie Curie.",
+      "page": "Henri Becquerel",
+      "expect": [
+        "1903",
+        "Curie"
+      ]
+    },
+    {
+      "fact": "Country of the 1903 laureates: France (Marie Curie was born in Poland).",
+      "page": "Henri Becquerel",
+      "expect": [
+        [
+          "French",
+          "France"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for the discovery of spontaneous radioactivity (Becquerel) and research on the radiation phenomena he discovered (the Curies).",
+      "page": "Henri Becquerel",
+      "expect": [
+        "radioactivity"
+      ]
+    }
+  ],
+  "1904": [
+    {
+      "fact": "Laureate: Lord Rayleigh (John William Strutt).",
+      "page": "John William Strutt, 3rd Baron Rayleigh",
+      "expect": [
+        "1904",
+        "Rayleigh"
+      ]
+    },
+    {
+      "fact": "Country of the 1904 laureate: the United Kingdom.",
+      "page": "John William Strutt, 3rd Baron Rayleigh",
+      "expect": [
+        [
+          "British",
+          "English",
+          "United Kingdom"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for his investigations of the densities of the most important gases and his discovery of argon.",
+      "page": "John William Strutt, 3rd Baron Rayleigh",
+      "expect": [
+        "argon"
+      ]
+    }
+  ],
+  "1905": [
+    {
+      "fact": "Laureate: Philipp Lenard.",
+      "page": "Philipp Lenard",
+      "expect": [
+        "1905",
+        "Lenard"
+      ]
+    },
+    {
+      "fact": "Country of the 1905 laureate: Germany (born in Pressburg, now Bratislava; some lists count him for Hungary too).",
+      "page": "Philipp Lenard",
+      "expect": [
+        [
+          "German"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for his work on cathode rays.",
+      "page": "Philipp Lenard",
+      "expect": [
+        "cathode ray"
+      ]
+    }
+  ],
+  "1906": [
+    {
+      "fact": "Laureate: J. J. Thomson (Joseph John Thomson).",
+      "page": "J. J. Thomson",
+      "expect": [
+        "1906",
+        "Thomson"
+      ]
+    },
+    {
+      "fact": "Country of the 1906 laureate: the United Kingdom.",
+      "page": "J. J. Thomson",
+      "expect": [
+        [
+          "British",
+          "English",
+          "United Kingdom"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for his investigations on the conduction of electricity by gases.",
+      "page": "J. J. Thomson",
+      "expect": [
+        [
+          "conduction of electricity",
+          "conduction"
+        ]
+      ]
+    }
+  ],
+  "1907": [
+    {
+      "fact": "Laureate: Albert A. Michelson.",
+      "page": "Albert A. Michelson",
+      "expect": [
+        "1907",
+        "Michelson"
+      ]
+    },
+    {
+      "fact": "Country of the 1907 laureate: the United States (born in Prussia).",
+      "page": "Albert A. Michelson",
+      "expect": [
+        [
+          "American",
+          "United States"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for his optical precision instruments and the spectroscopic and metrological investigations made with them.",
+      "page": "Albert A. Michelson",
+      "expect": [
+        [
+          "optical",
+          "interferometer"
+        ]
+      ]
+    }
+  ],
+  "1908": [
+    {
+      "fact": "Laureate: Gabriel Lippmann.",
+      "page": "Gabriel Lippmann",
+      "expect": [
+        "1908",
+        "Lippmann"
+      ]
+    },
+    {
+      "fact": "Country of the 1908 laureate: France (born in Luxembourg).",
+      "page": "Gabriel Lippmann",
+      "expect": [
+        [
+          "French",
+          "Franco",
+          "France"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for his method of reproducing colours photographically based on the phenomenon of interference.",
+      "page": "Gabriel Lippmann",
+      "expect": [
+        [
+          "colour",
+          "color"
+        ],
+        "interference"
+      ]
+    }
+  ],
+  "1909": [
+    {
+      "fact": "Laureates: Guglielmo Marconi and Karl Ferdinand Braun.",
+      "page": "Guglielmo Marconi",
+      "expect": [
+        "1909",
+        "Braun"
+      ]
+    },
+    {
+      "fact": "Country of the 1909 laureates: Italy (Marconi) and Germany (Braun).",
+      "page": "Guglielmo Marconi",
+      "expect": [
+        [
+          "Italian",
+          "Italy"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for their contributions to the development of wireless telegraphy.",
+      "page": "Guglielmo Marconi",
+      "expect": [
+        "wireless"
+      ]
+    }
+  ],
+  "1910": [
+    {
+      "fact": "Laureate: Johannes Diderik van der Waals.",
+      "page": "Johannes Diderik van der Waals",
+      "expect": [
+        "1910",
+        "van der Waals"
+      ]
+    },
+    {
+      "fact": "Country of the 1910 laureate: the Netherlands.",
+      "page": "Johannes Diderik van der Waals",
+      "expect": [
+        [
+          "Dutch",
+          "Netherlands"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for his work on the equation of state for gases and liquids.",
+      "page": "Johannes Diderik van der Waals",
+      "expect": [
+        "equation of state"
+      ]
+    }
+  ],
+  "1911": [
+    {
+      "fact": "Laureate: Wilhelm Wien.",
+      "page": "Wilhelm Wien",
+      "expect": [
+        "1911",
+        "Wien"
+      ]
+    },
+    {
+      "fact": "Country of the 1911 laureate: Germany.",
+      "page": "Wilhelm Wien",
+      "expect": [
+        [
+          "German"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for his discoveries regarding the laws governing the radiation of heat (Wien's displacement law).",
+      "page": "Wilhelm Wien",
+      "expect": [
+        [
+          "displacement law",
+          "radiation"
+        ]
+      ]
+    }
+  ],
+  "1912": [
+    {
+      "fact": "Laureate: Gustaf Dalén.",
+      "page": "Gustaf Dalén",
+      "expect": [
+        "1912",
+        "Dalén"
+      ]
+    },
+    {
+      "fact": "Country of the 1912 laureate: Sweden.",
+      "page": "Gustaf Dalén",
+      "expect": [
+        [
+          "Swedish",
+          "Sweden"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for his invention of automatic regulators for use with gas accumulators for lighting lighthouses and buoys.",
+      "page": "Gustaf Dalén",
+      "expect": [
+        "lighthouse"
+      ]
+    }
+  ],
+  "1913": [
+    {
+      "fact": "Laureate: Heike Kamerlingh Onnes.",
+      "page": "Heike Kamerlingh Onnes",
+      "expect": [
+        "1913",
+        "Onnes"
+      ]
+    },
+    {
+      "fact": "Country of the 1913 laureate: the Netherlands.",
+      "page": "Heike Kamerlingh Onnes",
+      "expect": [
+        [
+          "Dutch",
+          "Netherlands"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for his investigations of the properties of matter at low temperatures, which led to the production of liquid helium.",
+      "page": "Heike Kamerlingh Onnes",
+      "expect": [
+        "helium"
+      ]
+    }
+  ],
+  "1914": [
+    {
+      "fact": "Laureate: Max von Laue.",
+      "page": "Max von Laue",
+      "expect": [
+        "1914",
+        "Laue"
+      ]
+    },
+    {
+      "fact": "Country of the 1914 laureate: Germany.",
+      "page": "Max von Laue",
+      "expect": [
+        [
+          "German"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for his discovery of the diffraction of X-rays by crystals.",
+      "page": "Max von Laue",
+      "expect": [
+        "diffraction",
+        "crystal"
+      ]
+    }
+  ],
+  "1915": [
+    {
+      "fact": "Laureates: William Henry Bragg and William Lawrence Bragg (father and son).",
+      "page": "Lawrence Bragg",
+      "expect": [
+        "1915",
+        "William Henry Bragg"
+      ]
+    },
+    {
+      "fact": "Country of the 1915 laureates: the United Kingdom (Lawrence Bragg was born in Adelaide, Australia).",
+      "page": "Lawrence Bragg",
+      "expect": [
+        [
+          "British",
+          "Australia"
+        ]
+      ]
+    },
+    {
+      "fact": "Awarded for their services in the analysis of crystal structure by means of X-rays.",
+      "page": "Lawrence Bragg",
+      "expect": [
+        "crystal",
+        "X-ray"
+      ]
+    }
+  ]
+}

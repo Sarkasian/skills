@@ -1,0 +1,73 @@
+{
+  "kind": "research",
+  "size": "medium",
+  "source": {
+    "pi": "Your one source of facts is the command `wiki`, an offline copy of Wikipedia: `wiki search \"<words>\"` lists the pages that match, each with a snippet; `wiki open \"<page title>\"` gives the text of a page, and a long page comes in parts (`wiki open \"<page title>\" --part N`).",
+    "cursor": "Your source of facts is the web: look things up there as you need."
+  },
+  "parts": [
+    {
+      "id": "great-pyramid",
+      "title": "Great Pyramid of Giza",
+      "facts": [
+        "Stands at Giza, near Cairo, in Egypt.",
+        "Built in the 26th century BC (around 2560 BC).",
+        "Still stands, largely intact: the only one of the seven that survives."
+      ]
+    },
+    {
+      "id": "hanging-gardens",
+      "title": "Hanging Gardens of Babylon",
+      "facts": [
+        "Said to have stood at Babylon, near Hillah in present-day Iraq.",
+        "Tradition credits King Nebuchadnezzar II, who reigned in the 6th century BC (605 to 562 BC).",
+        "Whether they existed is not settled: no remains have been identified at Babylon, and one theory places them at Nineveh instead."
+      ]
+    },
+    {
+      "id": "zeus",
+      "title": "Statue of Zeus at Olympia",
+      "facts": [
+        "Stood in the Temple of Zeus at Olympia, in Greece.",
+        "Made around 435 BC.",
+        "Lost in the 5th century AD; accounts differ on how, one having it carried to Constantinople and destroyed by fire there."
+      ]
+    },
+    {
+      "id": "artemis",
+      "title": "Temple of Artemis at Ephesus",
+      "facts": [
+        "Stood at Ephesus, near Selçuk in present-day Turkey.",
+        "Built more than once: the version begun around 550 BC burned down in 356 BC, and its replacement was begun in 323 BC.",
+        "Destroyed: damaged in a raid by the Goths in 268 AD and in ruins by the early 5th century; one re-erected column marks the site today."
+      ]
+    },
+    {
+      "id": "mausoleum",
+      "title": "Mausoleum at Halicarnassus",
+      "facts": [
+        "Stood at Halicarnassus, now Bodrum in Turkey.",
+        "Built between 353 and 350 BC, as the tomb of Mausolus.",
+        "Ruined by earthquakes between the 12th and 15th centuries; the Knights of St John used its stones for their castle at Bodrum."
+      ]
+    },
+    {
+      "id": "colossus",
+      "title": "Colossus of Rhodes",
+      "facts": [
+        "Stood in the city of Rhodes, on the island of Rhodes, in Greece.",
+        "Built between 292 and 280 BC.",
+        "Fell in an earthquake in 226 BC."
+      ]
+    },
+    {
+      "id": "lighthouse",
+      "title": "Lighthouse of Alexandria",
+      "facts": [
+        "Stood on the island of Pharos at Alexandria, in Egypt.",
+        "Built in the early 3rd century BC, completed around 280 BC in the reign of Ptolemy II.",
+        "Badly damaged by earthquakes between 956 and 1323 and then abandoned; its stones went into the Citadel of Qaitbay, built on the site in 1480."
+      ]
+    }
+  ]
+}

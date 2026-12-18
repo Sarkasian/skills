@@ -1,0 +1,444 @@
+{
+  "delaware": [
+    {
+      "fact": "Delaware ratified the Constitution on 7 December 1787.",
+      "page": "Delaware",
+      "expect": [
+        [
+          "December 7, 1787",
+          "7 December 1787"
+        ]
+      ]
+    },
+    {
+      "fact": "Delaware was the first state to ratify.",
+      "page": "Delaware",
+      "expect": [
+        [
+          "(1st)",
+          "1st state",
+          "first state",
+          "1st of the",
+          "first of the",
+          "1st to ratify",
+          "first to ratify"
+        ]
+      ]
+    },
+    {
+      "fact": "The capital of Delaware today is Dover.",
+      "page": "Delaware",
+      "expect": [
+        "Dover"
+      ]
+    }
+  ],
+  "pennsylvania": [
+    {
+      "fact": "Pennsylvania ratified the Constitution on 12 December 1787.",
+      "page": "Pennsylvania",
+      "expect": [
+        [
+          "December 12, 1787",
+          "12 December 1787"
+        ]
+      ]
+    },
+    {
+      "fact": "Pennsylvania was the second state to ratify.",
+      "page": "Pennsylvania",
+      "expect": [
+        [
+          "(2nd)",
+          "2nd state",
+          "second state",
+          "2nd of the",
+          "second of the",
+          "2nd to ratify",
+          "second to ratify"
+        ]
+      ]
+    },
+    {
+      "fact": "The capital of Pennsylvania today is Harrisburg.",
+      "page": "Pennsylvania",
+      "expect": [
+        "Harrisburg"
+      ]
+    }
+  ],
+  "new-jersey": [
+    {
+      "fact": "New Jersey ratified the Constitution on 18 December 1787.",
+      "page": "New Jersey",
+      "expect": [
+        [
+          "December 18, 1787",
+          "18 December 1787"
+        ]
+      ]
+    },
+    {
+      "fact": "New Jersey was the third state to ratify.",
+      "page": "New Jersey",
+      "expect": [
+        [
+          "(3rd)",
+          "3rd state",
+          "third state",
+          "3rd of the",
+          "third of the",
+          "3rd to ratify",
+          "third to ratify"
+        ]
+      ]
+    },
+    {
+      "fact": "The capital of New Jersey today is Trenton.",
+      "page": "New Jersey",
+      "expect": [
+        "Trenton"
+      ]
+    }
+  ],
+  "georgia": [
+    {
+      "fact": "Georgia ratified the Constitution on 2 January 1788.",
+      "page": "Georgia (U.S. state)",
+      "expect": [
+        [
+          "January 2, 1788",
+          "2 January 1788"
+        ]
+      ]
+    },
+    {
+      "fact": "Georgia was the fourth state to ratify.",
+      "page": "Georgia (U.S. state)",
+      "expect": [
+        [
+          "(4th)",
+          "4th state",
+          "fourth state",
+          "4th of the",
+          "fourth of the",
+          "4th to ratify",
+          "fourth to ratify"
+        ]
+      ]
+    },
+    {
+      "fact": "The capital of Georgia today is Atlanta.",
+      "page": "Georgia (U.S. state)",
+      "expect": [
+        "Atlanta"
+      ]
+    }
+  ],
+  "connecticut": [
+    {
+      "fact": "Connecticut ratified the Constitution on 9 January 1788.",
+      "page": "Connecticut",
+      "expect": [
+        [
+          "January 9, 1788",
+          "9 January 1788"
+        ]
+      ]
+    },
+    {
+      "fact": "Connecticut was the fifth state to ratify.",
+      "page": "Connecticut",
+      "expect": [
+        [
+          "(5th)",
+          "5th state",
+          "fifth state",
+          "5th of the",
+          "fifth of the",
+          "5th to ratify",
+          "fifth to ratify"
+        ]
+      ]
+    },
+    {
+      "fact": "The capital of Connecticut today is Hartford.",
+      "page": "Connecticut",
+      "expect": [
+        "Hartford"
+      ]
+    }
+  ],
+  "massachusetts": [
+    {
+      "fact": "Massachusetts ratified the Constitution on 6 February 1788.",
+      "page": "Massachusetts",
+      "expect": [
+        [
+          "February 6, 1788",
+          "6 February 1788"
+        ]
+      ]
+    },
+    {
+      "fact": "Massachusetts was the sixth state to ratify.",
+      "page": "Massachusetts",
+      "expect": [
+        [
+          "(6th)",
+          "6th state",
+          "sixth state",
+          "6th of the",
+          "sixth of the",
+          "6th to ratify",
+          "sixth to ratify"
+        ]
+      ]
+    },
+    {
+      "fact": "The capital of Massachusetts today is Boston.",
+      "page": "Massachusetts",
+      "expect": [
+        "Boston"
+      ]
+    }
+  ],
+  "maryland": [
+    {
+      "fact": "Maryland ratified the Constitution on 28 April 1788.",
+      "page": "Maryland",
+      "expect": [
+        [
+          "April 28, 1788",
+          "28 April 1788"
+        ]
+      ]
+    },
+    {
+      "fact": "Maryland was the seventh state to ratify.",
+      "page": "Maryland",
+      "expect": [
+        [
+          "(7th)",
+          "7th state",
+          "seventh state",
+          "7th of the",
+          "seventh of the",
+          "7th to ratify",
+          "seventh to ratify"
+        ]
+      ]
+    },
+    {
+      "fact": "The capital of Maryland today is Annapolis.",
+      "page": "Maryland",
+      "expect": [
+        "Annapolis"
+      ]
+    }
+  ],
+  "south-carolina": [
+    {
+      "fact": "South Carolina ratified the Constitution on 23 May 1788.",
+      "page": "South Carolina",
+      "expect": [
+        [
+          "May 23, 1788",
+          "23 May 1788"
+        ]
+      ]
+    },
+    {
+      "fact": "South Carolina was the eighth state to ratify.",
+      "page": "South Carolina",
+      "expect": [
+        [
+          "(8th)",
+          "8th state",
+          "eighth state",
+          "8th of the",
+          "eighth of the",
+          "8th to ratify",
+          "eighth to ratify"
+        ]
+      ]
+    },
+    {
+      "fact": "The capital of South Carolina today is Columbia.",
+      "page": "South Carolina",
+      "expect": [
+        "Columbia"
+      ]
+    }
+  ],
+  "new-hampshire": [
+    {
+      "fact": "New Hampshire ratified the Constitution on 21 June 1788.",
+      "page": "New Hampshire",
+      "expect": [
+        [
+          "June 21, 1788",
+          "21 June 1788"
+        ]
+      ]
+    },
+    {
+      "fact": "New Hampshire was the ninth state to ratify.",
+      "page": "New Hampshire",
+      "expect": [
+        [
+          "(9th)",
+          "9th state",
+          "ninth state",
+          "9th of the",
+          "ninth of the",
+          "9th to ratify",
+          "ninth to ratify"
+        ]
+      ]
+    },
+    {
+      "fact": "The capital of New Hampshire today is Concord.",
+      "page": "New Hampshire",
+      "expect": [
+        "Concord"
+      ]
+    }
+  ],
+  "virginia": [
+    {
+      "fact": "Virginia ratified the Constitution on 25 June 1788.",
+      "page": "Virginia",
+      "expect": [
+        [
+          "June 25, 1788",
+          "25 June 1788"
+        ]
+      ]
+    },
+    {
+      "fact": "Virginia was the tenth state to ratify.",
+      "page": "Virginia",
+      "expect": [
+        [
+          "(10th)",
+          "10th state",
+          "tenth state",
+          "10th of the",
+          "tenth of the",
+          "10th to ratify",
+          "tenth to ratify"
+        ]
+      ]
+    },
+    {
+      "fact": "The capital of Virginia today is Richmond.",
+      "page": "Virginia",
+      "expect": [
+        "Richmond"
+      ]
+    }
+  ],
+  "new-york": [
+    {
+      "fact": "New York ratified the Constitution on 26 July 1788.",
+      "page": "New York (state)",
+      "expect": [
+        [
+          "July 26, 1788",
+          "26 July 1788"
+        ]
+      ]
+    },
+    {
+      "fact": "New York was the eleventh state to ratify.",
+      "page": "New York (state)",
+      "expect": [
+        [
+          "(11th)",
+          "11th state",
+          "eleventh state",
+          "11th of the",
+          "eleventh of the",
+          "11th to ratify",
+          "eleventh to ratify"
+        ]
+      ]
+    },
+    {
+      "fact": "The capital of New York today is Albany.",
+      "page": "New York (state)",
+      "expect": [
+        "Albany"
+      ]
+    }
+  ],
+  "north-carolina": [
+    {
+      "fact": "North Carolina ratified the Constitution on 21 November 1789.",
+      "page": "North Carolina",
+      "expect": [
+        [
+          "November 21, 1789",
+          "21 November 1789"
+        ]
+      ]
+    },
+    {
+      "fact": "North Carolina was the twelfth state to ratify.",
+      "page": "North Carolina",
+      "expect": [
+        [
+          "(12th)",
+          "12th state",
+          "twelfth state",
+          "12th of the",
+          "twelfth of the",
+          "12th to ratify",
+          "twelfth to ratify"
+        ]
+      ]
+    },
+    {
+      "fact": "The capital of North Carolina today is Raleigh.",
+      "page": "North Carolina",
+      "expect": [
+        "Raleigh"
+      ]
+    }
+  ],
+  "rhode-island": [
+    {
+      "fact": "Rhode Island ratified the Constitution on 29 May 1790.",
+      "page": "Rhode Island",
+      "expect": [
+        [
+          "May 29, 1790",
+          "29 May 1790"
+        ]
+      ]
+    },
+    {
+      "fact": "Rhode Island was the thirteenth state to ratify.",
+      "page": "Rhode Island",
+      "expect": [
+        [
+          "(13th)",
+          "13th state",
+          "thirteenth state",
+          "13th of the",
+          "thirteenth of the",
+          "13th to ratify",
+          "thirteenth to ratify"
+        ]
+      ]
+    },
+    {
+      "fact": "The capital of Rhode Island today is Providence.",
+      "page": "Rhode Island",
+      "expect": [
+        "Providence"
+      ]
+    }
+  ]
+}

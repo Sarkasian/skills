@@ -1,0 +1,78 @@
+{
+  "argon": [
+    {
+      "fact": "Discovered in 1894 by Lord Rayleigh and William Ramsay.",
+      "page": "Argon",
+      "expect": [
+        "1894",
+        "Rayleigh",
+        "Ramsay"
+      ]
+    },
+    {
+      "fact": "Found by removing oxygen, nitrogen, water and carbon dioxide from a sample of air and seeing that a gas remained.",
+      "page": "Argon",
+      "expect": [
+        "oxygen",
+        "nitrogen",
+        "air"
+      ]
+    },
+    {
+      "fact": "Rayleigh had noticed that nitrogen taken from air is denser than nitrogen made from its compounds.",
+      "page": "Argon",
+      "expect": [
+        [
+          "denser",
+          "lighter",
+          "density",
+          "heavier"
+        ],
+        "nitrogen"
+      ]
+    }
+  ],
+  "neon": [
+    {
+      "fact": "Discovered in 1898 by William Ramsay and Morris Travers, in London.",
+      "page": "Neon",
+      "expect": [
+        "1898",
+        "Ramsay",
+        "Travers"
+      ]
+    },
+    {
+      "fact": "Found by liquefying air and collecting the gases as the liquid warmed and boiled off, and identifying the new one by its spectrum.",
+      "page": "Neon",
+      "expect": [
+        "air",
+        [
+          "liquid",
+          "liquefied",
+          "liquefying"
+        ]
+      ]
+    }
+  ],
+  "helium": [
+    {
+      "fact": "First found on Earth in 1895 by William Ramsay, who freed it from the uranium mineral cleveite (William Hillebrand had obtained the gas from uraninite in 1889 without recognising it).",
+      "page": "Helium",
+      "expect": [
+        "1895",
+        "Ramsay",
+        "cleveite",
+        "Hillebrand"
+      ]
+    },
+    {
+      "fact": "Per Teodor Cleve and Nils Abraham Langlet, in Uppsala, found it in cleveite independently at about the same time.",
+      "page": "Helium",
+      "expect": [
+        "Cleve",
+        "Langlet"
+      ]
+    }
+  ]
+}

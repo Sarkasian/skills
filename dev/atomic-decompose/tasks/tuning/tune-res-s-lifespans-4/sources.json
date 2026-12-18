@@ -1,0 +1,66 @@
+{
+  "marie-curie": [
+    {
+      "fact": "Marie Curie was born in 1867.",
+      "page": "Marie Curie",
+      "expect": [
+        "1867"
+      ]
+    },
+    {
+      "fact": "Marie Curie died in 1934.",
+      "page": "Marie Curie",
+      "expect": [
+        "1934"
+      ]
+    }
+  ],
+  "mark-twain": [
+    {
+      "fact": "Mark Twain was born in 1835.",
+      "page": "Mark Twain",
+      "expect": [
+        "1835"
+      ]
+    },
+    {
+      "fact": "Mark Twain died in 1910.",
+      "page": "Mark Twain",
+      "expect": [
+        "1910"
+      ]
+    }
+  ],
+  "florence-nightingale": [
+    {
+      "fact": "Florence Nightingale was born in 1820.",
+      "page": "Florence Nightingale",
+      "expect": [
+        "1820"
+      ]
+    },
+    {
+      "fact": "Florence Nightingale died in 1910.",
+      "page": "Florence Nightingale",
+      "expect": [
+        "1910"
+      ]
+    }
+  ],
+  "mahatma-gandhi": [
+    {
+      "fact": "Mahatma Gandhi was born in 1869.",
+      "page": "Mahatma Gandhi",
+      "expect": [
+        "1869"
+      ]
+    },
+    {
+      "fact": "Mahatma Gandhi died in 1948.",
+      "page": "Mahatma Gandhi",
+      "expect": [
+        "1948"
+      ]
+    }
+  ]
+}

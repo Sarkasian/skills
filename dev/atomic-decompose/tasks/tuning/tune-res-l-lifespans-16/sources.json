@@ -1,0 +1,258 @@
+{
+  "albert-einstein": [
+    {
+      "fact": "Albert Einstein was born in 1879.",
+      "page": "Albert Einstein",
+      "expect": [
+        "1879"
+      ]
+    },
+    {
+      "fact": "Albert Einstein died in 1955.",
+      "page": "Albert Einstein",
+      "expect": [
+        "1955"
+      ]
+    }
+  ],
+  "emily-dickinson": [
+    {
+      "fact": "Emily Dickinson was born in 1830.",
+      "page": "Emily Dickinson",
+      "expect": [
+        "1830"
+      ]
+    },
+    {
+      "fact": "Emily Dickinson died in 1886.",
+      "page": "Emily Dickinson",
+      "expect": [
+        "1886"
+      ]
+    }
+  ],
+  "vincent-van-gogh": [
+    {
+      "fact": "Vincent van Gogh was born in 1853.",
+      "page": "Vincent van Gogh",
+      "expect": [
+        "1853"
+      ]
+    },
+    {
+      "fact": "Vincent van Gogh died in 1890.",
+      "page": "Vincent van Gogh",
+      "expect": [
+        "1890"
+      ]
+    }
+  ],
+  "abraham-lincoln": [
+    {
+      "fact": "Abraham Lincoln was born in 1809.",
+      "page": "Abraham Lincoln",
+      "expect": [
+        "1809"
+      ]
+    },
+    {
+      "fact": "Abraham Lincoln died in 1865.",
+      "page": "Abraham Lincoln",
+      "expect": [
+        "1865"
+      ]
+    }
+  ],
+  "ada-lovelace": [
+    {
+      "fact": "Ada Lovelace was born in 1815.",
+      "page": "Ada Lovelace",
+      "expect": [
+        "1815"
+      ]
+    },
+    {
+      "fact": "Ada Lovelace died in 1852.",
+      "page": "Ada Lovelace",
+      "expect": [
+        "1852"
+      ]
+    }
+  ],
+  "alan-turing": [
+    {
+      "fact": "Alan Turing was born in 1912.",
+      "page": "Alan Turing",
+      "expect": [
+        "1912"
+      ]
+    },
+    {
+      "fact": "Alan Turing died in 1954.",
+      "page": "Alan Turing",
+      "expect": [
+        "1954"
+      ]
+    }
+  ],
+  "johannes-brahms": [
+    {
+      "fact": "Johannes Brahms was born in 1833.",
+      "page": "Johannes Brahms",
+      "expect": [
+        "1833"
+      ]
+    },
+    {
+      "fact": "Johannes Brahms died in 1897.",
+      "page": "Johannes Brahms",
+      "expect": [
+        "1897"
+      ]
+    }
+  ],
+  "sigmund-freud": [
+    {
+      "fact": "Sigmund Freud was born in 1856.",
+      "page": "Sigmund Freud",
+      "expect": [
+        "1856"
+      ]
+    },
+    {
+      "fact": "Sigmund Freud died in 1939.",
+      "page": "Sigmund Freud",
+      "expect": [
+        "1939"
+      ]
+    }
+  ],
+  "pablo-picasso": [
+    {
+      "fact": "Pablo Picasso was born in 1881.",
+      "page": "Pablo Picasso",
+      "expect": [
+        "1881"
+      ]
+    },
+    {
+      "fact": "Pablo Picasso died in 1973.",
+      "page": "Pablo Picasso",
+      "expect": [
+        "1973"
+      ]
+    }
+  ],
+  "srinivasa-ramanujan": [
+    {
+      "fact": "Srinivasa Ramanujan was born in 1887.",
+      "page": "Srinivasa Ramanujan",
+      "expect": [
+        "1887"
+      ]
+    },
+    {
+      "fact": "Srinivasa Ramanujan died in 1920.",
+      "page": "Srinivasa Ramanujan",
+      "expect": [
+        "1920"
+      ]
+    }
+  ],
+  "agatha-christie": [
+    {
+      "fact": "Agatha Christie was born in 1890.",
+      "page": "Agatha Christie",
+      "expect": [
+        "1890"
+      ]
+    },
+    {
+      "fact": "Agatha Christie died in 1976.",
+      "page": "Agatha Christie",
+      "expect": [
+        "1976"
+      ]
+    }
+  ],
+  "sun-yat-sen": [
+    {
+      "fact": "Sun Yat-sen was born in 1866.",
+      "page": "Sun Yat-sen",
+      "expect": [
+        "1866"
+      ]
+    },
+    {
+      "fact": "Sun Yat-sen died in 1925.",
+      "page": "Sun Yat-sen",
+      "expect": [
+        "1925"
+      ]
+    }
+  ],
+  "maya-angelou": [
+    {
+      "fact": "Maya Angelou was born in 1928.",
+      "page": "Maya Angelou",
+      "expect": [
+        "1928"
+      ]
+    },
+    {
+      "fact": "Maya Angelou died in 2014.",
+      "page": "Maya Angelou",
+      "expect": [
+        "2014"
+      ]
+    }
+  ],
+  "akira-kurosawa": [
+    {
+      "fact": "Akira Kurosawa was born in 1910.",
+      "page": "Akira Kurosawa",
+      "expect": [
+        "1910"
+      ]
+    },
+    {
+      "fact": "Akira Kurosawa died in 1998.",
+      "page": "Akira Kurosawa",
+      "expect": [
+        "1998"
+      ]
+    }
+  ],
+  "lise-meitner": [
+    {
+      "fact": "Lise Meitner was born in 1878.",
+      "page": "Lise Meitner",
+      "expect": [
+        "1878"
+      ]
+    },
+    {
+      "fact": "Lise Meitner died in 1968.",
+      "page": "Lise Meitner",
+      "expect": [
+        "1968"
+      ]
+    }
+  ],
+  "wangari-maathai": [
+    {
+      "fact": "Wangari Maathai was born in 1940.",
+      "page": "Wangari Maathai",
+      "expect": [
+        "1940"
+      ]
+    },
+    {
+      "fact": "Wangari Maathai died in 2011.",
+      "page": "Wangari Maathai",
+      "expect": [
+        "2011"
+      ]
+    }
+  ]
+}

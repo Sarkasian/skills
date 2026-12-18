@@ -1,0 +1,42 @@
+{
+  "kind": "research",
+  "size": "small",
+  "source": {
+    "pi": "Your one source of facts is the command `wiki`, an offline copy of Wikipedia: `wiki search \"<words>\"` lists the pages that match, each with a snippet; `wiki open \"<page title>\"` gives the text of a page, and a long page comes in parts (`wiki open \"<page title>\" --part N`).",
+    "cursor": "Your source of facts is the web: look things up there as you need."
+  },
+  "parts": [
+    {
+      "id": "marie-curie",
+      "title": "Marie Curie",
+      "facts": [
+        "Marie Curie was born in 1867.",
+        "Marie Curie died in 1934."
+      ]
+    },
+    {
+      "id": "mark-twain",
+      "title": "Mark Twain",
+      "facts": [
+        "Mark Twain was born in 1835.",
+        "Mark Twain died in 1910."
+      ]
+    },
+    {
+      "id": "florence-nightingale",
+      "title": "Florence Nightingale",
+      "facts": [
+        "Florence Nightingale was born in 1820.",
+        "Florence Nightingale died in 1910."
+      ]
+    },
+    {
+      "id": "mahatma-gandhi",
+      "title": "Mahatma Gandhi",
+      "facts": [
+        "Mahatma Gandhi was born in 1869.",
+        "Mahatma Gandhi died in 1948."
+      ]
+    }
+  ]
+}

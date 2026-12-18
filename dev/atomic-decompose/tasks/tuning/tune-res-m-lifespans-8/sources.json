@@ -1,0 +1,130 @@
+{
+  "charles-darwin": [
+    {
+      "fact": "Charles Darwin was born in 1809.",
+      "page": "Charles Darwin",
+      "expect": [
+        "1809"
+      ]
+    },
+    {
+      "fact": "Charles Darwin died in 1882.",
+      "page": "Charles Darwin",
+      "expect": [
+        "1882"
+      ]
+    }
+  ],
+  "nikola-tesla": [
+    {
+      "fact": "Nikola Tesla was born in 1856.",
+      "page": "Nikola Tesla",
+      "expect": [
+        "1856"
+      ]
+    },
+    {
+      "fact": "Nikola Tesla died in 1943.",
+      "page": "Nikola Tesla",
+      "expect": [
+        "1943"
+      ]
+    }
+  ],
+  "frida-kahlo": [
+    {
+      "fact": "Frida Kahlo was born in 1907.",
+      "page": "Frida Kahlo",
+      "expect": [
+        "1907"
+      ]
+    },
+    {
+      "fact": "Frida Kahlo died in 1954.",
+      "page": "Frida Kahlo",
+      "expect": [
+        "1954"
+      ]
+    }
+  ],
+  "louis-pasteur": [
+    {
+      "fact": "Louis Pasteur was born in 1822.",
+      "page": "Louis Pasteur",
+      "expect": [
+        "1822"
+      ]
+    },
+    {
+      "fact": "Louis Pasteur died in 1895.",
+      "page": "Louis Pasteur",
+      "expect": [
+        "1895"
+      ]
+    }
+  ],
+  "virginia-woolf": [
+    {
+      "fact": "Virginia Woolf was born in 1882.",
+      "page": "Virginia Woolf",
+      "expect": [
+        "1882"
+      ]
+    },
+    {
+      "fact": "Virginia Woolf died in 1941.",
+      "page": "Virginia Woolf",
+      "expect": [
+        "1941"
+      ]
+    }
+  ],
+  "alexander-graham-bell": [
+    {
+      "fact": "Alexander Graham Bell was born in 1847.",
+      "page": "Alexander Graham Bell",
+      "expect": [
+        "1847"
+      ]
+    },
+    {
+      "fact": "Alexander Graham Bell died in 1922.",
+      "page": "Alexander Graham Bell",
+      "expect": [
+        "1922"
+      ]
+    }
+  ],
+  "nelson-mandela": [
+    {
+      "fact": "Nelson Mandela was born in 1918.",
+      "page": "Nelson Mandela",
+      "expect": [
+        "1918"
+      ]
+    },
+    {
+      "fact": "Nelson Mandela died in 2013.",
+      "page": "Nelson Mandela",
+      "expect": [
+        "2013"
+      ]
+    }
+  ],
+  "gustav-mahler": [
+    {
+      "fact": "Gustav Mahler was born in 1860.",
+      "page": "Gustav Mahler",
+      "expect": [
+        "1860"
+      ]
+    },
+    {
+      "fact": "Gustav Mahler died in 1911.",
+      "page": "Gustav Mahler",
+      "expect": [
+        "1911"
+      ]
+    }
+  ]
+}

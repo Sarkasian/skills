@@ -1,0 +1,46 @@
+{
+  "kind": "research",
+  "size": "small",
+  "source": {
+    "pi": "Your one source of facts is the command `wiki`, an offline copy of Wikipedia: `wiki search \"<words>\"` lists the pages that match, each with a snippet; `wiki open \"<page title>\"` gives the text of a page, and a long page comes in parts (`wiki open \"<page title>\" --part N`).",
+    "cursor": "Your source of facts is the web: look things up there as you need."
+  },
+  "parts": [
+    {
+      "id": "io",
+      "title": "Io",
+      "facts": [
+        "Io was discovered in 1610 by Galileo Galilei (Simon Marius claimed an independent discovery).",
+        "Io is the third of the four Galilean moons by size, about 3,640 km across.",
+        "Io's orbital period is about 1.77 days."
+      ]
+    },
+    {
+      "id": "europa",
+      "title": "Europa",
+      "facts": [
+        "Europa was discovered in 1610 by Galileo Galilei (Simon Marius claimed an independent discovery).",
+        "Europa is the smallest of the four Galilean moons by size, about 3,120 km across.",
+        "Europa's orbital period is about 3.55 days."
+      ]
+    },
+    {
+      "id": "ganymede",
+      "title": "Ganymede",
+      "facts": [
+        "Ganymede was discovered in 1610 by Galileo Galilei (Simon Marius claimed an independent discovery).",
+        "Ganymede is the largest of the four Galilean moons by size, about 5,270 km across.",
+        "Ganymede's orbital period is about 7.15 days."
+      ]
+    },
+    {
+      "id": "callisto",
+      "title": "Callisto",
+      "facts": [
+        "Callisto was discovered in 1610 by Galileo Galilei (Simon Marius claimed an independent discovery).",
+        "Callisto is the second of the four Galilean moons by size, about 4,820 km across.",
+        "Callisto's orbital period is about 16.7 days."
+      ]
+    }
+  ]
+}

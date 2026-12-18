@@ -1,0 +1,37 @@
+{
+  "kind": "research",
+  "size": "small",
+  "source": {
+    "pi": "Your one source of facts is the command `wiki`, an offline copy of Wikipedia: `wiki search \"<words>\"` lists the pages that match, each with a snippet; `wiki open \"<page title>\"` gives the text of a page, and a long page comes in parts (`wiki open \"<page title>\" --part N`).",
+    "cursor": "Your source of facts is the web: look things up there as you need."
+  },
+  "parts": [
+    {
+      "id": "nile",
+      "title": "Nile",
+      "facts": [
+        "Length: about 6,650 km (figures from 6,650 to about 7,000 km are given).",
+        "Reaches the Mediterranean Sea through its delta in northern Egypt.",
+        "Flows through Uganda, South Sudan, Sudan and Egypt; an answer that also lists other countries of its basin (eleven in all, among them Ethiopia, Tanzania, Kenya, Rwanda, Burundi, Eritrea and the Democratic Republic of the Congo) agrees with this."
+      ]
+    },
+    {
+      "id": "congo",
+      "title": "Congo",
+      "facts": [
+        "Length: about 4,700 km (figures from 4,370 to 4,700 km are given).",
+        "Reaches the Atlantic Ocean, on the coast shared by the Democratic Republic of the Congo and Angola.",
+        "Flows through the Democratic Republic of the Congo, along its border with the Republic of the Congo, and reaches the sea at the border with Angola; an answer that also lists Zambia (where its source stream, the Chambeshi, rises) or other countries of its basin agrees with this."
+      ]
+    },
+    {
+      "id": "niger",
+      "title": "Niger",
+      "facts": [
+        "Length: about 4,180 km (figures from 4,100 to 4,200 km are given).",
+        "Reaches the Gulf of Guinea, on the Atlantic, through the Niger Delta in Nigeria.",
+        "Rises in the highlands of Guinea and flows through Mali, Niger, along the border of Benin, and through Nigeria."
+      ]
+    }
+  ]
+}

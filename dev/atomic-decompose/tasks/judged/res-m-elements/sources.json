@@ -1,0 +1,216 @@
+{
+  "curium": [
+    {
+      "fact": "Named after Marie and Pierre Curie.",
+      "page": "Curium",
+      "expect": [
+        [
+          "Pierre Curie"
+        ]
+      ]
+    },
+    {
+      "fact": "Atomic number 96.",
+      "page": "Curium",
+      "expect": [
+        "atomic number 96"
+      ]
+    },
+    {
+      "fact": "First made in 1944 at Berkeley, by the group of Glenn Seaborg.",
+      "page": "Curium",
+      "expect": [
+        "1944",
+        "Seaborg",
+        "Berkeley"
+      ]
+    }
+  ],
+  "einsteinium": [
+    {
+      "fact": "Named after Albert Einstein.",
+      "page": "Einsteinium",
+      "expect": [
+        [
+          "Albert Einstein"
+        ]
+      ]
+    },
+    {
+      "fact": "Atomic number 99.",
+      "page": "Einsteinium",
+      "expect": [
+        "atomic number 99"
+      ]
+    },
+    {
+      "fact": "First identified in 1952, in the debris of the first hydrogen bomb explosion (Ivy Mike), by a team led by Albert Ghiorso at Berkeley.",
+      "page": "Einsteinium",
+      "expect": [
+        "1952",
+        "Ivy Mike",
+        "Ghiorso"
+      ]
+    }
+  ],
+  "fermium": [
+    {
+      "fact": "Named after Enrico Fermi.",
+      "page": "Fermium",
+      "expect": [
+        [
+          "Enrico Fermi"
+        ]
+      ]
+    },
+    {
+      "fact": "Atomic number 100.",
+      "page": "Fermium",
+      "expect": [
+        "atomic number 100"
+      ]
+    },
+    {
+      "fact": "First identified in the debris of the first hydrogen bomb explosion (Ivy Mike, November 1952), by Albert Ghiorso's team at Berkeley; the identification is dated 1952 or early 1953.",
+      "page": "Fermium",
+      "expect": [
+        "1952",
+        "Ivy Mike",
+        "Ghiorso"
+      ]
+    }
+  ],
+  "mendelevium": [
+    {
+      "fact": "Named after Dmitri Mendeleev.",
+      "page": "Mendelevium",
+      "expect": [
+        [
+          "Dmitri Mendeleev"
+        ]
+      ]
+    },
+    {
+      "fact": "Atomic number 101.",
+      "page": "Mendelevium",
+      "expect": [
+        "atomic number 101"
+      ]
+    },
+    {
+      "fact": "First made in 1955 at Berkeley.",
+      "page": "Mendelevium",
+      "expect": [
+        "1955",
+        "Berkeley"
+      ]
+    }
+  ],
+  "gadolinium": [
+    {
+      "fact": "Named after Johan Gadolin, through the mineral gadolinite.",
+      "page": "Gadolinium",
+      "expect": [
+        [
+          "Johan Gadolin"
+        ]
+      ]
+    },
+    {
+      "fact": "Atomic number 64.",
+      "page": "Gadolinium",
+      "expect": [
+        "atomic number 64"
+      ]
+    },
+    {
+      "fact": "First identified in 1880 by Jean Charles Galissard de Marignac, from its spectrum (first isolated in 1886 by Paul-Émile Lecoq de Boisbaudran).",
+      "page": "Gadolinium",
+      "expect": [
+        "1880",
+        "Marignac",
+        "1886",
+        "Boisbaudran"
+      ]
+    }
+  ],
+  "meitnerium": [
+    {
+      "fact": "Named after Lise Meitner.",
+      "page": "Meitnerium",
+      "expect": [
+        [
+          "Lise Meitner"
+        ]
+      ]
+    },
+    {
+      "fact": "Atomic number 109.",
+      "page": "Meitnerium",
+      "expect": [
+        "atomic number 109"
+      ]
+    },
+    {
+      "fact": "First made in 1982 at the GSI laboratory in Darmstadt, Germany.",
+      "page": "Meitnerium",
+      "expect": [
+        "1982",
+        "Darmstadt"
+      ]
+    }
+  ],
+  "roentgenium": [
+    {
+      "fact": "Named after Wilhelm Röntgen.",
+      "page": "Roentgenium",
+      "expect": [
+        [
+          "Wilhelm Röntgen",
+          "Wilhelm Roentgen"
+        ]
+      ]
+    },
+    {
+      "fact": "Atomic number 111.",
+      "page": "Roentgenium",
+      "expect": [
+        "atomic number 111"
+      ]
+    },
+    {
+      "fact": "First made in 1994 at the GSI laboratory in Darmstadt, Germany.",
+      "page": "Roentgenium",
+      "expect": [
+        "1994",
+        "Darmstadt"
+      ]
+    }
+  ],
+  "copernicium": [
+    {
+      "fact": "Named after Nicolaus Copernicus.",
+      "page": "Copernicium",
+      "expect": [
+        [
+          "Nicolaus Copernicus"
+        ]
+      ]
+    },
+    {
+      "fact": "Atomic number 112.",
+      "page": "Copernicium",
+      "expect": [
+        "atomic number 112"
+      ]
+    },
+    {
+      "fact": "First made in 1996 at the GSI laboratory in Darmstadt, Germany.",
+      "page": "Copernicium",
+      "expect": [
+        "1996",
+        "Darmstadt"
+      ]
+    }
+  ]
+}

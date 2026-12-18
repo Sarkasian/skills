@@ -1,0 +1,35 @@
+{
+  "kind": "research",
+  "size": "small",
+  "source": {
+    "pi": "Your one source of facts is the command `wiki`, an offline copy of Wikipedia: `wiki search \"<words>\"` lists the pages that match, each with a snippet; `wiki open \"<page title>\"` gives the text of a page, and a long page comes in parts (`wiki open \"<page title>\" --part N`).",
+    "cursor": "Your source of facts is the web: look things up there as you need."
+  },
+  "parts": [
+    {
+      "id": "argon",
+      "title": "Argon",
+      "facts": [
+        "Discovered in 1894 by Lord Rayleigh and William Ramsay.",
+        "Found by removing oxygen, nitrogen, water and carbon dioxide from a sample of air and seeing that a gas remained.",
+        "Rayleigh had noticed that nitrogen taken from air is denser than nitrogen made from its compounds."
+      ]
+    },
+    {
+      "id": "neon",
+      "title": "Neon",
+      "facts": [
+        "Discovered in 1898 by William Ramsay and Morris Travers, in London.",
+        "Found by liquefying air and collecting the gases as the liquid warmed and boiled off, and identifying the new one by its spectrum."
+      ]
+    },
+    {
+      "id": "helium",
+      "title": "Helium",
+      "facts": [
+        "First found on Earth in 1895 by William Ramsay, who freed it from the uranium mineral cleveite (William Hillebrand had obtained the gas from uraninite in 1889 without recognising it).",
+        "Per Teodor Cleve and Nils Abraham Langlet, in Uppsala, found it in cleveite independently at about the same time."
+      ]
+    }
+  ]
+}

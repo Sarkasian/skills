@@ -1,0 +1,138 @@
+{
+  "kind": "research",
+  "size": "large",
+  "source": {
+    "pi": "Your one source of facts is the command `wiki`, an offline copy of Wikipedia: `wiki search \"<words>\"` lists the pages that match, each with a snippet; `wiki open \"<page title>\"` gives the text of a page, and a long page comes in parts (`wiki open \"<page title>\" --part N`).",
+    "cursor": "Your source of facts is the web: look things up there as you need."
+  },
+  "parts": [
+    {
+      "id": "albert-einstein",
+      "title": "Albert Einstein",
+      "facts": [
+        "Albert Einstein was born in 1879.",
+        "Albert Einstein died in 1955."
+      ]
+    },
+    {
+      "id": "emily-dickinson",
+      "title": "Emily Dickinson",
+      "facts": [
+        "Emily Dickinson was born in 1830.",
+        "Emily Dickinson died in 1886."
+      ]
+    },
+    {
+      "id": "vincent-van-gogh",
+      "title": "Vincent van Gogh",
+      "facts": [
+        "Vincent van Gogh was born in 1853.",
+        "Vincent van Gogh died in 1890."
+      ]
+    },
+    {
+      "id": "abraham-lincoln",
+      "title": "Abraham Lincoln",
+      "facts": [
+        "Abraham Lincoln was born in 1809.",
+        "Abraham Lincoln died in 1865."
+      ]
+    },
+    {
+      "id": "ada-lovelace",
+      "title": "Ada Lovelace",
+      "facts": [
+        "Ada Lovelace was born in 1815.",
+        "Ada Lovelace died in 1852."
+      ]
+    },
+    {
+      "id": "alan-turing",
+      "title": "Alan Turing",
+      "facts": [
+        "Alan Turing was born in 1912.",
+        "Alan Turing died in 1954."
+      ]
+    },
+    {
+      "id": "johannes-brahms",
+      "title": "Johannes Brahms",
+      "facts": [
+        "Johannes Brahms was born in 1833.",
+        "Johannes Brahms died in 1897."
+      ]
+    },
+    {
+      "id": "sigmund-freud",
+      "title": "Sigmund Freud",
+      "facts": [
+        "Sigmund Freud was born in 1856.",
+        "Sigmund Freud died in 1939."
+      ]
+    },
+    {
+      "id": "pablo-picasso",
+      "title": "Pablo Picasso",
+      "facts": [
+        "Pablo Picasso was born in 1881.",
+        "Pablo Picasso died in 1973."
+      ]
+    },
+    {
+      "id": "srinivasa-ramanujan",
+      "title": "Srinivasa Ramanujan",
+      "facts": [
+        "Srinivasa Ramanujan was born in 1887.",
+        "Srinivasa Ramanujan died in 1920."
+      ]
+    },
+    {
+      "id": "agatha-christie",
+      "title": "Agatha Christie",
+      "facts": [
+        "Agatha Christie was born in 1890.",
+        "Agatha Christie died in 1976."
+      ]
+    },
+    {
+      "id": "sun-yat-sen",
+      "title": "Sun Yat-sen",
+      "facts": [
+        "Sun Yat-sen was born in 1866.",
+        "Sun Yat-sen died in 1925."
+      ]
+    },
+    {
+      "id": "maya-angelou",
+      "title": "Maya Angelou",
+      "facts": [
+        "Maya Angelou was born in 1928.",
+        "Maya Angelou died in 2014."
+      ]
+    },
+    {
+      "id": "akira-kurosawa",
+      "title": "Akira Kurosawa",
+      "facts": [
+        "Akira Kurosawa was born in 1910.",
+        "Akira Kurosawa died in 1998."
+      ]
+    },
+    {
+      "id": "lise-meitner",
+      "title": "Lise Meitner",
+      "facts": [
+        "Lise Meitner was born in 1878.",
+        "Lise Meitner died in 1968."
+      ]
+    },
+    {
+      "id": "wangari-maathai",
+      "title": "Wangari Maathai",
+      "facts": [
+        "Wangari Maathai was born in 1940.",
+        "Wangari Maathai died in 2011."
+      ]
+    }
+  ]
+}

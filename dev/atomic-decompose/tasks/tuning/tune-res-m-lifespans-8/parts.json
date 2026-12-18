@@ -1,0 +1,74 @@
+{
+  "kind": "research",
+  "size": "medium",
+  "source": {
+    "pi": "Your one source of facts is the command `wiki`, an offline copy of Wikipedia: `wiki search \"<words>\"` lists the pages that match, each with a snippet; `wiki open \"<page title>\"` gives the text of a page, and a long page comes in parts (`wiki open \"<page title>\" --part N`).",
+    "cursor": "Your source of facts is the web: look things up there as you need."
+  },
+  "parts": [
+    {
+      "id": "charles-darwin",
+      "title": "Charles Darwin",
+      "facts": [
+        "Charles Darwin was born in 1809.",
+        "Charles Darwin died in 1882."
+      ]
+    },
+    {
+      "id": "nikola-tesla",
+      "title": "Nikola Tesla",
+      "facts": [
+        "Nikola Tesla was born in 1856.",
+        "Nikola Tesla died in 1943."
+      ]
+    },
+    {
+      "id": "frida-kahlo",
+      "title": "Frida Kahlo",
+      "facts": [
+        "Frida Kahlo was born in 1907.",
+        "Frida Kahlo died in 1954."
+      ]
+    },
+    {
+      "id": "louis-pasteur",
+      "title": "Louis Pasteur",
+      "facts": [
+        "Louis Pasteur was born in 1822.",
+        "Louis Pasteur died in 1895."
+      ]
+    },
+    {
+      "id": "virginia-woolf",
+      "title": "Virginia Woolf",
+      "facts": [
+        "Virginia Woolf was born in 1882.",
+        "Virginia Woolf died in 1941."
+      ]
+    },
+    {
+      "id": "alexander-graham-bell",
+      "title": "Alexander Graham Bell",
+      "facts": [
+        "Alexander Graham Bell was born in 1847.",
+        "Alexander Graham Bell died in 1922."
+      ]
+    },
+    {
+      "id": "nelson-mandela",
+      "title": "Nelson Mandela",
+      "facts": [
+        "Nelson Mandela was born in 1918.",
+        "Nelson Mandela died in 2013."
+      ]
+    },
+    {
+      "id": "gustav-mahler",
+      "title": "Gustav Mahler",
+      "facts": [
+        "Gustav Mahler was born in 1860.",
+        "Gustav Mahler died in 1911."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,136 @@
+{
+  "kind": "research",
+  "size": "large",
+  "source": {
+    "pi": "Your one source of facts is the command `wiki`, an offline copy of Wikipedia: `wiki search \"<words>\"` lists the pages that match, each with a snippet; `wiki open \"<page title>\"` gives the text of a page, and a long page comes in parts (`wiki open \"<page title>\" --part N`).",
+    "cursor": "Your source of facts is the web: look things up there as you need."
+  },
+  "parts": [
+    {
+      "id": "everest",
+      "title": "Mount Everest",
+      "facts": [
+        "Mount Everest is 8,849 m (8,848 m in older surveys) high.",
+        "Mount Everest stands in the Himalaya, on the border of Nepal and China (Tibet).",
+        "First ascent of Mount Everest: 1953, by Edmund Hillary and Tenzing Norgay."
+      ]
+    },
+    {
+      "id": "k2",
+      "title": "K2",
+      "facts": [
+        "K2 is 8,611 m high.",
+        "K2 stands in the Karakoram, on the border of Pakistan and China.",
+        "First ascent of K2: 1954, by Achille Compagnoni and Lino Lacedelli."
+      ]
+    },
+    {
+      "id": "kangchenjunga",
+      "title": "Kangchenjunga",
+      "facts": [
+        "Kangchenjunga is 8,586 m (8,598 m in older surveys) high.",
+        "Kangchenjunga stands in the Himalaya, on the border of Nepal and India (Sikkim).",
+        "First ascent of Kangchenjunga: 1955, by Joe Brown and George Band (Norman Hardie and Tony Streather followed the next day)."
+      ]
+    },
+    {
+      "id": "lhotse",
+      "title": "Lhotse",
+      "facts": [
+        "Lhotse is 8,516 m (8,501 m in older surveys) high.",
+        "Lhotse stands in the Himalaya, on the border of Nepal and China (Tibet).",
+        "First ascent of Lhotse: 1956, by Fritz Luchsinger and Ernst Reiss."
+      ]
+    },
+    {
+      "id": "makalu",
+      "title": "Makalu",
+      "facts": [
+        "Makalu is 8,485 m (8,463 m in older surveys) high.",
+        "Makalu stands in the Himalaya, on the border of Nepal and China (Tibet).",
+        "First ascent of Makalu: 1955, by Lionel Terray and Jean Couzy, followed over the next two days by seven more of their French expedition."
+      ]
+    },
+    {
+      "id": "cho-oyu",
+      "title": "Cho Oyu",
+      "facts": [
+        "Cho Oyu is 8,188 m (8,201 m in older surveys) high.",
+        "Cho Oyu stands in the Himalaya, on the border of Nepal and China (Tibet).",
+        "First ascent of Cho Oyu: 1954, by Herbert Tichy, Joseph Jöchler and Pasang Dawa Lama."
+      ]
+    },
+    {
+      "id": "dhaulagiri",
+      "title": "Dhaulagiri I",
+      "facts": [
+        "Dhaulagiri I is 8,167 m (8,172 m in older surveys) high.",
+        "Dhaulagiri I stands in the Himalaya, in Nepal.",
+        "First ascent of Dhaulagiri I: 1960, by a Swiss-Austrian expedition, the first party being Kurt Diemberger, Peter Diener, Ernst Forrer, Albin Schelbert, Nyima Dorje and Nawang Dorje (two more followed ten days later)."
+      ]
+    },
+    {
+      "id": "manaslu",
+      "title": "Manaslu",
+      "facts": [
+        "Manaslu is 8,163 m (8,156 m in older surveys) high.",
+        "Manaslu stands in the Himalaya, in Nepal.",
+        "First ascent of Manaslu: 1956, by Toshio Imanishi and Gyalzen Norbu (Kiichiro Kato and Minoru Higeta followed two days later)."
+      ]
+    },
+    {
+      "id": "nanga-parbat",
+      "title": "Nanga Parbat",
+      "facts": [
+        "Nanga Parbat is 8,126 m (8,125 m in some lists) high.",
+        "Nanga Parbat stands in the Himalaya, in Pakistan.",
+        "First ascent of Nanga Parbat: 1953, by Hermann Buhl."
+      ]
+    },
+    {
+      "id": "annapurna",
+      "title": "Annapurna I",
+      "facts": [
+        "Annapurna I is 8,091 m (8,078 m in older surveys) high.",
+        "Annapurna I stands in the Himalaya, in Nepal.",
+        "First ascent of Annapurna I: 1950, by Maurice Herzog and Louis Lachenal."
+      ]
+    },
+    {
+      "id": "gasherbrum-i",
+      "title": "Gasherbrum I",
+      "facts": [
+        "Gasherbrum I is 8,080 m (8,068 m in older surveys) high.",
+        "Gasherbrum I stands in the Karakoram, on the border of Pakistan and China.",
+        "First ascent of Gasherbrum I: 1958, by Pete Schoening and Andy Kauffman."
+      ]
+    },
+    {
+      "id": "broad-peak",
+      "title": "Broad Peak",
+      "facts": [
+        "Broad Peak is 8,051 m (8,047 m in some lists) high.",
+        "Broad Peak stands in the Karakoram, on the border of Pakistan and China.",
+        "First ascent of Broad Peak: 1957, by Hermann Buhl, Kurt Diemberger, Marcus Schmuck and Fritz Wintersteller."
+      ]
+    },
+    {
+      "id": "gasherbrum-ii",
+      "title": "Gasherbrum II",
+      "facts": [
+        "Gasherbrum II is 8,035 m (8,034 m in some lists) high.",
+        "Gasherbrum II stands in the Karakoram, on the border of Pakistan and China.",
+        "First ascent of Gasherbrum II: 1956, by Fritz Moravec, Josef Larch and Hans Willenpart."
+      ]
+    },
+    {
+      "id": "shishapangma",
+      "title": "Shishapangma",
+      "facts": [
+        "Shishapangma is 8,027 m (8,013 m in older surveys) high.",
+        "Shishapangma stands in the Himalaya, wholly in China (Tibet).",
+        "First ascent of Shishapangma: 1964, by a Chinese expedition of ten climbers led by Xu Jing."
+      ]
+    }
+  ]
+}

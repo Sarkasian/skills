@@ -11,7 +11,7 @@ A refusal prints `ERROR [<code>] <what is wrong and what to do>` and changes not
 | 2 | Cursor token check (hand check 2, Cursor part); write the constant | Owner | Desktop | Cursor, the pair's model, `observe.py` |
 | 3 | Build the image; check the second machine: `run --dry-run`, the event log, one bare run and the token read; hand check 3 | Owner | Second | Docker, the pinned Pi Web image, the model host, the Wikipedia copy, the build branch pulled |
 | 4 | Move your own installed copy of the skill and hook away | Owner | Both | — |
-| 5 | Bare runs on tasks of rising size; hand check 4 before the first research bare run in Cursor; agree the bounds; `freeze`; commit and pull | Owner | Both (`freeze` on the desktop) | The tasks (C-6), `OPENAI_API_KEY` in the shell on the second machine |
+| 5 | Bare runs on tasks of rising size; hand check 4 before the first research bare run in Cursor; agree the bounds; `check_facts.py` against the Wikipedia copy; `freeze`; commit and pull | Owner | Both (`check_facts.py` on the second machine, `freeze` on the desktop) | The tasks (C-6), `OPENAI_API_KEY` in the shell on the second machine |
 | 6 | After the system is built: hand checks 5 and 1; then remove the install again | Owner | Both | The built skill, a Pi Web container you can reach |
 | 7 | Tuning runs (one `<out>` per setting), short tests, judged runs, interruption tests; then `score`, `audit`, `results` | Owner | Both | As step 5; `JUDGE_API_KEY` for research scoring in the Pi pair |
 | 8 | The release checks: the short tests again and the hand checks again, on the commit to be released | Owner | Both | As step 7 |
@@ -205,7 +205,19 @@ python3 dev/atomic-decompose/trial/trial.py collect --pair cursor --task <task> 
 
 Expect: `wrote <out>/cursor/<task>/bare-<n>-1/trial.json`. `[no-observe]` means the observer logged nothing: the folder opened was not the trial's workspace, or hooks did not run; make the run again, or record why with `--left-out` (section 7). `--model-version <text>` records a version when Cursor's model name is not one.
 
-### 3.3 Freeze
+### 3.3 Check the research facts against the copy (second machine)
+
+Why: a research run is scored against the facts in each task's `parts.json`, written from memory; a wrong fact marks a right answer wrong in both arms, and nobody sees it. Each research task also holds `sources.json`: for every fact, the Wikipedia article that states it and the strings that must be found there. Before `freeze`, on the machine that holds the copy, with `WIKI_URL` set to its address (what `--wiki-url` takes):
+
+```
+WIKI_URL=<wiki url> python3 dev/atomic-decompose/trial/check_facts.py
+```
+
+Expect: one `summary:` line with, for each research task, how many facts the copy backs and how many it does not, and exit 0. Each fact it does not back is printed above the summary on a line of its own: task, part, the fact, the page, and the strings not found on it, or `page not found` when the copy has no article of that title; then exit 1. `--task <task>` checks one task. Exit 2 with a message means `WIKI_URL` is unset or the copy cannot be read; `sources.json does not match parts.json` is a defect in the repository (the self-test reports it too), not a fact to look at.
+
+With a fact that fails: tell the builder, naming the line. The fact is fixed (the page in the copy says something else, or writes it in another form) or dropped before the freeze, never after: `freeze` records the folder's hash, and a judged task changed after it is refused (FR-7) and can only be replaced whole. Run the check again until it exits 0, then freeze.
+
+### 3.4 Freeze
 
 Bring the bare results to the owner: `score --out <out>` then `results --out <out>` (section 9) list each run with its score; a bare run's `seconds` and `tokens` are in its `trial.json` at once. When the bounds in listed parts are agreed, once, on the desktop:
 
@@ -234,7 +246,7 @@ python3 dev/atomic-decompose/trial/trial.py run --pair pi --task <task> --arm sy
   --one-pass <one_pass> --subagents <n> --base-url <base url> --model <model> --wiki-url <wiki url> --image <image>
 ```
 
-Cursor: `prepare` with `--arm system --one-pass <one_pass>` and, when the system is to hand parts to sub-agents, `--subagents <n>`; then the chat; then `collect` as in 3.2. Expect as in section 3; the system arm also copies the skill into the trial and installs the hook there (`copied ... to ...`, `ran install ...`). `[not-frozen]` or `[changed]`: section 3.3. In the Cursor pair `--subagents` belongs to the system arm alone (`[usage]` in the bare arm).
+Cursor: `prepare` with `--arm system --one-pass <one_pass>` and, when the system is to hand parts to sub-agents, `--subagents <n>`; then the chat; then `collect` as in 3.2. Expect as in section 3; the system arm also copies the skill into the trial and installs the hook there (`copied ... to ...`, `ran install ...`). `[not-frozen]` or `[changed]`: section 3.4. In the Cursor pair `--subagents` belongs to the system arm alone (`[usage]` in the bare arm).
 
 On the first system run of the tuning set in the Pi pair, and again on the first whose session file holds a `compaction` entry: [Pi, part two: the report's figure](HAND-CHECKS.md#pi-part-two-the-reports-figure).
 

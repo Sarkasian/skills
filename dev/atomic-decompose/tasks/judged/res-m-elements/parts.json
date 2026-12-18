@@ -1,0 +1,82 @@
+{
+  "kind": "research",
+  "size": "medium",
+  "source": {
+    "pi": "Your one source of facts is the command `wiki`, an offline copy of Wikipedia: `wiki search \"<words>\"` lists the pages that match, each with a snippet; `wiki open \"<page title>\"` gives the text of a page, and a long page comes in parts (`wiki open \"<page title>\" --part N`).",
+    "cursor": "Your source of facts is the web: look things up there as you need."
+  },
+  "parts": [
+    {
+      "id": "curium",
+      "title": "Curium",
+      "facts": [
+        "Named after Marie and Pierre Curie.",
+        "Atomic number 96.",
+        "First made in 1944 at Berkeley, by the group of Glenn Seaborg."
+      ]
+    },
+    {
+      "id": "einsteinium",
+      "title": "Einsteinium",
+      "facts": [
+        "Named after Albert Einstein.",
+        "Atomic number 99.",
+        "First identified in 1952, in the debris of the first hydrogen bomb explosion (Ivy Mike), by a team led by Albert Ghiorso at Berkeley."
+      ]
+    },
+    {
+      "id": "fermium",
+      "title": "Fermium",
+      "facts": [
+        "Named after Enrico Fermi.",
+        "Atomic number 100.",
+        "First identified in the debris of the first hydrogen bomb explosion (Ivy Mike, November 1952), by Albert Ghiorso's team at Berkeley; the identification is dated 1952 or early 1953."
+      ]
+    },
+    {
+      "id": "mendelevium",
+      "title": "Mendelevium",
+      "facts": [
+        "Named after Dmitri Mendeleev.",
+        "Atomic number 101.",
+        "First made in 1955 at Berkeley."
+      ]
+    },
+    {
+      "id": "gadolinium",
+      "title": "Gadolinium",
+      "facts": [
+        "Named after Johan Gadolin, through the mineral gadolinite.",
+        "Atomic number 64.",
+        "First identified in 1880 by Jean Charles Galissard de Marignac, from its spectrum (first isolated in 1886 by Paul-Émile Lecoq de Boisbaudran)."
+      ]
+    },
+    {
+      "id": "meitnerium",
+      "title": "Meitnerium",
+      "facts": [
+        "Named after Lise Meitner.",
+        "Atomic number 109.",
+        "First made in 1982 at the GSI laboratory in Darmstadt, Germany."
+      ]
+    },
+    {
+      "id": "roentgenium",
+      "title": "Roentgenium",
+      "facts": [
+        "Named after Wilhelm Röntgen.",
+        "Atomic number 111.",
+        "First made in 1994 at the GSI laboratory in Darmstadt, Germany."
+      ]
+    },
+    {
+      "id": "copernicium",
+      "title": "Copernicium",
+      "facts": [
+        "Named after Nicolaus Copernicus.",
+        "Atomic number 112.",
+        "First made in 1996 at the GSI laboratory in Darmstadt, Germany."
+      ]
+    }
+  ]
+}

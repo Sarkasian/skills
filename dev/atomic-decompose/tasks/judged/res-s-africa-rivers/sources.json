@@ -1,0 +1,93 @@
+{
+  "nile": [
+    {
+      "fact": "Length: about 6,650 km (figures from 6,650 to about 7,000 km are given).",
+      "page": "Nile",
+      "expect": [
+        "6,650"
+      ]
+    },
+    {
+      "fact": "Reaches the Mediterranean Sea through its delta in northern Egypt.",
+      "page": "Nile",
+      "expect": [
+        "Mediterranean",
+        "delta"
+      ]
+    },
+    {
+      "fact": "Flows through Uganda, South Sudan, Sudan and Egypt; an answer that also lists other countries of its basin (eleven in all, among them Ethiopia, Tanzania, Kenya, Rwanda, Burundi, Eritrea and the Democratic Republic of the Congo) agrees with this.",
+      "page": "Nile",
+      "expect": [
+        "Uganda",
+        "South Sudan",
+        "Sudan",
+        "Egypt",
+        "Ethiopia",
+        "Tanzania",
+        "eleven"
+      ]
+    }
+  ],
+  "congo": [
+    {
+      "fact": "Length: about 4,700 km (figures from 4,370 to 4,700 km are given).",
+      "page": "Congo River",
+      "expect": [
+        [
+          "4,700",
+          "4,370"
+        ]
+      ]
+    },
+    {
+      "fact": "Reaches the Atlantic Ocean, on the coast shared by the Democratic Republic of the Congo and Angola.",
+      "page": "Congo River",
+      "expect": [
+        "Atlantic",
+        "Angola"
+      ]
+    },
+    {
+      "fact": "Flows through the Democratic Republic of the Congo, along its border with the Republic of the Congo, and reaches the sea at the border with Angola; an answer that also lists Zambia (where its source stream, the Chambeshi, rises) or other countries of its basin agrees with this.",
+      "page": "Congo River",
+      "expect": [
+        "Democratic Republic of the Congo",
+        "Angola",
+        "Zambia",
+        "Chambeshi"
+      ]
+    }
+  ],
+  "niger": [
+    {
+      "fact": "Length: about 4,180 km (figures from 4,100 to 4,200 km are given).",
+      "page": "Niger River",
+      "expect": [
+        [
+          "4,180",
+          "4,200",
+          "4,100"
+        ]
+      ]
+    },
+    {
+      "fact": "Reaches the Gulf of Guinea, on the Atlantic, through the Niger Delta in Nigeria.",
+      "page": "Niger River",
+      "expect": [
+        "Gulf of Guinea",
+        "Niger Delta"
+      ]
+    },
+    {
+      "fact": "Rises in the highlands of Guinea and flows through Mali, Niger, along the border of Benin, and through Nigeria.",
+      "page": "Niger River",
+      "expect": [
+        "Guinea",
+        "Mali",
+        "Benin",
+        "Nigeria"
+      ]
+    }
+  ]
+}

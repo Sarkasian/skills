@@ -908,6 +908,141 @@ def test_trial_judged_code_tasks_are_sound():
                 shutil.copytree(reference, work, dirs_exist_ok=True)
 
 
+# a research task.md names no source of facts: `prepare` adds the pair's source line (DM-10)
+TASK_MD_SOURCES = re.compile(r"\b(wiki|wikipedia|web|internet|online|search)\b", re.I)
+# listed parts per size band for the research tasks (the bounds `freeze` will be given lie within these)
+RESEARCH_PARTS = {"small": (3, 4), "medium": (6, 8), "large": (12, 16)}
+CHECK_FACTS = os.path.join(TRIAL_DIR, "check_facts.py")
+
+
+def check_facts_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("check_facts", CHECK_FACTS)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def good_expect(expect):
+    """`expect` is a non-empty list whose elements are non-empty strings or non-empty lists of them."""
+    item_ok = lambda a: isinstance(a, str) and a.strip()  # noqa: E731
+    return isinstance(expect, list) and bool(expect) and all(
+        item_ok(a) or (isinstance(a, list) and a and all(item_ok(b) for b in a)) for a in expect)
+
+
+def test_trial_research_tasks_are_sound():
+    """[FR-1][FR-2][FR-6] Every research task folder present under tasks/, judged or tuning: `load_task` accepts it;
+    `sources.json` matches `parts.json` fact for fact, every entry with a page and well-formed `expect`; each part has 2
+    to 4 facts and no fact repeats within the task; the number of parts fits its size band; `task.md` names every item,
+    names no source of facts and none of the forbidden words, says there is no user and names `answer.md`; the Pi source
+    line names `wiki` and the Cursor one does not; the workspace is a README (and `people.txt` for the lifespans tasks,
+    which share no person); the module's own `judge_text` carries every fact of a part."""
+    t, cf = trial_module(), check_facts_module()
+    people, first = {}, None
+    for which in ("judged", "tuning"):
+        for folder in t.list_tasks(TASKS_DIR, which):
+            task = t.load_task(folder)
+            if task["parts"]["kind"] != "research":
+                continue
+            first = first or task
+            tid, parts, text, size = task["id"], task["parts"]["parts"], task["text"], task["parts"]["size"]
+            low, high = RESEARCH_PARTS[size]
+            check(low <= len(parts) <= high, f"{tid}: a {size} research task has {low} to {high} parts: {len(parts)}")
+            check(not TASK_MD_FORBIDDEN.search(text), f"{tid}: task.md says nothing of tests, hidden files, parts.json, scores or the skill: {TASK_MD_FORBIDDEN.findall(text)}")
+            check(not TASK_MD_SOURCES.search(text), f"{tid}: task.md names no source of facts: {TASK_MD_SOURCES.findall(text)}")
+            check(re.search(r"\bno (user|task giver)\b", text, re.I), f"{tid}: task.md states that there is no user")
+            check("answer.md" in text, f"{tid}: task.md names answer.md as where the answer goes")
+            check(all(p["title"] in text for p in parts), f"{tid}: task.md names every item: {[p['title'] for p in parts if p['title'] not in text]}")
+            source = task["parts"]["source"]
+            check("wiki" in source["pi"] and "wiki" not in source["cursor"].lower(), f"{tid}: the Pi source line names wiki and the Cursor one does not")
+            files = t.files_under(os.path.join(folder, "workspace"))
+            check("README.md" in files and set(files) <= {"README.md", "people.txt"}, f"{tid}: workspace/ holds README.md and at most people.txt: {files}")
+            for p in parts:
+                check(2 <= len(p["facts"]) <= 4, f"{tid}/{p['id']}: 2 to 4 facts: {len(p['facts'])}")
+            facts = [f for p in parts for f in p["facts"]]
+            check(len(set(facts)) == len(facts), f"{tid}: no fact is repeated: {[f for f in facts if facts.count(f) > 1]}")
+            path = os.path.join(folder, "sources.json")
+            check(os.path.isfile(path), f"{tid}: sources.json is there")
+            if not os.path.isfile(path):
+                continue
+            sources = json.load(open(path, encoding="utf-8"))
+            check(cf.sources_mismatch(parts, sources) is None, f"{tid}: sources.json matches parts.json fact for fact: {cf.sources_mismatch(parts, sources)}")
+            for pid, entries in (sources.items() if isinstance(sources, dict) else []):
+                for e in entries:
+                    check(isinstance(e, dict) and set(e) == {"fact", "page", "expect"} and isinstance(e.get("page"), str)
+                          and e["page"].strip() and good_expect(e.get("expect")),
+                          f"{tid}/{pid}: every source entry is {{fact, page, expect}} with a page and well-formed expect: {e}")
+            if "people.txt" in files:
+                names = [line.strip() for line in read(os.path.join(folder, "workspace", "people.txt")).splitlines() if line.strip()]
+                check(names == [p["title"] for p in parts], f"{tid}: people.txt lists the parts' people, one per line, in order")
+                people[tid] = set(names)
+    ids = sorted(people)
+    for i, a in enumerate(ids):
+        for b in ids[i + 1:]:
+            check(not (people[a] & people[b]), f"{a} and {b} share no person: {sorted(people[a] & people[b])}")
+    if first:
+        part = first["parts"]["parts"][0]
+        text = t.judge_text(part, "an answer")
+        check(all(fact in text for fact in part["facts"]) and part["title"] in text and "an answer" in text,
+              f"{first['id']}/{part['id']}: judge_text carries the part's title, every fact and the answer")
+
+
+def test_trial_check_facts():
+    """check_facts.py on a made-up research task with a fake page fetch: a backed fact passes, a missing string fails and
+    is named, a nested alternative passes on any one, a missing page is reported as such, normalisation matches
+    `8,849\u00a0m` to `8,849 m` and `1953\u20131954` to `1953-1954`, exit 0/1/2, a sources.json that does not match
+    parts.json is reported without failing, and WIKI_URL unset is refused."""
+    cf = check_facts_module()
+    tasks = os.path.join(TMP, "tasks-facts")
+    root = os.path.join(tasks, "judged", "r-peak")
+    write(os.path.join(root, "task.md"), "# Peaks\n\nThere is no user to ask. Write answer.md.\n")
+    write(os.path.join(root, "workspace", "README.md"), "peaks\n")
+    facts = {"p1": ["Height: 8,849 m", "Climbed in 1953-1954", "Named after George Everest"], "p2": ["It is nowhere", "It is high"]}
+    write(os.path.join(root, "parts.json"), json.dumps({
+        "kind": "research", "size": "small", "source": {"pi": "Use `wiki`.", "cursor": "Use the web."},
+        "parts": [{"id": pid, "title": pid.upper(), "facts": fs} for pid, fs in facts.items()]}))
+    entry = lambda fact, page, *expect: {"fact": fact, "page": page, "expect": list(expect)}  # noqa: E731
+    sources = {"p1": [entry("Height: 8,849 m", "Mount Everest", "8,849 m"),
+                      entry("Climbed in 1953-1954", "Mount Everest", "1953-1954", ["zzz", "Hillary"]),
+                      entry("Named after George Everest", "Mount Everest", "George Everest", ["zzz", "yyy"])],
+               "p2": [entry("It is nowhere", "Nowhere", "x"), entry("It is high", "Mount Everest", "HIGH")]}
+    write(os.path.join(root, "sources.json"), json.dumps(sources))
+    pages = {"Mount Everest": "The peak is 8,849\u00a0m   high. Climbed 1953\u20131954 by HILLARY. George Everest named it."}
+    fetch = pages.get
+    said = []
+    code = cf.main(["--tasks", tasks], fetch=fetch, say=said.append)
+    failing = [s for s in said if s.startswith("r-peak ")]
+    check(code == 1 and len(failing) == 2, f"two facts are not backed, exit 1: {code} {said}")
+    check(any("p1: Named after George Everest | page Mount Everest: not found: zzz or yyy" in s for s in failing),
+          f"the failing fact is named with its part, page and the strings not found: {failing}")
+    check(any("p2: It is nowhere | page not found: Nowhere" in s for s in failing), f"a missing page is reported as such: {failing}")
+    check(said[-1] == "summary: r-peak: 3 backed, 2 not", f"the summary counts per task: {said[-1]}")
+    # the backed facts: normalisation (nbsp, en dash, case), and a nested alternative on one of its strings
+    check(not any("8,849" in s or "Climbed" in s or "It is high" in s for s in failing), f"backed facts print nothing: {failing}")
+    check(cf.normalise("8,849\u00a0m") == "8,849 m" and cf.normalise("1953\u20131954") == "1953-1954"
+          and cf.normalise("A \t\n b\u2212c\u2014d") == "a b-c-d", "normalise: spaces, dashes and the minus sign, case")
+    # every fact backed: exit 0; then one fact missing from sources.json: reported, not failed
+    sources["p1"][2]["expect"] = ["George Everest"]
+    sources["p2"][0] = entry("It is nowhere", "Mount Everest", "peak")
+    write(os.path.join(root, "sources.json"), json.dumps(sources))
+    said = []
+    check(cf.main(["--tasks", tasks, "--task", "r-peak"], fetch=fetch, say=said.append) == 0 and said == ["summary: r-peak: 5 backed, 0 not"],
+          f"every fact backed: exit 0 and the summary alone: {said}")
+    write(os.path.join(root, "sources.json"), json.dumps({"p1": sources["p1"][:2], "p2": sources["p2"]}))
+    said = []
+    code = cf.main(["--tasks", tasks], fetch=fetch, say=said.append)
+    check(code == 0 and any("does not match parts.json" in s and "Named after George Everest" in s for s in said),
+          f"a sources.json that does not match parts.json is reported, without failing: {code} {said}")
+    check(cf.main(["--tasks", tasks, "--task", "nope"], fetch=fetch, say=said.append) == 2, "an unknown --task is a usage error, exit 2")
+
+    def down(title):
+        raise OSError("connection refused")
+    check(cf.main(["--tasks", tasks], fetch=down, say=said.append) == 2 and "cannot be read" in said[-1], f"a connection error: exit 2: {said[-1]}")
+    env = {k: v for k, v in os.environ.items() if k != "WIKI_URL"}
+    p = subprocess.run([sys.executable, CHECK_FACTS, "--tasks", tasks], capture_output=True, text=True, encoding="utf-8", env=env)
+    check(p.returncode == 2 and "WIKI_URL" in p.stdout + p.stderr, f"WIKI_URL unset is refused, exit 2: {p.returncode} {p.stdout[:200]} {p.stderr[-200:]}")
+
+
 def test_trial_freeze_and_the_judged_set():
     t = trial_module()
     tasks = os.path.join(TMP, "tasks-freeze")
@@ -2430,6 +2565,18 @@ def test_trial_runbook_and_hand_checks():
     for number in range(1, 6):
         check(re.search(rf"^## Check {number}:", hand, re.M), f"HAND-CHECKS.md holds check {number} (one for each Hand check row of TDD §8)")
     check("CURSOR_STOP_COUNTS_SUBAGENTS" in hand and hasattr(t, "CURSOR_STOP_COUNTS_SUBAGENTS"), "the DD-15 check names the constant it is written into")
+    # the research facts are checked against the Wikipedia copy before freeze: check_facts.py, a script of its own
+    import shlex
+    facts_lines = [line for block in code_blocks(runbook) for line in block.splitlines() if "check_facts.py" in line]
+    check(facts_lines and runbook.index("check_facts.py") < runbook.index("trial.py freeze --small"),
+          "RUNBOOK.md runs check_facts.py in a code block, before the freeze command")
+    for line in facts_lines:
+        words = shlex.split(re.sub(r"<([^<>]+)>", "x", line))
+        argv = words[next(i for i, w in enumerate(words) if w.endswith("check_facts.py")) + 1:]
+        try:
+            check_facts_module().build_parser().parse_args(argv)
+        except SystemExit:
+            check(False, f"RUNBOOK.md: a documented check_facts.py line does not parse: {line}")
     for name, text in (("RUNBOOK.md", runbook), ("HAND-CHECKS.md", hand)):
         lines = documented_trial_lines(text)
         check(len(lines) >= (20 if name == "RUNBOOK.md" else 0), f"{name}: its trial.py command lines were found ({len(lines)})")

@@ -1,0 +1,70 @@
+{
+  "kind": "research",
+  "size": "medium",
+  "source": {
+    "pi": "Your one source of facts is the command `wiki`, an offline copy of Wikipedia: `wiki search \"<words>\"` lists the pages that match, each with a snippet; `wiki open \"<page title>\"` gives the text of a page, and a long page comes in parts (`wiki open \"<page title>\" --part N`).",
+    "cursor": "Your source of facts is the web: look things up there as you need."
+  },
+  "parts": [
+    {
+      "id": "apollo-11",
+      "title": "Apollo 11",
+      "facts": [
+        "Landed on the Moon on 20 July 1969.",
+        "Walked on the Moon: Neil Armstrong and Buzz Aldrin.",
+        "Landing site: the Sea of Tranquility (Tranquility Base).",
+        "Michael Collins stayed in lunar orbit as command module pilot."
+      ]
+    },
+    {
+      "id": "apollo-12",
+      "title": "Apollo 12",
+      "facts": [
+        "Landed on the Moon on 19 November 1969.",
+        "Walked on the Moon: Pete Conrad and Alan Bean.",
+        "Landing site: the Ocean of Storms (Oceanus Procellarum).",
+        "Richard Gordon stayed in lunar orbit as command module pilot."
+      ]
+    },
+    {
+      "id": "apollo-14",
+      "title": "Apollo 14",
+      "facts": [
+        "Landed on the Moon on 5 February 1971.",
+        "Walked on the Moon: Alan Shepard and Edgar Mitchell.",
+        "Landing site: the Fra Mauro highlands.",
+        "Stuart Roosa stayed in lunar orbit as command module pilot."
+      ]
+    },
+    {
+      "id": "apollo-15",
+      "title": "Apollo 15",
+      "facts": [
+        "Landed on the Moon on 30 July 1971.",
+        "Walked on the Moon: David Scott and James Irwin.",
+        "Landing site: Hadley-Apennine, by Hadley Rille.",
+        "Alfred Worden stayed in lunar orbit as command module pilot."
+      ]
+    },
+    {
+      "id": "apollo-16",
+      "title": "Apollo 16",
+      "facts": [
+        "Landed on the Moon on 21 April 1972 (02:23 UTC; still the evening of 20 April in the United States).",
+        "Walked on the Moon: John Young and Charles Duke.",
+        "Landing site: the Descartes Highlands.",
+        "Ken Mattingly stayed in lunar orbit as command module pilot."
+      ]
+    },
+    {
+      "id": "apollo-17",
+      "title": "Apollo 17",
+      "facts": [
+        "Landed on the Moon on 11 December 1972.",
+        "Walked on the Moon: Eugene Cernan and Harrison Schmitt.",
+        "Landing site: the Taurus-Littrow valley.",
+        "Ronald Evans stayed in lunar orbit as command module pilot."
+      ]
+    }
+  ]
+}
