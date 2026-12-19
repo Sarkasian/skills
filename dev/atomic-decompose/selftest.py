@@ -822,10 +822,15 @@ def test_trial_task_loads_and_each_fault_is_named():
 
 
 def test_trial_tasks_in_the_repository():
-    """FR-1, FR-2, FR-7, FR-4: every task folder present has the files of DM-10; the judged set, once frozen, has its
-    shape, and every judged task says that there is no user. Nothing is asked of a tasks folder that is not there."""
+    """FR-1, FR-2, FR-7, FR-4: every task folder present has the files of DM-10; the tuning set holds at least one task
+    of each kind at each size (the judged runs never see it, so it is what the skill is adjusted on); the judged set,
+    once frozen, has its shape, and every judged task says that there is no user. Nothing is asked of a tasks folder
+    that is not there."""
     t = trial_module()
     tasks = {which: [t.load_task(folder) for folder in t.list_tasks(TASKS_DIR, which)] for which in ("judged", "tuning")}
+    tuning_cells = {(task["parts"]["kind"], task["parts"]["size"]) for task in tasks["tuning"]}
+    check(tuning_cells >= {(kind, size) for kind in t.KINDS for size in t.SIZES},
+          f"the tuning set has at least one task of each kind at each size: {sorted(tuning_cells)}")
     lock_path = os.path.join(TASKS_DIR, t.LOCK)
     if os.path.exists(lock_path):
         lock = json.load(open(lock_path, encoding="utf-8"))
@@ -834,8 +839,6 @@ def test_trial_tasks_in_the_repository():
             cells.setdefault((task["parts"]["kind"], task["parts"]["size"]), []).append(task["id"])
         check(len(cells) == 6 and all(len(v) == 3 for v in cells.values()),
               f"the judged set has 2 kinds by 3 sizes by 3 tasks: {cells}")
-        check(all((task["parts"]["kind"], task["parts"]["size"]) in {(k["parts"]["kind"], k["parts"]["size"]) for k in tasks["tuning"]}
-                  for task in tasks["judged"]), "the tuning set has at least one task of each kind at each size")
         check(set(lock["tasks"]) == {task["id"] for task in tasks["judged"]}
               and all(t.folder_hash(task["folder"]) == lock["tasks"][task["id"]] for task in tasks["judged"]),
               "every judged task matches judged.lock.json")

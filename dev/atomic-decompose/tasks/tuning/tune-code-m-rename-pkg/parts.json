@@ -1,0 +1,60 @@
+{
+  "kind": "code",
+  "size": "medium",
+  "parts": [
+    {
+      "id": "pricing",
+      "title": "The renamed function, with the checks and the README that name it",
+      "tests": {
+        "needs": ["basket/__init__.py", "basket/pricing.py"],
+        "smoke": "python3 -c \"from basket.pricing import compute_total; compute_total([10, 20], 0.1)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_pricing.py"
+      }
+    },
+    {
+      "id": "cart",
+      "title": "The cart module under the new name",
+      "tests": {
+        "needs": ["basket/cart.py"],
+        "smoke": "python3 -c \"from basket.cart import cart_total; cart_total([{'price': 5}])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_cart.py"
+      }
+    },
+    {
+      "id": "invoice",
+      "title": "The invoice module under the new name",
+      "tests": {
+        "needs": ["basket/invoice.py"],
+        "smoke": "python3 -c \"from basket.invoice import invoice_total; invoice_total([{'amount': 5}])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_invoice.py"
+      }
+    },
+    {
+      "id": "discounts",
+      "title": "The discounts module under the new name",
+      "tests": {
+        "needs": ["basket/discounts.py"],
+        "smoke": "python3 -c \"from basket.discounts import apply_discount, discounted_total; apply_discount([10], 10); discounted_total([10], 10, 0.2)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_discounts.py"
+      }
+    },
+    {
+      "id": "report",
+      "title": "The report module under the new name",
+      "tests": {
+        "needs": ["basket/report.py"],
+        "smoke": "python3 -c \"from basket.report import summary; summary([], [])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_report.py"
+      }
+    },
+    {
+      "id": "command-line",
+      "title": "The command line under the new name",
+      "tests": {
+        "needs": ["basket/__main__.py"],
+        "smoke": "python3 -m basket 10 20",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_command_line.py"
+      }
+    }
+  ]
+}

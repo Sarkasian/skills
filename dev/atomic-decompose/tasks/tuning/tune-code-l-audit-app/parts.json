@@ -1,0 +1,138 @@
+{
+  "kind": "code",
+  "size": "large",
+  "parts": [
+    {
+      "id": "auth",
+      "title": "The token check: fix and note",
+      "tests": {
+        "needs": [
+          "notes/auth.md"
+        ],
+        "smoke": "python3 -c \"import shop.auth; assert open('notes/auth.md', encoding='utf-8').read().strip()\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_auth.py"
+      }
+    },
+    {
+      "id": "currency",
+      "title": "The currency code: fix and note",
+      "tests": {
+        "needs": [
+          "notes/currency.md"
+        ],
+        "smoke": "python3 -c \"import shop.currency; assert open('notes/currency.md', encoding='utf-8').read().strip()\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_currency.py"
+      }
+    },
+    {
+      "id": "exports",
+      "title": "CSV export: fix and note",
+      "tests": {
+        "needs": [
+          "notes/exports.md"
+        ],
+        "smoke": "python3 -c \"import shop.exports; assert open('notes/exports.md', encoding='utf-8').read().strip()\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_exports.py"
+      }
+    },
+    {
+      "id": "health",
+      "title": "Service health: fix and note",
+      "tests": {
+        "needs": [
+          "notes/health.md"
+        ],
+        "smoke": "python3 -c \"import shop.health; assert open('notes/health.md', encoding='utf-8').read().strip()\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_health.py"
+      }
+    },
+    {
+      "id": "orders",
+      "title": "Order lookup: fix and note",
+      "tests": {
+        "needs": [
+          "notes/orders.md"
+        ],
+        "smoke": "python3 -c \"import shop.orders; assert open('notes/orders.md', encoding='utf-8').read().strip()\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_orders.py"
+      }
+    },
+    {
+      "id": "pagination",
+      "title": "Paging: fix and note",
+      "tests": {
+        "needs": [
+          "notes/pagination.md"
+        ],
+        "smoke": "python3 -c \"import shop.pagination; assert open('notes/pagination.md', encoding='utf-8').read().strip()\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_pagination.py"
+      }
+    },
+    {
+      "id": "profile",
+      "title": "Display names: fix and note",
+      "tests": {
+        "needs": [
+          "notes/profile.md"
+        ],
+        "smoke": "python3 -c \"import shop.profile; assert open('notes/profile.md', encoding='utf-8').read().strip()\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_profile.py"
+      }
+    },
+    {
+      "id": "refunds",
+      "title": "Refund amounts: fix and note",
+      "tests": {
+        "needs": [
+          "notes/refunds.md"
+        ],
+        "smoke": "python3 -c \"import shop.refunds; assert open('notes/refunds.md', encoding='utf-8').read().strip()\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_refunds.py"
+      }
+    },
+    {
+      "id": "reports",
+      "title": "Top customers: fix and note",
+      "tests": {
+        "needs": [
+          "notes/reports.md"
+        ],
+        "smoke": "python3 -c \"import shop.reports; assert open('notes/reports.md', encoding='utf-8').read().strip()\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_reports.py"
+      }
+    },
+    {
+      "id": "search",
+      "title": "Product search: fix and note",
+      "tests": {
+        "needs": [
+          "notes/search.md"
+        ],
+        "smoke": "python3 -c \"import shop.search; assert open('notes/search.md', encoding='utf-8').read().strip()\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_search.py"
+      }
+    },
+    {
+      "id": "uploads",
+      "title": "Saving uploads: fix and note",
+      "tests": {
+        "needs": [
+          "notes/uploads.md"
+        ],
+        "smoke": "python3 -c \"import shop.uploads; assert open('notes/uploads.md', encoding='utf-8').read().strip()\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_uploads.py"
+      }
+    },
+    {
+      "id": "webhooks",
+      "title": "Webhook batches: fix and note",
+      "tests": {
+        "needs": [
+          "notes/webhooks.md"
+        ],
+        "smoke": "python3 -c \"import shop.webhooks; assert open('notes/webhooks.md', encoding='utf-8').read().strip()\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_webhooks.py"
+      }
+    }
+  ]
+}

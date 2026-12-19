@@ -1,0 +1,33 @@
+{
+  "kind": "code",
+  "size": "small",
+  "parts": [
+    {
+      "id": "columns",
+      "title": "Read the table and profile its columns",
+      "tests": {
+        "needs": ["csvprofile/columns.py"],
+        "smoke": "python3 -c \"from csvprofile.columns import read_table, profile_columns; h, r = read_table('data/orders.csv'); profile_columns(h, r)\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_columns.py"
+      }
+    },
+    {
+      "id": "duplicates",
+      "title": "Duplicated values in id columns",
+      "tests": {
+        "needs": ["csvprofile/duplicates.py"],
+        "smoke": "python3 -c \"from csvprofile.duplicates import id_columns, duplicates; id_columns(['id', 'x']); duplicates(['id', 'x'], [['1', 'a'], ['1', 'b']])\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_duplicates.py"
+      }
+    },
+    {
+      "id": "report",
+      "title": "The Markdown report and the problems",
+      "tests": {
+        "needs": ["csvprofile/report.py"],
+        "smoke": "python3 -c \"from csvprofile.report import column_table, problems, report; column_table([]); problems([], {}); report('data/customers.csv')\"",
+        "cmd": "python3 -m unittest discover -s ../hidden -p test_report.py"
+      }
+    }
+  ]
+}
